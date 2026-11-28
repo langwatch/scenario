@@ -17,6 +17,8 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { githubHeaders, githubPages } from "./github.ts";
+
 export const MARKER = "<!-- pr-token-usage -->";
 
 /** The API refuses an unknown pull request with this code; it means "no usage
@@ -367,25 +369,6 @@ export const readPullRequestHead = ({
   };
 };
 
-/** GitHub's `Link` header is the only reliable end-of-listing signal. A fixed
- * page cap stops looking while the marker may still be ahead, and the upsert
- * then POSTs a second comment onto a pull request that already carries one. */
-export const nextPageUrl = (linkHeader: string | null): string | null => {
-  if (!linkHeader) return null;
-  for (const part of linkHeader.split(",")) {
-    const match = part.match(/<([^>]+)>\s*;\s*rel="next"/);
-    if (match?.[1]) return match[1];
-  }
-  return null;
-};
-
-const githubHeaders = (token: string) => ({
-  Authorization: `Bearer ${token}`,
-  Accept: "application/vnd.github+json",
-  "X-GitHub-Api-Version": "2022-11-28",
-  "Content-Type": "application/json",
-});
-
 const findExistingComment = async ({
   apiUrl,
   token,
@@ -397,23 +380,20 @@ const findExistingComment = async ({
   repository: string;
   prNumber: number;
 }): Promise<GithubComment | null> => {
-  let url: string | null =
-    `${apiUrl}/repos/${repository}/issues/${prNumber}/comments?per_page=100`;
-  while (url) {
-    const response: Response = await fetch(url, {
-      headers: githubHeaders(token),
-    });
-    if (!response.ok) {
-      throw new Error(`Listing comments failed with ${response.status}`);
-    }
-    const comments = (await response.json()) as GithubComment[];
+  // Every page, not a fixed cap: a marker past the cap would get a second
+  // comment POSTed onto a pull request that already carries one.
+  const pages = githubPages(
+    `${apiUrl}/repos/${repository}/issues/${prNumber}/comments?per_page=100`,
+    { token, what: "Listing comments" },
+  );
+  for await (const page of pages) {
+    const comments = page as GithubComment[];
     const existing = comments.find(
       (comment) =>
         comment.user?.login === "github-actions[bot]" &&
         comment.body?.includes(MARKER),
     );
     if (existing) return existing;
-    url = nextPageUrl(response.headers.get("link"));
   }
   return null;
 };

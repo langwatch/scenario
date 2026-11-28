@@ -4,7 +4,6 @@ import { describe, it } from "node:test";
 import {
   classify,
   latestRunPerWorkflow,
-  nextPageUrl,
   waitForChecks,
   type CheckRun,
   type CheckSuite,
@@ -44,6 +43,7 @@ const workflowRun = (
   name,
   check_suite_id: suiteId,
   status: "completed",
+  conclusion: "success",
   created_at: "2026-11-25T07:17:22Z",
   run_started_at: "2026-11-25T07:17:22Z",
   ...overrides,
@@ -187,6 +187,60 @@ describe("given a workflow that ran twice on the head commit", () => {
   });
 });
 
+describe("given a workflow run that failed", () => {
+  /** @scenario "A workflow run that failed without a job wakes nothing" */
+  it("is red when the newest run failed to start and left no check run", () => {
+    // An invalid workflow file: the run completes as startup_failure, and its
+    // suite has no check run, so only the run's conclusion shows it.
+    const data = greenCommit();
+    data.workflowRuns.push(
+      workflowRun(3, 40, "lint-workflows", 301, { conclusion: "startup_failure" }),
+    );
+    data.checkSuites.push(suite(301, { latest_check_runs_count: 0 }));
+    assert.deepEqual(classify(data, OWN), { kind: "red", failed: ["lint-workflows"] });
+  });
+
+  it("is red for each conclusion that did not pass", () => {
+    for (const conclusion of ["failure", "cancelled", "timed_out", "startup_failure", "action_required"]) {
+      const data = greenCommit();
+      data.workflowRuns[1] = workflowRun(2, 20, "javascript-ci", 201, { conclusion });
+      assert.deepEqual(classify(data, OWN), { kind: "red", failed: ["javascript-ci"] }, conclusion);
+    }
+  });
+
+  it("names the failed job, not the run again, when a job failed", () => {
+    const data = greenCommit();
+    data.workflowRuns[0] = workflowRun(1, 10, "python-ci", 101, { conclusion: "failure" });
+    data.checkRuns.push(checkRun(101, "lint", { conclusion: "failure" }));
+    assert.deepEqual(classify(data, OWN), { kind: "red", failed: ["python-ci / lint"] });
+  });
+
+  it("is green when an older run failed and the newest run succeeded", () => {
+    const data = greenCommit();
+    data.workflowRuns.push(
+      workflowRun(4, 40, "lint-workflows", 401, {
+        conclusion: "startup_failure",
+        run_started_at: "2026-11-25T07:00:00Z",
+      }),
+      workflowRun(5, 40, "lint-workflows", 501, { run_started_at: "2026-11-25T08:00:00Z" }),
+    );
+    data.checkSuites.push(suite(401, { latest_check_runs_count: 0 }), suite(501));
+    data.checkRuns.push(checkRun(501, "actionlint"));
+    assert.deepEqual(classify(data, OWN), { kind: "green" });
+  });
+
+  it("leaves out a failed run of its own workflow", () => {
+    const data = greenCommit();
+    data.workflowRuns.push(
+      workflowRun(898, 90, "review-bot-wake", 898, {
+        conclusion: "startup_failure",
+        run_started_at: "2026-11-25T09:00:00Z",
+      }),
+    );
+    assert.deepEqual(classify(data, OWN), { kind: "green" });
+  });
+});
+
 describe("given same-named jobs in different workflows", () => {
   /** @scenario "Same-named jobs in different workflows are judged apart" */
   it("judges each workflow's job on its own", () => {
@@ -327,16 +381,5 @@ describe("given the wait loop", () => {
     assert.equal(outcome, "red");
     assert.equal(now(), 30_000);
     assert.deepEqual(lines, ["::notice::Not waking the review bot: these checks did not pass: vercel"]);
-  });
-});
-
-describe("given a paginated listing", () => {
-  it("follows the next link until the listing ends", () => {
-    assert.equal(
-      nextPageUrl('<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=5>; rel="last"'),
-      "https://api.github.com/x?page=2",
-    );
-    assert.equal(nextPageUrl('<https://api.github.com/x?page=1>; rel="prev"'), null);
-    assert.equal(nextPageUrl(null), null);
   });
 });

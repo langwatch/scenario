@@ -10,11 +10,11 @@ import {
   formatCount,
   humanizeCount,
   interpretUsageResponse,
-  nextPageUrl,
   readPullRequestHead,
   type PullRequestUsage,
   type UsageRow,
 } from "./pr-token-usage.ts";
+import { nextPageUrl } from "./github.ts";
 
 const row = (overrides: Partial<UsageRow> = {}): UsageRow => ({
   projectSlug: "personal-abc",

@@ -41,6 +41,15 @@ Feature: Review bot wake
     And no comment is posted
 
   @unit
+  Scenario: A workflow run that failed without a job wakes nothing
+    Given the newest run of a workflow on the head commit completed as failure, startup_failure, cancelled or timed out
+    And it left no failed check run, as an invalid workflow file that never starts a job leaves none
+    When the wait reads the checks
+    Then the verdict is red and names the workflow
+    And an older failed run of a workflow whose newest run succeeded does not count
+    And the wake's own workflow runs are left out
+
+  @unit
   Scenario: A red commit status wakes nothing
     Given a commit status on the head commit is failure or error
     When the wait reads the checks

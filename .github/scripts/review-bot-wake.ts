@@ -20,6 +20,8 @@ import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { githubPages } from "./github.ts";
+
 export type CheckRun = {
   id: number;
   name: string;
@@ -43,6 +45,9 @@ export type WorkflowRun = {
   name: string;
   check_suite_id: number;
   status: string;
+  /** Set once completed. A run that never started a job (startup_failure from
+   * an invalid workflow file) has no check run, so only this says it failed. */
+  conclusion: string | null;
   created_at: string;
   /** When the latest attempt started; a re-run moves it, created_at stays. */
   run_started_at?: string | null;
@@ -67,7 +72,16 @@ export type Verdict =
   | { kind: "red"; failed: string[] }
   | { kind: "pending"; pending: string[] };
 
-const BAD_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out"]);
+/** Conclusions of a check run or workflow run that did not pass. Branch
+ * protection passes only success, neutral and skipped. action_required is a
+ * check or run waiting on a person, so nothing has passed yet. */
+const BAD_CONCLUSIONS = new Set([
+  "failure",
+  "cancelled",
+  "timed_out",
+  "startup_failure",
+  "action_required",
+]);
 const BAD_STATES = new Set(["failure", "error"]);
 
 const startedAt = (run: WorkflowRun): string =>
@@ -104,8 +118,10 @@ export const latestRunPerWorkflow = (runs: WorkflowRun[]): WorkflowRun[] => {
  *   workflow whose next job has no check run yet is waited for. Suites with no
  *   check run at all (apps that never report) are left out.
  * - This job's own check run and its own workflow are left out.
- * - Any failed, cancelled or timed-out check run, or a failed or errored
- *   commit status, makes the verdict red, even while others still run. */
+ * - Any failed, cancelled, timed-out or action-required check run, newest
+ *   workflow run that completed with such a conclusion (or startup_failure,
+ *   which leaves no check run at all), or failed or errored commit status
+ *   makes the verdict red, even while others still run. */
 export const classify = (
   snapshot: Snapshot,
   { excludeCheck, ownRunId }: ClassifyOptions,
@@ -148,10 +164,14 @@ export const classify = (
 
   const failed: string[] = [];
   const pending: string[] = [];
+  const failedSuites = new Set<number | undefined>();
   for (const run of newestRun.values()) {
     const label = labelOf(run.check_suite?.id, run.name);
     if (run.status !== "completed") pending.push(label);
-    else if (BAD_CONCLUSIONS.has(run.conclusion ?? "")) failed.push(label);
+    else if (BAD_CONCLUSIONS.has(run.conclusion ?? "")) {
+      failed.push(label);
+      failedSuites.add(run.check_suite?.id);
+    }
   }
   for (const suite of snapshot.checkSuites) {
     if (suite.latest_check_runs_count <= 0) continue;
@@ -162,6 +182,14 @@ export const classify = (
   }
   for (const run of latest) {
     if (run.status !== "completed") pending.push(run.name);
+    // A failed job already names the run; a run that failed with no failed
+    // job (startup_failure, a cancel before any job) names the workflow.
+    else if (
+      BAD_CONCLUSIONS.has(run.conclusion ?? "") &&
+      !failedSuites.has(run.check_suite_id)
+    ) {
+      failed.push(run.name);
+    }
   }
   for (const status of snapshot.statuses) {
     if (status.state === "pending") pending.push(status.context);
@@ -216,34 +244,13 @@ export const waitForChecks = async ({
   }
 };
 
-/** GitHub's Link header is the only reliable end-of-listing signal. */
-export const nextPageUrl = (linkHeader: string | null): string | null => {
-  if (!linkHeader) return null;
-  for (const part of linkHeader.split(",")) {
-    const match = part.match(/<([^>]+)>\s*;\s*rel="next"/);
-    if (match?.[1]) return match[1];
-  }
-  return null;
-};
-
 const listAll = async <T>(url: string, key: string, token: string): Promise<T[]> => {
   const items: T[] = [];
-  let next: string | null = url;
-  while (next) {
-    const response: Response = await fetch(next, {
-      headers: {
-        Authorization: "Bearer " + token,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) throw new Error("GET " + next + " answered " + response.status);
-    const body = (await response.json()) as Record<string, unknown>;
-    const page = body[key];
-    if (!Array.isArray(page)) throw new Error("GET " + next + " has no " + key);
+  const what = "GET " + url;
+  for await (const body of githubPages(url, { token, what, timeoutMs: 30_000 })) {
+    const page = (body as Record<string, unknown> | null)?.[key];
+    if (!Array.isArray(page)) throw new Error(what + " has no " + key);
     items.push(...(page as T[]));
-    next = nextPageUrl(response.headers.get("link"));
   }
   return items;
 };
