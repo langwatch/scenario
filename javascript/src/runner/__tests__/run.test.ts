@@ -352,6 +352,20 @@ describe("run", () => {
       expect(ensureTracingInitialized).toHaveBeenCalledWith(observabilityOptions);
     });
 
+    // @opentelemetry/api >=1.10 ships separate ESM and CJS builds, each with its
+    // own proxy provider. A tracer taken before setup can stay bound to the copy
+    // that never receives the provider, so every scenario span is a no-op.
+    it("initializes tracing before the scenario takes its tracer", async () => {
+      const { ensureTracingInitialized } = await import("../../tracing/setup");
+      const { getLangWatchTracer } = await import("langwatch");
+
+      await run(createScenarioConfig());
+
+      const [setupOrder] = vi.mocked(ensureTracingInitialized).mock.invocationCallOrder;
+      const [tracerOrder] = vi.mocked(getLangWatchTracer).mock.invocationCallOrder;
+      expect(setupOrder).toBeLessThan(tracerOrder!);
+    });
+
     it("calls clearSpansForThread after scenario completes", async () => {
       const { judgeSpanCollector } = await import("../../agents/judge/judge-span-collector");
 

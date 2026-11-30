@@ -13,13 +13,7 @@
  */
 import { context, trace, SpanStatusCode } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
-import {
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-  type SpanProcessor,
-  type ReadableSpan,
-} from "@opentelemetry/sdk-trace-base";
-import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { InMemorySpanExporter, SimpleSpanProcessor, type SpanProcessor, type ReadableSpan, TracerProvider } from "@opentelemetry/sdk-trace";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 
 // Register a context manager ONCE so context.with propagates across awaits — our
@@ -90,12 +84,12 @@ function byName(spans: ReadableSpan[]): Record<string, ReadableSpan> {
 
 describe("voice.* span instrumentation (base runtime)", () => {
   let exporter: InMemorySpanExporter;
-  let provider: NodeTracerProvider;
+  let provider: TracerProvider;
 
   beforeEach(() => {
     exporter = new InMemorySpanExporter();
-    provider = new NodeTracerProvider({
-      spanProcessors: [new SimpleSpanProcessor(exporter)],
+    provider = new TracerProvider({
+      spanProcessors: [new SimpleSpanProcessor({ exporter })],
     });
     trace.setGlobalTracerProvider(provider);
   });
@@ -192,14 +186,14 @@ describe("voice.* span instrumentation (base runtime)", () => {
     }
     await provider.shutdown();
     trace.disable(); // clear the set-once guard so the BoomProcessor provider REALLY registers
-    provider = new NodeTracerProvider({ spanProcessors: [new BoomProcessor()] });
+    provider = new TracerProvider({ spanProcessors: [new BoomProcessor()] });
     trace.setGlobalTracerProvider(provider);
 
     // A processor whose onEnd throws does NOT break the turn — call() resolves.
-    // (OTel JS Span.end() already guards processor.onEnd internally, so the run is
-    // safe via the SDK here; our voiceSpan guard is defense-in-depth and ALSO
-    // guards the raw-throw path Python's use_span leaves open — proven in the
-    // Python A7, where span.end() genuinely propagates and the guard WARNs.)
+    // @opentelemetry/sdk-trace 3.x does not catch errors from processor onEnd:
+    // Span.end() calls the processor directly, so the throw propagates out of
+    // end() and our voiceSpan guard is what keeps the turn alive (as in the
+    // Python A7, where span.end() also propagates and the guard WARNs).
     const result = await new ScriptedAdapter([tone(0.1), "throw"]).call(
       audioInput(tone(0.05)),
     );
