@@ -50,7 +50,7 @@
   "author": "LangWatch",
   "license": "Apache-2.0",
   "engines": {
-    "node": ">=20",
+    "node": ">=22.15.0",
     "pnpm": ">=8"
   },
   "packageManager": "pnpm@10.22.0",
@@ -80,6 +80,7 @@
     "@elevenlabs/elevenlabs-js": "^2.51.0",
     "@eslint/js": "^9.39.1",
     "@google/genai": "^2.5.0",
+    "@opentelemetry/core": "3.1.1",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.2.0",
     "@types/ws": "^8.18.1",

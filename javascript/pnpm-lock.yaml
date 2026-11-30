@@ -133,6 +133,9 @@ importers:
       '@google/genai':
         specifier: ^2.5.0
         version: 2.17.1
+      '@opentelemetry/core':
+        specifier: 3.1.1
+        version: 3.1.1(@opentelemetry/api@1.10.0)
       '@types/jest':
         specifier: ^30.0.0
         version: 30.0.0
