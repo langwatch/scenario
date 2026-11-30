@@ -147,11 +147,6 @@ export async function run(cfg: ScenarioConfig, options?: RunOptions): Promise<Sc
 
   const steps = cfg.script || [proceed()];
 
-  // Initialize tracing before ScenarioExecution takes its tracer: with
-  // @opentelemetry/api >=1.10 a tracer taken earlier can stay a no-op.
-  const projectConfig = await getProjectConfig();
-  ensureTracingInitialized(projectConfig?.observability);
-
   const batchRunId = options?.batchRunId ?? getBatchRunId();
   const execution = new ScenarioExecution(cfg, steps, batchRunId, options?.runId);
 
@@ -159,6 +154,10 @@ export async function run(cfg: ScenarioConfig, options?: RunOptions): Promise<Sc
   let subscription: Subscription | null = null;
 
   try {
+    // Lazily initialize tracing using project config observability options
+    const projectConfig = await getProjectConfig();
+    ensureTracingInitialized(projectConfig?.observability);
+
     const envConfig = getEnv();
     // Priority: options.langwatch > cfg.langwatch > env vars
     eventBus = new EventBus({
