@@ -120,6 +120,8 @@ def check_rate_limit_in_message(state: scenario.ScenarioState) -> None:
         # Check for various rate limit indicators the LLM might use
         rate_limit_indicators = [
             "rate limit",
+            "rate-limit",
+            "rate limited",
             "exceeded",
             "limit exceeded",
             "too many requests",
@@ -139,6 +141,7 @@ def check_success_in_message(state: scenario.ScenarioState) -> None:
         success_indicators = [
             "successful",
             "success",
+            "succeeded",
             "completed",
             "call was successful",
         ]
