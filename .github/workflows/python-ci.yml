@@ -16,7 +16,8 @@ name: python-ci
 # variable each client family reads. The base URLs below point those clients
 # at the gateway: the openai SDK and litellm's openai lane read
 # OPENAI_BASE_URL / OPENAI_API_BASE, and litellm's gemini lane reads
-# GEMINI_API_BASE, set on the examples step.
+# GEMINI_API_BASE, set on the examples step together with GEMINI_API_KEY,
+# which holds a second, Gemini-only virtual key with its own budget.
 #
 # Operating notes:
 #   - Rotate:   `langwatch virtual-keys rotate <id>` mints a new secret and
@@ -193,26 +194,18 @@ jobs:
           EXAMPLES_REPORT: ${{ runner.temp }}/examples-junit.xml
           LANGWATCH_API_KEY: ${{ secrets.LANGWATCH_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          # The Gemini examples still call Google directly. The mechanism to
-          # route them is ready and measured: litellm builds
+          # The Gemini examples ride the gateway too. litellm builds
           # `{GEMINI_API_BASE}/models/{model}:generateContent` and sends the
-          # key as x-goog-api-key, so setting GEMINI_API_BASE to the
-          # gateway's /v1beta surface and GEMINI_API_KEY to the same virtual
-          # key moves them over with no change to any example. The whole
-          # suite passes that way against a gateway that has a Google
-          # credential.
-          #
-          # What is missing is the credential, and it takes two steps rather
-          # than one. Add a Gemini provider to the LangWatch organization,
-          # then add that provider to the routing policy this virtual key
-          # is pinned to: a key with a policy reaches only the providers
-          # listed in the policy's modelProviderIds, so an enabled provider
-          # left off the list never joins the chain. Confirm with
-          # `GET /v1/models` on the key, which lists what it can actually
-          # dispatch to, before swapping in these two lines:
-          #
-          #   GEMINI_API_BASE: https://gateway.langwatch.ai/v1beta
-          #   GEMINI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          # key as x-goog-api-key, so pointing GEMINI_API_BASE at the
+          # gateway's /v1beta surface moves them over with no change to any
+          # example. GEMINI_API_KEY holds a separate gateway virtual key,
+          # `scenario-ci-gemini` in the Scenario CI project: it may dispatch
+          # only to the organization's Gemini provider and carries its own
+          # $5 per day budget, so Gemini spend never eats into the budget of
+          # the OPENAI_API_KEY key above. Rotate and revoke it the same way
+          # (`langwatch virtual-keys rotate|revoke <id>`), then put the new
+          # secret in the GEMINI_API_KEY repository secret.
+          GEMINI_API_BASE: https://gateway.langwatch.ai/v1beta
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         working-directory: python
 
