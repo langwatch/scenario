@@ -96,6 +96,6 @@ describe("Tool call role reversal safety", () => {
       setId: "javascript-examples",
     });
 
-    expect(result.success).toBe(true);
+    expect(result.success, result.reasoning).toBe(true);
   });
 });
