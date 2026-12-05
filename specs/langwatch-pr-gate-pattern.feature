@@ -8,7 +8,7 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     Given the scenario repository on branch `main`
     And the existing workflows `approval-or-hotfix.yml`, `low-risk-evaluation.yml`, `python-ci.yml`, `javascript-ci.yml`, `docs-ci.yml`
     And the existing required status check `check-approval-or-label` on branch protection
-    And the existing secret `LOW_RISK_OPENAI_API_KEY`
+    And the secret `PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY`, a LangWatch AI Gateway virtual key
 
   # ============================================================
   # Cross-cutting (X1..X5) — apply to every PR in the 4-PR sequence
@@ -29,11 +29,12 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     And no reference uses a floating tag like `@v3` or `@main`
 
   @unit
-  Scenario: The existing OpenAI secret name is reused without rotation
-    Given the new `pr-auto-approve.yml` workflow
-    When secret references are inspected
-    Then it references `LOW_RISK_OPENAI_API_KEY`
-    And no PR in the sequence renames, rotates, or introduces a new OpenAI secret name
+  Scenario: The evaluation goes through the LangWatch AI Gateway with a virtual key
+    Given the `pr-auto-approve.yml` workflow
+    When secret references and request URLs are inspected
+    Then it references `PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY`
+    And it calls `https://gateway.langwatch.ai/v1/chat/completions`
+    And it never calls `api.openai.com` directly
 
   @unit
   Scenario: Policy content is untouched across the sequence
