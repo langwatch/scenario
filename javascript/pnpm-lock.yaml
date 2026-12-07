@@ -50,7 +50,7 @@ overrides:
   ip-address@>=10.0.0 <10.7.4: '>=10.7.4 <11'
   ajv@>=7.0.0 <8.18.0: '>=8.18.0 <9'
   browserslist@>=4.0.0 <4.28.7: '>=4.28.7 <5'
-  undici@>=6.0.0 <6.29.1: '>=6.29.1 <7'
+  undici@>=6.0.0 <6.29.2: '>=6.29.2 <7'
   zod@>=4.0.0 <4.6.6: '>=4.6.6 <5'
   '@opentelemetry/propagator-jaeger@>=2.0.0 <2.9.0': '>=2.9.0 <3'
   brace-expansion@>=2.0.0 <2.1.7: '>=2.1.7 <3'
@@ -5027,8 +5027,8 @@ packages:
   undici-types@8.3.0:
     resolution: {integrity: sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ==}
 
-  undici@6.29.1:
-    resolution: {integrity: sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA==}
+  undici@6.29.2:
+    resolution: {integrity: sha512-C+UmjyhIX6k9Mtr3VtxoPU6FmxV44MSEX/y/TSJG67OkAAYdrCUyBf9V9WGGejinKm/x3vj9CYCTmF5NV0cq2w==}
     engines: {node: '>=18.17'}
 
   unpipe@1.0.0:
@@ -5394,7 +5394,7 @@ snapshots:
       '@ai-sdk/provider': 3.0.17
       '@standard-schema/spec': 1.1.0
       eventsource-parser: 3.1.1
-      undici: 6.29.1
+      undici: 6.29.2
       zod: 4.6.7
 
   '@ai-sdk/provider@3.0.10':
@@ -10293,7 +10293,7 @@ snapshots:
 
   undici-types@8.3.0: {}
 
-  undici@6.29.1: {}
+  undici@6.29.2: {}
 
   unpipe@1.0.0: {}
 
