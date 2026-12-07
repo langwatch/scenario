@@ -54,7 +54,10 @@ jobs:
           if [[ "$VERSION" == *"-"* ]]; then
             echo "tag=prerelease" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=latest" >> "$GITHUB_OUTPUT"
+            # release/javascript-1.x ships fixes for apps on OpenTelemetry JS 2.x.
+            # Publishing under v1-latest keeps `latest` on 2.x: `npm install
+            # @langwatch/scenario` gets 2.x, `@langwatch/scenario@1` the newest 1.x.
+            echo "tag=v1-latest" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Publish to npm
