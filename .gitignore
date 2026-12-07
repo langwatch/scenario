@@ -90,6 +90,8 @@ web_modules/
 
 # Output of 'npm pack'
 *.tgz
+# Unreleased dependency builds the workspace needs (see javascript/vendor/README.md)
+!javascript/vendor/*.tgz
 
 # Yarn Integrity file
 .yarn-integrity

@@ -259,8 +259,15 @@ interface CheckpointCriteria {
 }
 
 export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorState {
-  /** LangWatch tracer for scenario execution */
-  private tracer = getLangWatchTracer("@langwatch/scenario");
+  /**
+   * LangWatch tracer for scenario execution, taken on first use: with
+   * @opentelemetry/api >=1.10 a tracer taken before the provider is
+   * registered can stay a no-op.
+   */
+  private _tracer?: ReturnType<typeof getLangWatchTracer>;
+  private get tracer(): ReturnType<typeof getLangWatchTracer> {
+    return (this._tracer ??= getLangWatchTracer("@langwatch/scenario"));
+  }
 
   /** The current state of the scenario execution */
   private state: ScenarioExecutionState;
