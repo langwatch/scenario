@@ -174,13 +174,19 @@ export async function run(cfg: ScenarioConfig, options?: RunOptions): Promise<Sc
 
     const startedAt = Date.now();
     const result = await execution.execute();
-    if (cfg.verbose && !result.success) {
+    if (!result.success) {
+      // Printed without verbose: a terminal-only runner (CI, a coding agent)
+      // otherwise learns that the scenario failed but not why.
       console.log(`Scenario failed: ${cfg.name}`);
       console.log(`Reasoning: ${result.reasoning}`);
-      console.log("--------------------------------");
-      console.log(`Met criteria: ${result.metCriteria.join("\n- ")}`);
-      console.log(`Unmet criteria: ${result.unmetCriteria.join("\n- ")}`);
-      console.log(result.messages.map(formatMessage).join("\n"));
+      if (result.unmetCriteria.length > 0) {
+        console.log(`Unmet criteria:\n- ${result.unmetCriteria.join("\n- ")}`);
+      }
+      if (cfg.verbose) {
+        console.log("--------------------------------");
+        console.log(`Met criteria: ${result.metCriteria.join("\n- ")}`);
+        console.log(result.messages.map(formatMessage).join("\n"));
+      }
     }
 
     // Auto-save red-team report when a RedTeamAgent participated.
