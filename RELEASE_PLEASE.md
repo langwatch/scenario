@@ -93,6 +93,10 @@ from `release/javascript-1.x`, cut at `javascript/v1.8.3`.
   Once merged, `backport-javascript-1x.yml` cherry-picks it onto the 1.x branch
   and opens a pull request there. If it doesn't apply cleanly, the workflow
   comments on the original pull request, and the copy is made by hand.
+  Pull requests from forks are skipped (no copy, no comment), so copy those by
+  hand. If a copy's pull request was closed without merging, re-labeling does
+  not open another one: reopen it, or delete its
+  `backport/javascript-1.x/pr-<number>` branch and re-label.
 - **Release:** on the 1.x branch, `release-please-1x.yml` turns merged fixes into
   a release PR. Merging it tags `javascript/v1.x.y`, and the release publishes
   under the npm `v1-latest` tag, so `latest` stays on 2.x:
