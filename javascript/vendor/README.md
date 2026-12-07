@@ -10,8 +10,8 @@ langwatch/langwatch#9686 at `b3657b0764`. Every published langwatch up to
 2.x still runs OpenTelemetry JS 2.x and registers its tracer provider through
 a different copy of `@opentelemetry/api` than this package, so the workspace
 is tested against the 3.0 build it is meant to run with. The published
-`langwatch` range in `/javascript/package.json` is unchanged; only the
-workspace resolution is pinned here. Point back at npm `langwatch@^3.0.0`
+`langwatch` range in `/javascript/package.json` requires 3.x; the override
+only pins the workspace to this dev build until 3.0 is on npm. Point back at npm `langwatch@^3.0.0`
 once it is published.
 
 ## Vendoring an unreleased build
