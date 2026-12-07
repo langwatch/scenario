@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.0](https://github.com/langwatch/scenario/compare/javascript/v1.8.3...javascript/v2.0.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **javascript:** run on OpenTelemetry JS 3.x and require langwatch 3.x ([#1059](https://github.com/langwatch/scenario/issues/1059))
+
+### Features
+
+* **javascript:** run on OpenTelemetry JS 3.x and require langwatch 3.x ([#1059](https://github.com/langwatch/scenario/issues/1059)) ([3b97ab8](https://github.com/langwatch/scenario/commit/3b97ab835e9bf4af42a9bd979df3e50a5e9f3737))
+
 ## [1.8.3](https://github.com/langwatch/scenario/compare/javascript/v1.8.2...javascript/v1.8.3) (2026-12-07)
 
 
