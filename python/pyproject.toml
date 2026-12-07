@@ -20,10 +20,12 @@ classifiers = [
 dependencies = [
     "pytest>=9.0.3",
     "pytest-rerunfailures>=14.0",
-    # litellm 1.106 imports the optional `mcp` package whenever a completion
-    # passes tools, so JudgeAgent fails with "No module named 'mcp'" on a
-    # fresh install. Lift the cap once litellm stops doing that.
-    "litellm>=1.83.14,<1.106",
+    # Floor 1.112.2: below it sit the CRITICAL litellm advisory fixed in
+    # 1.103.10 and GHSA-mr5r-2ffj-28wp (HIGH, 1.109.0-1.112.1). From 1.106 to
+    # 1.109 litellm also imported the optional `mcp` package on every
+    # completion that passed tools, which broke JudgeAgent on a fresh install;
+    # 1.110+ only loads it for MCP tools.
+    "litellm>=1.112.2",
     "openai>=1.88.0",
     "python-dotenv>=1.0.1",
     "termcolor>=2.4.0",
@@ -132,7 +134,8 @@ constraint-dependencies = [
     "httpx2>=2.12.0",  # security: httpx2 advisories (#708-#710)
     "httpcore2>=2.10.0",  # security: httpcore2 advisory (#707)
     "pyjwt>=2.15.0",  # security: PyJWT advisories covering <=2.14.0
-    "litellm>=1.100.4",  # security: litellm advisories covering <1.95.0 and 1.91.0-1.100.3, two HIGH
+    "litellm>=1.112.2",  # security: litellm advisories covering <1.95.0 and 1.91.0-1.100.3, two HIGH, a CRITICAL one fixed in 1.103.10, and GHSA-mr5r-2ffj-28wp (HIGH) fixed in 1.112.2
+    "pyarrow>=26.0.0",  # security: pyarrow advisory covering <26.0.0 (streamlit, report extra)
     "certifi>=2026.10.19",  # security: certifi advisory covering <2026.10.19
     "black>=26.10.1",  # security: black advisory covering <26.10.1
     "opentelemetry-api>=1.45.2",  # security: opentelemetry-api advisories covering <=1.45.1
