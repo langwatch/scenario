@@ -275,14 +275,21 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# LOW_RISK_OPENAI_API_KEY + policy path .github/ (not dev/docs/ or docs/)
+# Gateway virtual key + policy path .github/ (not dev/docs/ or docs/)
 # ---------------------------------------------------------------------------
 echo ""
-echo "--- LOW_RISK_OPENAI_API_KEY + policy path ---"
-if grep -q 'LOW_RISK_OPENAI_API_KEY' "$WF"; then
-  pass "LOW_RISK_OPENAI_API_KEY referenced"
+echo "--- Gateway virtual key + policy path ---"
+if grep -q 'secrets.PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY' "$WF" \
+  && grep -q 'https://gateway.langwatch.ai/v1/chat/completions' "$WF"; then
+  pass "evaluation goes through the LangWatch AI Gateway with PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY"
 else
-  fail "LOW_RISK_OPENAI_API_KEY not found"
+  fail "evaluation must call https://gateway.langwatch.ai/v1/chat/completions with PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY"
+fi
+
+if grep -q 'api.openai.com' "$WF"; then
+  fail "workflow calls api.openai.com directly; CI holds no raw provider keys"
+else
+  pass "no direct provider call"
 fi
 
 if grep -q 'cat \.github/LOW_RISK_PULL_REQUESTS.md' "$WF"; then
