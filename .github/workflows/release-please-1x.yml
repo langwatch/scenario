@@ -1,0 +1,31 @@
+name: release-please-1x
+
+# The 1.x line of the JavaScript package, for apps on OpenTelemetry JS 2.x that
+# cannot move to @langwatch/scenario 2.x. Fixes reach this branch as pull
+# requests. On every merge, release-please opens or updates a release PR for
+# the next 1.x version; merging it tags javascript/v1.x.y here, and
+# javascript-publish.yml publishes it under the npm `v1-latest` tag so `latest`
+# stays on 2.x. The config lists only the JavaScript package.
+
+on:
+  push:
+    branches:
+      - release/javascript-1.x
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    if: github.ref == 'refs/heads/release/javascript-1.x'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v4
+        with:
+          # A PAT, so the release it creates triggers javascript-publish.yml.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          target-branch: release/javascript-1.x
+          config-file: .release-please-config-1x.json
+          manifest-file: .release-please-manifest.json
