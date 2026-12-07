@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.3](https://github.com/langwatch/scenario/compare/javascript/v1.8.2...javascript/v1.8.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **security:** raise litellm to 1.112.2, cross-spawn to 7.1 and pyarrow to 26 ([#1079](https://github.com/langwatch/scenario/issues/1079)) ([4729215](https://github.com/langwatch/scenario/commit/47292151b0e71bdc407e839028e74ff1bef89ed6))
+
 ## [1.8.2](https://github.com/langwatch/scenario/compare/javascript/v1.8.1...javascript/v1.8.2) (2026-12-02)
 
 
