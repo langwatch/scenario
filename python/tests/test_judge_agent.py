@@ -778,8 +778,8 @@ async def test_ac5b_stt_bridge_judge_invokes_transcribe_segments():
 )
 @pytest.mark.parametrize("missing_content", ["", "The scenario appears to pass."])
 def test_judge_retries_missing_forced_tool_once(
-    tool_choice, expected_instruction, missing_content
-):
+    tool_choice: str | dict[str, Any], expected_instruction: str, missing_content: str
+) -> None:
     judge = JudgeAgent(model="openai/local-test", criteria=["Uses a source"])
     missing = MagicMock()
     missing.choices = [MagicMock()]
@@ -808,7 +808,7 @@ def test_judge_retries_missing_forced_tool_once(
     assert original == [{"role": "user", "content": "Evaluate this conversation."}]
 
 
-def test_judge_does_not_invent_a_verdict_after_exhausting_the_retry():
+def test_judge_does_not_invent_a_verdict_after_exhausting_the_retry() -> None:
     judge = JudgeAgent(model="openai/local-test", criteria=["Uses a source"])
     response = MagicMock()
     response.choices = [MagicMock()]
@@ -833,7 +833,7 @@ def test_judge_does_not_invent_a_verdict_after_exhausting_the_retry():
     assert completion.call_count == 2
 
 
-def test_judge_does_not_retry_an_optional_tool_choice():
+def test_judge_does_not_retry_an_optional_tool_choice() -> None:
     judge = JudgeAgent(model="openai/local-test", criteria=["Uses a source"])
     response = MagicMock()
     response.choices = [MagicMock()]
@@ -847,7 +847,7 @@ def test_judge_does_not_retry_an_optional_tool_choice():
     assert completion.call_count == 1
 
 
-def test_judge_missing_criteria_reask_remains_one_call():
+def test_judge_missing_criteria_reask_remains_one_call() -> None:
     judge = JudgeAgent(model="openai/local-test", criteria=["Uses a source"])
     missing = MagicMock()
     missing.choices = [MagicMock()]
