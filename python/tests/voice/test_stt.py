@@ -181,8 +181,10 @@ def test_elevenlabs_stt_provider_implements_interface():
 
 def test_elevenlabs_stt_provider_repr_redacts_key():
     provider = ElevenLabsSTTProvider(api_key="very_secret")
-    assert "very_secret" not in repr(provider)
-    assert "***" in repr(provider)
+    rendered = repr(provider)
+    assert "very_secret" not in rendered
+    assert "***" not in rendered
+    assert repr(ElevenLabsSTTProvider(api_key="other")) != rendered
 
 
 def test_elevenlabs_stt_provider_keeps_its_positional_api_key() -> None:

@@ -284,17 +284,12 @@ class ScenarioExecutor:
             voice=voice,
         )
         self.config = (ScenarioConfig.default_config or ScenarioConfig()).merge(config)
-        from .voice.config import VoiceConfig
+        from .voice.config import VoiceConfig, _as_voice_config
         from .voice.stt import get_stt_provider
 
         carrier = self.config.voice
-        # validation returns already-modeled nested values as the same
-        # objects, so stamping below must not write into a caller-shared carrier
-        voice_config = (
-            carrier
-            if isinstance(carrier, VoiceConfig)
-            else VoiceConfig.model_validate(carrier or {})
-        ).snapshot()
+        # snapshot before stamping: validation may hand back caller-shared objects
+        voice_config = (_as_voice_config(carrier) or VoiceConfig()).snapshot()
         if voice_config.stt is None:
             voice_config.stt = get_stt_provider()
         self.config.voice = voice_config

@@ -272,6 +272,23 @@ async def test_shared_voice_config_is_not_stamped_across_runs() -> None:
     assert shared.stt is None
 
 
+@pytest.mark.parametrize("falsey", ["", 0, False], ids=["empty-str", "zero", "false"])
+def test_falsey_voice_value_is_rejected_by_the_executor(falsey) -> None:
+    """The executor's carrier normalization must not swallow falsey garbage as
+    "no voice": only None means unset."""
+    import pytest as _pytest
+    from scenario.scenario_executor import ScenarioExecutor
+
+    with _pytest.raises(TypeError, match="voice expects a VoiceConfig"):
+        ScenarioExecutor(
+            name="falsey-voice",
+            description="executor rejects falsey voice values",
+            agents=[_Agent(), _User()],
+            script=[scenario.user("hello"), scenario.succeed("done")],
+            voice=falsey,  # type: ignore[arg-type]  # the rejected value is the case under test
+        )
+
+
 def test_mapping_stt_descriptor_holds_no_credential_after_dump() -> None:
     """Mapping descriptors normalize to SttConfig, whose key never serializes."""
     carrier = VoiceConfig(stt={"model": "openai/whisper-1", "api_key": "sk-secret"})

@@ -279,9 +279,8 @@ class UserSimulatorAgent(AgentAdapter):
         text_message = await self._generate_text(input, voice=voice)
         if not voice:
             return text_message
-        # _generate_text's AgentReturnTypes union hides the dict message shape
-        # _voiceify reads; the dict is the only value it produces here.
-        return await self._voiceify(text_message, voice=voice, api_key=api_key)  # type: ignore[arg-type]
+        message = cast(dict, text_message)
+        return await self._voiceify(message, voice=voice, api_key=api_key)
 
     def _effective_tts(self, voice_config) -> tuple[Optional[str], Optional[str]]:
         from .voice.config import VoiceConfig

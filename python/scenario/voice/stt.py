@@ -22,7 +22,9 @@ hard limit). Transcription happens per turn, so this is rarely triggered.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import uuid
 import warnings
 from abc import ABC, abstractmethod
 from typing import Optional
@@ -31,18 +33,40 @@ from ..config.voice_models import OPENAI_STT_MODEL
 from .audio_chunk import AudioChunk, PCM16_SAMPLE_RATE
 
 
+def _key_partition(api_key: Optional[str]) -> str:
+    """Non-reversible credential partition for the provider's cache identity:
+    distinct explicit credentials must not share one, and the digest never
+    reveals the key. ``None`` means the client resolves the process-wide
+    credential at call time, which is identical across instances.
+    """
+    if not api_key:
+        return "env"
+    return hashlib.sha256(api_key.encode()).hexdigest()[:12]
+
+
 class STTProvider(ABC):
     """Abstract base for speech-to-text providers.
 
-    The default ``__repr__`` is deterministic and credential-free: a provider
-    instance reaches run configs, and the scenario cache derives its key from
-    ``config.model_dump()``, so an object-address repr would give every run a
-    fresh cache entry. Subclasses may override (see ElevenLabsSTTProvider)
-    but must keep the repr stable across instances with the same settings.
+    A provider instance reaches run configs, and the scenario cache derives
+    its key from ``config.model_dump()``, so the repr is the identity two runs
+    are compared on. The base repr keeps distinct instances distinct with a
+    per-instance UUID: a subclass that does not override it cannot describe
+    its state, a cache miss is safe while false sharing is not, and an object
+    address would repeat once the freed instance's memory is reused. Built-ins
+    override with a deterministic, credential-free identity and must keep it
+    stable across instances with the same settings.
     """
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}(api_key='***')"
+        try:
+            identity = self._cache_uuid
+        except AttributeError:
+            identity = uuid.uuid4().hex
+            try:
+                self._cache_uuid = identity
+            except AttributeError:  # __slots__ subclass: no memo slot
+                pass
+        return f"{type(self).__name__}(cache={identity}, api_key='***')"
 
     @abstractmethod
     async def transcribe(self, audio: AudioChunk) -> str:
@@ -72,6 +96,12 @@ class OpenAISTTProvider(STTProvider):
         self.model = model
         self.api_key = api_key
         self.language = language
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}(model={self.model!r}, "
+            f"language={self.language!r}, key={_key_partition(self.api_key)})"
+        )
 
     async def transcribe(self, audio: AudioChunk) -> str:
         if audio.duration_seconds <= OPENAI_TRANSCRIBE_LIMIT_SECONDS:
@@ -133,7 +163,7 @@ class ElevenLabsSTTProvider(STTProvider):
         self.api_key = api_key or os.environ.get("ELEVENLABS_API_KEY", "")
 
     def __repr__(self) -> str:  # redact credentials
-        return "ElevenLabsSTTProvider(api_key='***')"
+        return f"ElevenLabsSTTProvider(model={self.model!r}, key={_key_partition(self.api_key)})"
 
     async def transcribe(self, audio: AudioChunk) -> str:
         import logging
