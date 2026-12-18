@@ -197,9 +197,9 @@ describe("Testing an A2A agent", () => {
       description: "A customer bought a bike two weeks ago and asks for a refund",
       agents: [
         new scenario.A2AAgent({ cardUrl: `${baseUrl}/.well-known/agent-card.json` }),
-        scenario.userSimulatorAgent({ model: openai.chat(MODEL) }),
+        scenario.userSimulatorAgent({ model: openai(MODEL) }),
         scenario.judgeAgent({
-          model: openai.chat(MODEL),
+          model: openai(MODEL),
           criteria: ["The agent says the refund is possible"],
         }),
       ],
