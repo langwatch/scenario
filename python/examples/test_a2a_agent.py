@@ -24,7 +24,7 @@ from opentelemetry.trace import SpanKind
 
 import scenario
 
-MODEL = os.getenv("SCENARIO_EXAMPLE_MODEL", "openai/gpt-5-mini")
+MODEL = os.getenv("SCENARIO_EXAMPLE_MODEL", "openai/gpt-6-luna")
 SYSTEM = "You are a support agent for ACME bikes. Refunds are allowed within 30 days of purchase. Be brief."
 
 AGENT_NAME = "ACME Support Agent"

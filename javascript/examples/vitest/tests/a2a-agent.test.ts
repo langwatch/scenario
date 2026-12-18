@@ -18,7 +18,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
  * resource (`service.name=acme-partner-agent`), like a partner's agent would.
  */
 
-const MODEL = process.env.SCENARIO_EXAMPLE_MODEL ?? "gpt-5-mini";
+const MODEL = process.env.SCENARIO_EXAMPLE_MODEL ?? "gpt-6-luna";
 const SYSTEM =
   "You are a support agent for ACME bikes. Refunds are allowed within 30 days of purchase. Be brief.";
 
