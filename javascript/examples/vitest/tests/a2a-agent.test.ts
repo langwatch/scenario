@@ -18,7 +18,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
  * resource (`service.name=acme-partner-agent`), like a partner's agent would.
  */
 
-const MODEL = process.env.SCENARIO_EXAMPLE_MODEL ?? "gpt-5-mini";
+const MODEL = process.env.SCENARIO_EXAMPLE_MODEL ?? "gpt-6-luna";
 const SYSTEM =
   "You are a support agent for ACME bikes. Refunds are allowed within 30 days of purchase. Be brief.";
 
@@ -197,9 +197,9 @@ describe("Testing an A2A agent", () => {
       description: "A customer bought a bike two weeks ago and asks for a refund",
       agents: [
         new scenario.A2AAgent({ cardUrl: `${baseUrl}/.well-known/agent-card.json` }),
-        scenario.userSimulatorAgent({ model: openai.chat(MODEL) }),
+        scenario.userSimulatorAgent({ model: openai(MODEL) }),
         scenario.judgeAgent({
-          model: openai.chat(MODEL),
+          model: openai(MODEL),
           criteria: ["The agent says the refund is possible"],
         }),
       ],
