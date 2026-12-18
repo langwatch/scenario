@@ -29,7 +29,7 @@ overrides:
   '@ungap/structured-clone@<1.3.1': '>=1.3.1'
   shell-quote@<1.11.0: '>=1.11.0 <2'
   uuid@<11.1.1: '>=11.1.1 <12'
-  ws@<8.21.0: '>=8.21.0 <9'
+  ws@<8.23.0: '>=8.23.0 <9'
   esbuild@<0.28.1: '>=0.28.1'
   '@babel/core@>=7.0.0 <7.29.6': '>=7.29.6 <8'
   '@opentelemetry/core@>=2.0.0 <2.8.0': '>=2.8.0 <3'
@@ -73,7 +73,7 @@ importers:
         version: 3.0.65(zod@4.6.7)
       '@openai/agents':
         specifier: ^0.16.0
-        version: 0.16.0(ws@8.21.3)(zod@4.6.7)
+        version: 0.16.0(ws@8.23.1)(zod@4.6.7)
       '@opentelemetry/api':
         specifier: '>=1.10.0 <1.11.0'
         version: 1.10.0
@@ -103,13 +103,13 @@ importers:
         version: 11.0.1
       openai:
         specifier: ^6.9.1
-        version: 6.39.0(ws@8.21.3)(zod@4.6.7)
+        version: 6.39.0(ws@8.23.1)(zod@4.6.7)
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
       ws:
-        specifier: ^8.21.0
-        version: 8.21.3
+        specifier: ^8.23.0
+        version: 8.23.1
       xksuid:
         specifier: ^0.0.4
         version: 0.0.4
@@ -3937,7 +3937,7 @@ packages:
     resolution: {integrity: sha512-O61LIsimY3acVabwvomwFhwrnN36yvHY2quIfy9keEcFytGgWeV35yLHQ6NVMLSBxRpHmcg2yuhCnlu2HT4pLQ==}
     hasBin: true
     peerDependencies:
-      ws: '>=8.21.0 <9'
+      ws: '>=8.23.0 <9'
       zod: '>=4.6.6 <5'
     peerDependenciesMeta:
       ws:
@@ -3952,7 +3952,7 @@ packages:
       '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
       '@smithy/hash-node': '>=4.3.0 <5'
       '@smithy/signature-v4': '>=5.4.0 <6'
-      ws: '>=8.21.0 <9'
+      ws: '>=8.23.0 <9'
       zod: '>=4.6.6 <5'
     peerDependenciesMeta:
       '@aws-sdk/credential-provider-node':
@@ -4642,6 +4642,7 @@ packages:
 
   tw-animate-css@1.4.0:
     resolution: {integrity: sha512-7bziOlRqH0hJx80h/3mbicLW7o8qLsH5+RaLR2t+OHM3D0JlWGODQKQ4cxbK7WlvmUxpcj6Kgu6EKqjrGFe3QQ==}
+    deprecated: Versions prior to 1.5.0 are no longer maintained. Please update to version 1.5.0+
 
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
@@ -4910,18 +4911,6 @@ packages:
   write-file-atomic@5.0.1:
     resolution: {integrity: sha512-+QU2zd6OTD8XWIJCbffaiQeH9U73qIqafo1x6V1snCWYGJf6cVE0cDR4D8xRzcEnfI21IFrUPzPGtcPf8AC+Rw==}
     engines: {node: ^14.17.0 || ^16.13.0 || >=18.0.0}
-
-  ws@8.21.3:
-    resolution: {integrity: sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
 
   ws@8.23.1:
     resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
@@ -5344,7 +5333,7 @@ snapshots:
     dependencies:
       command-exists: 1.2.9
       node-fetch: 2.7.0
-      ws: 8.21.3
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - encoding
@@ -5573,7 +5562,7 @@ snapshots:
       google-auth-library: 10.9.1
       p-retry: 4.6.2
       protobufjs: 7.6.5
-      ws: 8.21.3
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -5834,21 +5823,6 @@ snapshots:
       '@tybys/wasm-util': 0.10.2
     optional: true
 
-  '@openai/agents-core@0.16.0(ws@8.21.3)(zod@4.6.7)':
-    dependencies:
-      '@standard-schema/spec': 1.1.0
-      debug: 4.4.3
-      openai: 7.4.0(ws@8.21.3)(zod@4.6.7)
-    optionalDependencies:
-      '@modelcontextprotocol/client': 2.3.1
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - '@aws-sdk/credential-provider-node'
-      - '@smithy/hash-node'
-      - '@smithy/signature-v4'
-      - supports-color
-      - ws
-
   '@openai/agents-core@0.16.0(ws@8.23.1)(zod@4.6.7)':
     dependencies:
       '@standard-schema/spec': 1.1.0
@@ -5856,19 +5830,6 @@ snapshots:
       openai: 7.4.0(ws@8.23.1)(zod@4.6.7)
     optionalDependencies:
       '@modelcontextprotocol/client': 2.3.1
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - '@aws-sdk/credential-provider-node'
-      - '@smithy/hash-node'
-      - '@smithy/signature-v4'
-      - supports-color
-      - ws
-
-  '@openai/agents-openai@0.16.0(ws@8.21.3)(zod@4.6.7)':
-    dependencies:
-      '@openai/agents-core': 0.16.0(ws@8.21.3)(zod@4.6.7)
-      debug: 4.4.3
-      openai: 7.4.0(ws@8.21.3)(zod@4.6.7)
       zod: 4.6.7
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
@@ -5892,10 +5853,10 @@ snapshots:
 
   '@openai/agents-realtime@0.16.0(zod@4.6.7)':
     dependencies:
-      '@openai/agents-core': 0.16.0(ws@8.21.3)(zod@4.6.7)
+      '@openai/agents-core': 0.16.0(ws@8.23.1)(zod@4.6.7)
       '@types/ws': 8.18.1
       debug: 4.4.3
-      ws: 8.21.3
+      ws: 8.23.1
       zod: 4.6.7
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
@@ -5904,23 +5865,6 @@ snapshots:
       - bufferutil
       - supports-color
       - utf-8-validate
-
-  '@openai/agents@0.16.0(ws@8.21.3)(zod@4.6.7)':
-    dependencies:
-      '@openai/agents-core': 0.16.0(ws@8.21.3)(zod@4.6.7)
-      '@openai/agents-openai': 0.16.0(ws@8.21.3)(zod@4.6.7)
-      '@openai/agents-realtime': 0.16.0(zod@4.6.7)
-      debug: 4.4.3
-      openai: 7.4.0(ws@8.21.3)(zod@4.6.7)
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - '@aws-sdk/credential-provider-node'
-      - '@smithy/hash-node'
-      - '@smithy/signature-v4'
-      - bufferutil
-      - supports-color
-      - utf-8-validate
-      - ws
 
   '@openai/agents@0.16.0(ws@8.23.1)(zod@4.6.7)':
     dependencies:
@@ -8817,19 +8761,9 @@ snapshots:
       powershell-utils: 0.2.0
       wsl-utils: 1.0.0
 
-  openai@6.39.0(ws@8.21.3)(zod@4.6.7):
-    optionalDependencies:
-      ws: 8.21.3
-      zod: 4.6.7
-
   openai@6.39.0(ws@8.23.1)(zod@4.6.7):
     optionalDependencies:
       ws: 8.23.1
-      zod: 4.6.7
-
-  openai@7.4.0(ws@8.21.3)(zod@4.6.7):
-    optionalDependencies:
-      ws: 8.21.3
       zod: 4.6.7
 
   openai@7.4.0(ws@8.23.1)(zod@4.6.7):
@@ -9889,8 +9823,6 @@ snapshots:
     dependencies:
       imurmurhash: 0.1.4
       signal-exit: 4.1.0
-
-  ws@8.21.3: {}
 
   ws@8.23.1: {}
 
