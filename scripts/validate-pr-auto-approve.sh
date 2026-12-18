@@ -34,7 +34,7 @@ with open(sys.argv[1]) as f:
 on = d.get('on', d.get(True))
 prt = on.get('pull_request_target', {}) if isinstance(on, dict) else {}
 types = prt.get('types', [])
-expected = ['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled']
+expected = ['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled', 'edited']
 if types != expected:
     print("bad: " + str(types))
     sys.exit(1)
@@ -52,7 +52,10 @@ with open(sys.argv[1]) as f:
     d = yaml.safe_load(f)
 preflight = d.get('jobs', {}).get('preflight', {})
 cond = preflight.get('if', '').strip()
-expected = 'github.event.pull_request.head.repo.full_name == github.repository'
+# The fork guard, then: an edit runs the jobs only when it changes the body of
+# a PR carrying a CVE Monitor signature line (cve-monitor-deps).
+expected = ("github.event.pull_request.head.repo.full_name == github.repository && "
+            "(github.event.action != 'edited' || github.event.changes.body && contains(github.event.pull_request.body, 'cve-monitor-signature:'))")
 if cond != expected:
     print("bad: " + repr(cond))
     sys.exit(1)
@@ -117,6 +120,48 @@ print("bad: no checkout step found")
 sys.exit(1)
 EOF
 then pass "base SHA checkout"; else fail "base SHA checkout"; fi
+
+# ---------------------------------------------------------------------------
+# cve-monitor-deps: signed CVE Monitor dependency-only PRs, base code only
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- cve-monitor-deps job ---"
+if python3 - "$WF" <<'EOF'
+import yaml, sys
+with open(sys.argv[1]) as f:
+    d = yaml.safe_load(f)
+jobs = d.get('jobs', {})
+job = jobs.get('cve-monitor-deps')
+if not job:
+    print("bad: job missing")
+    sys.exit(1)
+needs = job.get('needs', [])
+if isinstance(needs, str):
+    needs = [needs]
+if needs != ['preflight']:
+    print("bad: cve-monitor-deps.needs=" + str(needs))
+    sys.exit(1)
+cond = job.get('if', '')
+for part in ("github.event.pull_request.head.repo.full_name == github.repository",
+             "needs.preflight.outputs.short_circuit != 'true'",
+             "!contains(needs.preflight.outputs.labels, ',firefighting,')",
+             "contains(github.event.pull_request.body, 'cve-monitor-signature:')"):
+    if part not in cond:
+        print("bad: cve-monitor-deps.if lacks " + part)
+        sys.exit(1)
+checkouts = [s for s in job.get('steps', []) if s.get('uses', '').startswith('actions/checkout')]
+if len(checkouts) != 1 or checkouts[0].get('with', {}).get('ref') != '${{ github.event.pull_request.base.sha }}':
+    print("bad: cve-monitor-deps must check out the base sha, once")
+    sys.exit(1)
+ev = jobs.get('evaluate', {})
+ev_needs = ev.get('needs', [])
+if isinstance(ev_needs, str):
+    ev_needs = [ev_needs]
+if 'cve-monitor-deps' not in ev_needs or "needs.cve-monitor-deps.outputs.approved != 'true'" not in ev.get('if', ''):
+    print("bad: evaluate must wait for cve-monitor-deps and skip when it approved")
+    sys.exit(1)
+EOF
+then pass "cve-monitor-deps checks out base only and gates evaluate"; else fail "cve-monitor-deps job wrong"; fi
 
 # ---------------------------------------------------------------------------
 # UNTRUSTED_USER_INPUT delimiters in user message
@@ -238,7 +283,10 @@ with open(sys.argv[1]) as f:
 conc = d.get('concurrency', {})
 group = conc.get('group', '')
 cip = conc.get('cancel-in-progress', False)
-expected_group = 'pr-auto-approve-${{ github.event.pull_request.number }}'
+# Per PR; an edit that is not a body change on a PR carrying a CVE Monitor
+# signature line gets a group of its own, so it cannot cancel a run in flight.
+expected_group = ("pr-auto-approve-${{ github.event.pull_request.number }}"
+                  "${{ !(github.event.action != 'edited' || github.event.changes.body && contains(github.event.pull_request.body, 'cve-monitor-signature:')) && format('-other-edit-{0}', github.run_id) || '' }}")
 if group != expected_group or cip is not True:
     print("bad group=" + repr(group) + " cancel-in-progress=" + str(cip))
     sys.exit(1)
