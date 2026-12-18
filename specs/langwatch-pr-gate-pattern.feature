@@ -58,20 +58,29 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     Given PR #1 introduces `.github/workflows/pr-auto-approve.yml`
     When the workflow's `on:` block is inspected
     Then it triggers on `pull_request_target`
-    And its `types` list equals `[opened, synchronize, reopened, labeled, unlabeled]`
+    And its `types` list equals `[opened, synchronize, reopened, labeled, unlabeled, edited]`
 
   @integration
   Scenario: preflight job skips fork PRs
     Given a pull_request_target event from a fork
     When the `preflight` job is evaluated
-    Then its `if:` condition is `github.event.pull_request.head.repo.full_name == github.repository`
+    Then its `if:` condition starts with `github.event.pull_request.head.repo.full_name == github.repository`
     And subsequent jobs do not run
 
   @integration
   Scenario: Decision tree order is preserved verbatim from the reference
     Given a PR with no prior approvals and no `firefighting` label
     When the workflow evaluates approval status for the current `head_sha`
-    Then the order of branches is exactly: (a) bot already approved current head_sha → no-op, (b) other approval (human or non-self bot) on current head_sha → no-op, (c) `firefighting` label present → bot APPROVE skipping evaluation, (d) otherwise → LLM evaluation
+    Then the order of branches is exactly: (a) bot already approved current head_sha → no-op, (b) other approval (human or non-self bot) on current head_sha → no-op, (c) `firefighting` label present → bot APPROVE skipping evaluation, (d) a `cve-monitor-signature:` line in the body → the cve-monitor-deps checks, which approve and skip evaluation or comment the failed rule, (e) otherwise → LLM evaluation
+
+  @integration
+  Scenario: A signed CVE Monitor dependency-only PR is approved without the LLM
+    Given a PR by laze-agents[bot] from the same repository
+    And its body has a `cve-monitor-signature:` line that verifies over "<owner/repo>#<pr>:<head sha>" with `.github/cve-monitor-pr-signing.pub.pem` from the base branch
+    And every changed line only moves the version of an existing dependency, within its major, with lockfile sources on the registries only
+    When the `cve-monitor-deps` job runs on base-branch code with the diff read through the API
+    Then the bot APPROVEs the head sha and the LLM evaluation is skipped
+    But when any of those rules fails, it comments the failed rule, approves nothing, and the LLM evaluation runs as before
 
   @integration
   Scenario: Bot no-ops when it has already approved the current head_sha
@@ -160,7 +169,8 @@ Feature: Adopt langwatch/langwatch PR gate pattern
   Scenario: PR #1 uses the expected concurrency keying
     Given the `concurrency:` block of `pr-auto-approve.yml`
     When the keying is inspected
-    Then `group` equals `pr-auto-approve-${{ github.event.pull_request.number }}`
+    Then `group` starts with `pr-auto-approve-${{ github.event.pull_request.number }}`
+    And an edit that is not a body change on a PR carrying a CVE Monitor signature line gets a group of its own
     And `cancel-in-progress` equals `true`
 
   @unit

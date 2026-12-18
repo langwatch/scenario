@@ -78,3 +78,10 @@ jobs:
       - name: Test the examples budget gate's own decisions
         if: ${{ !cancelled() }}
         run: bash scripts/test-examples-budget-gate.sh
+
+      # The rules of pr-auto-approve.yml's cve-monitor-deps approve path:
+      # recorded CVE Monitor diffs pass, and unsafe diffs fail on their rule.
+      # Node's own test runner, no install.
+      - name: Test the cve-monitor-deps rules
+        if: ${{ !cancelled() }}
+        run: node --test --experimental-strip-types .github/scripts/cve-monitor-deps.test.ts
