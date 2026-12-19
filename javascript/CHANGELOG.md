@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.1](https://github.com/langwatch/scenario/compare/javascript/v2.0.0...javascript/v2.0.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **examples:** default the A2A example model to gpt-6-luna ([#1095](https://github.com/langwatch/scenario/issues/1095)) ([ea207c7](https://github.com/langwatch/scenario/commit/ea207c7d24c2dea49d4dbec53c0afddb8c62d2ce))
+* **security:** fix 33 advisories (filelock, undici) ([#1082](https://github.com/langwatch/scenario/issues/1082)) ([8e0d092](https://github.com/langwatch/scenario/commit/8e0d092a446aba62a2dea1b7379793a681bc2314))
+* **security:** fix GHSA-37g9-w4hg-h9qr (ws) ([#1099](https://github.com/langwatch/scenario/issues/1099)) ([70d89a1](https://github.com/langwatch/scenario/commit/70d89a1f52041f99303ee99b73f6d533b7d871e7))
+* **security:** raise @opentelemetry/core, litellm and python-multipart ([#1094](https://github.com/langwatch/scenario/issues/1094)) ([c552bdd](https://github.com/langwatch/scenario/commit/c552bdd429e97c9acc3b1d64a1c17a0d63582a45))
+* **security:** sprint fixes for 41 advisories (litellm, pydantic-ai-slim, httpx2, pydantic) ([#1101](https://github.com/langwatch/scenario/issues/1101)) ([2b3664b](https://github.com/langwatch/scenario/commit/2b3664bb7898a8f1792b7a9fb2ae5236e8a49409))
+
 ## [2.0.0](https://github.com/langwatch/scenario/compare/javascript/v1.8.3...javascript/v2.0.0) (2026-12-07)
 
 
