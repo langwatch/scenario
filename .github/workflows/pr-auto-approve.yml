@@ -135,9 +135,11 @@ jobs:
               repo: context.repo.repo,
               issue_number: prNumber,
             });
-            const labeler = labelEvents.filter((e) => e.event === "labeled" && e.label?.name === "firefighting").at(-1)?.actor;
+            const labelEvent = labelEvents.filter((e) => e.event === "labeled" && e.label?.name === "firefighting").at(-1);
+            const labeler = labelEvent?.actor;
+            const byPerson = labeler?.type === "User" && !labeler.login.endsWith("[bot]") && !labelEvent.performed_via_github_app;
             let labelerMayApprove = false;
-            if (labeler && labeler.type === "User" && !labeler.login.endsWith("[bot]")) {
+            if (byPerson) {
               const { data: access } = await github.rest.repos.getCollaboratorPermissionLevel({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
