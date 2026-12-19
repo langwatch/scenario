@@ -118,27 +118,35 @@ markers = ["agent_test: marks tests as agent scenario tests"]
 [tool.uv]
 constraint-dependencies = [
     "urllib3>=2.8.1",  # security: urllib3 advisories covering <2.8.1
-    "python-liquid>=2.2.1",
-    "filelock>=4.3.0",  # security: filelock advisories covering <4.3.0
-    "virtualenv>=21.14.13",  # security: virtualenv advisories covering <21.14.13
+    "python-liquid>=2.3.1",  # security: python-liquid advisory GHSA-p96j-3hvr-2h7f covering <2.3.1
+    "filelock>=4.4.2",  # security: filelock advisories covering <4.3.0 and GHSA-wr33-425q-xc9r / GHSA-57mj-2m8m-5rrq (<=4.4.1)
+    "virtualenv>=21.16.0",  # security: virtualenv advisories covering <21.14.13 and GHSA-q8x5-5vj8-hpr9 / GHSA-6c98-5j4p-f69x (<=21.15.14)
     "fsspec>=2026.6.0",  # security: fsspec advisory covering <2026.6.0
     "mako>=1.4.2",  # security: Mako advisory covering <=1.4.1
     "multidict>=6.9.1",  # security: multidict advisory covering 6.7.0-6.9.0
-    "pydantic-ai-slim>=1.107.7",  # security: pydantic-ai advisories fixed on the 1.x line up to 1.107.7
+    "pydantic-ai-slim>=1.107.12",  # security: pydantic-ai advisories fixed on the 1.x line up to 1.107.12 (GHSA-hhg5-78fg-8wp7 and the 1.107.8-1.107.10 fixes)
     "pillow>=13.0.0",  # security: Pillow advisories covering <13.0.0
     "gitpython>=3.2.1",  # security: GitPython advisories covering <=3.2.0
     "pyasn1>=0.6.5",  # security: pyasn1 advisories (#534, #535) and four HIGH quadratic decoding ones fixed in 0.6.5
     "aiohttp>=3.14.4",  # security: aiohttp advisories (#594-#596, and three covering <=3.14.3)
     "cryptography>=50.0.0",  # security: cryptography advisory (#597)
     "anyio>=4.14.2",  # security: anyio advisories (#745, #746)
-    "httpx2>=2.12.0",  # security: httpx2 advisories (#708-#710)
+    "httpx2>=2.18.0",  # security: httpx2 advisories (#708-#710) and CVE-2026-142230/142020/132651/140868 (<2.18.0)
     "httpcore2>=2.10.0",  # security: httpcore2 advisory (#707)
     "pyjwt>=2.15.0",  # security: PyJWT advisories covering <=2.14.0
-    "litellm>=1.112.2",  # security: litellm advisories covering <1.95.0 and 1.91.0-1.100.3, two HIGH, a CRITICAL one fixed in 1.103.10, and GHSA-mr5r-2ffj-28wp (HIGH) fixed in 1.112.2
+    # security: litellm advisories covering <1.95.0 and 1.91.0-1.100.3, two HIGH, a CRITICAL one fixed in 1.103.10,
+    # GHSA-mr5r-2ffj-28wp (HIGH) fixed in 1.112.2, and GHSA-6g5v-v6mm-qqfv (CRITICAL, 9.9) plus three HIGH fixed in 1.114.1.
+    # Release-age exception: 1.114.1 was published 2026-12-18, under the 7-day cooldown, taken early for the CVSS 9.9 fix.
+    # Exception expires 2026-12-25 (1.114.1 is then 7 days old); nothing to undo after that.
+    "litellm>=1.114.1",
     "pyarrow>=26.0.0",  # security: pyarrow advisory covering <26.0.0 (streamlit, report extra)
     "certifi>=2026.10.19",  # security: certifi advisory covering <2026.10.19
     "black>=26.10.1",  # security: black advisory covering <26.10.1
     "opentelemetry-api>=1.45.2",  # security: opentelemetry-api advisories covering <=1.45.1
+    "fastapi>=0.163.2",  # security: fastapi GHSA-f56c-v883-vx8r covering 0.123.2-0.163.1
+    "markdown>=3.11.3",  # security: Python-Markdown CVE-2019-25781 covering 3.0-3.11.2
+    "pydantic>=2.14.2",  # security: pydantic CVE-2026-133424/133426/133428/133429 covering <2.14.2
+    "tokenizers>=0.23.3",  # security: tokenizers CVE-2026-85670 covering <=0.23.2
 ]
 
 
