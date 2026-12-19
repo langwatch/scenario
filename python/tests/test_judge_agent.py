@@ -767,3 +767,101 @@ async def test_ac5b_stt_bridge_judge_invokes_transcribe_segments():
         mock_ts.assert_called_once_with(recording)
     finally:
         context_scenario.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("tool_choice", "expected_instruction"),
+    [
+        ("required", "one of the provided tools"),
+        ({"type": "function", "function": {"name": "finish_test"}}, "finish_test"),
+    ],
+)
+@pytest.mark.parametrize("missing_content", ["", "The scenario appears to pass."])
+def test_judge_retries_missing_forced_tool_once(
+    tool_choice: str | dict[str, Any], expected_instruction: str, missing_content: str
+) -> None:
+    judge = JudgeAgent(model="openai/local-test", criteria=["Uses a source"])
+    missing = MagicMock()
+    missing.choices = [MagicMock()]
+    missing.choices[0].message.content = missing_content
+    missing.choices[0].message.tool_calls = None
+    recovered = MagicMock()
+    recovered.choices = [MagicMock()]
+    recovered.choices[0].message.tool_calls = [MagicMock()]
+    original = [{"role": "user", "content": "Evaluate this conversation."}]
+    tools = [{"type": "function", "function": {"name": "finish_test"}}]
+
+    with patch(
+        "scenario.judge_agent.litellm.completion", side_effect=[missing, recovered]
+    ) as completion:
+        result = judge._completion(
+            messages=original, tools=tools, tool_choice=tool_choice
+        )
+
+    assert result is recovered
+    assert completion.call_count == 2
+    retry = completion.call_args.kwargs
+    assert retry["tool_choice"] == tool_choice
+    assert retry["tools"] == tools
+    assert retry["messages"][:-1] == original
+    assert expected_instruction in retry["messages"][-1]["content"]
+    assert original == [{"role": "user", "content": "Evaluate this conversation."}]
+
+
+def test_judge_does_not_invent_a_verdict_after_exhausting_the_retry() -> None:
+    judge = JudgeAgent(model="openai/local-test", criteria=["Uses a source"])
+    response = MagicMock()
+    response.choices = [MagicMock()]
+    response.choices[0].message.content = "The scenario appears to pass."
+    response.choices[0].message.tool_calls = None
+    messages = [{"role": "user", "content": "Evaluate this conversation."}]
+    tools = [{"type": "function", "function": {"name": "finish_test"}}]
+    with patch(
+        "scenario.judge_agent.litellm.completion", return_value=response
+    ) as completion:
+        result = judge._completion(
+            messages=messages, tools=tools, tool_choice="required"
+        )
+        with pytest.raises(Exception, match="tool calls not found"):
+            judge._parse_response(
+                result,
+                ["Uses a source"],
+                messages,
+                input_messages=[],
+                verdict_forced=True,
+            )
+    assert completion.call_count == 2
+
+
+def test_judge_does_not_retry_an_optional_tool_choice() -> None:
+    judge = JudgeAgent(model="openai/local-test", criteria=["Uses a source"])
+    response = MagicMock()
+    response.choices = [MagicMock()]
+    response.choices[0].message.tool_calls = None
+    with patch(
+        "scenario.judge_agent.litellm.completion", return_value=response
+    ) as completion:
+        assert (
+            judge._completion(messages=[], tools=[{}], tool_choice="auto") is response
+        )
+    assert completion.call_count == 1
+
+
+def test_judge_missing_criteria_reask_remains_one_call() -> None:
+    judge = JudgeAgent(model="openai/local-test", criteria=["Uses a source"])
+    missing = MagicMock()
+    missing.choices = [MagicMock()]
+    missing.choices[0].message.tool_calls = None
+    with patch(
+        "scenario.judge_agent.litellm.completion", return_value=missing
+    ) as completion:
+        assert (
+            judge._reask_unanswered(
+                messages=[],
+                args={"criteria": {}},
+                missing=["Uses a source"],
+                effective_criteria=["Uses a source"],
+            )
+            is None
+        )
+    assert completion.call_count == 1
