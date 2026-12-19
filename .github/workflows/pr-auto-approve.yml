@@ -11,11 +11,13 @@ name: Auto-approve for validated Low-Risk or Firefighting Check
 # Decision tree, in order:
 #   1. Bot already approved current head_sha → no-op (idempotency).
 #   2. Human already approved current head_sha → no-op.
-#   3. `firefighting` label present → bot APPROVE, skip everything else.
+#   3. `firefighting` label present → bot APPROVE when a person with write
+#      access added it, skip everything else.
 #   4. A `cve-monitor-signature:` line in the body → cve-monitor-deps checks
 #      (signature, dependency-only diff) → bot APPROVE, skip 5; or a comment
 #      naming the failed rule, then 5 as usual.
 #   5. Otherwise → low-risk evaluation (size/path/LLM) → label + comment + approve, or remove label + comment.
+#      A laze-agents[bot] PR never gets the low-risk approval.
 #
 # An edit runs the jobs only when it changes the body of a PR that carries a
 # CVE Monitor signature line: CVE Monitor signs each new head after its push
@@ -125,6 +127,36 @@ jobs:
         with:
           script: |
             const prNumber = parseInt(process.env.PR_NUMBER, 10);
+
+            // Every Laze agent acts as laze-agents[bot], so the label counts only when a person
+            // with write access put it on; a bot or an outside account never approves this way.
+            const labelEvents = await github.paginate(github.rest.issues.listEvents, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+            });
+            const labelEvent = labelEvents.filter((e) => e.event === "labeled" && e.label?.name === "firefighting").at(-1);
+            const labeler = labelEvent?.actor;
+            const byPerson = labeler?.type === "User" && !labeler.login.endsWith("[bot]") && !labelEvent.performed_via_github_app;
+            let labelerMayApprove = false;
+            if (byPerson) {
+              const { data: access } = await github.rest.repos.getCollaboratorPermissionLevel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                username: labeler.login,
+              });
+              labelerMayApprove = access.permission === "admin" || access.permission === "write";
+            }
+            if (!labelerMayApprove) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body: "**Firefighting label not accepted**\n\nThe `firefighting` label approves only when a person with write access adds it. It was added by `" + (labeler?.login ?? "unknown") + "`, so this PR needs a human review.",
+              });
+              core.warning(`firefighting label on PR #${prNumber} was added by ${labeler?.login ?? "unknown"}; no approval.`);
+              return;
+            }
 
             try {
               await github.rest.issues.removeLabel({
@@ -278,6 +310,7 @@ jobs:
             let diff = "";
             let diffError = "";
             let changedFiles = [];
+            let lockfiles = [];
             try {
               const basehead = `${pr.base.ref}...${headSha}`;
               const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead, per_page: 100 });
@@ -287,6 +320,9 @@ jobs:
               } else {
                 const raw = await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead, mediaType: { format: "diff" } });
                 diff = String(raw.data);
+                // Each changed lockfile whole, at the merge base and at the head: a diff cannot say
+                // whether a package is new.
+                lockfiles = await rules.readLockfiles({ github, owner, repo, baseSha: comparison.merge_base_commit.sha, headSha, changedFiles });
               }
             } catch (error) {
               diffError = "the API would not serve the diff";
@@ -310,6 +346,7 @@ jobs:
               diff,
               diffError,
               changedFiles,
+              lockfiles,
               publicKeyPem,
             });
 
@@ -607,9 +644,14 @@ jobs:
           script: |
             const prNumber = parseInt(process.env.PR_NUMBER, 10);
             const headSha = process.env.HEAD_SHA;
-            const qualifies = process.env.QUALIFIES === "true";
+            // A model's verdict never approves an agent's own work: every Laze agent opens PRs as
+            // laze-agents[bot], so those always get a human review.
+            const agentAuthored = context.payload.pull_request?.user?.login === "laze-agents[bot]";
+            const qualifies = process.env.QUALIFIES === "true" && !agentAuthored;
             const scope = process.env.SCOPE;
-            const reasoning = process.env.REASONING;
+            const reasoning = agentAuthored
+              ? "Opened by laze-agents[bot]. The low-risk evaluation never approves an agent's pull request."
+              : process.env.REASONING;
 
             // Drop previous bot assessment comments to keep the PR thread tidy.
             const comments = await github.paginate(github.rest.issues.listComments, {
