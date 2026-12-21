@@ -231,22 +231,22 @@ import os
 import asyncio
 import websockets
 from scenario import realtime_langwatch_session
-from scenario.config.voice_models import OPENAI_REALTIME_MODEL
 
 OPENAI_API_KEY = os.environ["OPENAI_API_KEY"]
 LANGWATCH_API_KEY = os.environ["LANGWATCH_API_KEY"]
 
 async def run_realtime_session():
+    model = "gpt-realtime-2.1-mini"
     async with realtime_langwatch_session(
         name="my-production-session",
-        model=OPENAI_REALTIME_MODEL,
+        model=model,
         api_key=LANGWATCH_API_KEY,
     ) as session:
         # Open your raw Realtime WebSocket here.
         # After each agent turn, call session.log_turn() with the
         # transcripts you receive from the Realtime event stream.
         async with websockets.connect(
-            f"wss://api.openai.com/v1/realtime?model={OPENAI_REALTIME_MODEL}",
+            f"wss://api.openai.com/v1/realtime?model={model}",
             additional_headers={"Authorization": f"Bearer {OPENAI_API_KEY}"},
         ) as ws:
             # ... send/receive events as normal ...
@@ -254,7 +254,7 @@ async def run_realtime_session():
             await session.log_turn(
                 user_transcript="I want to cancel my subscription",
                 agent_transcript="Of course, I can help with that.",
-                model=OPENAI_REALTIME_MODEL,
+                model=model,
                 latency_ms=430,
             )
 
