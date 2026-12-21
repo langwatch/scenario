@@ -99,17 +99,17 @@ class RealtimeLangWatchSession:
     :meth:`log_turn` after each agent turn::
 
         from scenario import realtime_langwatch_session
-        from scenario.config.voice_models import OPENAI_REALTIME_MODEL
 
+        model = "gpt-realtime-2.1-mini"
         async with realtime_langwatch_session(
             name="my-production-session",
-            model=OPENAI_REALTIME_MODEL,
+            model=model,
         ) as session:
             ...  # drive your raw Realtime WebSocket
             await session.log_turn(
                 user_transcript="I want to cancel my subscription",
                 agent_transcript="Of course, I can help with that.",
-                model=OPENAI_REALTIME_MODEL,
+                model=model,
                 latency_ms=430,
             )
 
