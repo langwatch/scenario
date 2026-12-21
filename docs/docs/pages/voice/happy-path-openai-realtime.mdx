@@ -64,6 +64,7 @@ async def test_realtime_handles_cancellation():
         agents=[
             # The model IS the agent — instructions + voice + tools live here.
             OpenAIRealtimeAgentAdapter(
+                model="gpt-realtime-2.1-mini",
                 voice="alloy",
                 instructions=(
                     "You are a customer support agent. Help users cancel "
@@ -110,6 +111,7 @@ If your agent uses OpenAI Realtime tool calling, pass the tool schemas:
 
 ```python
 OpenAIRealtimeAgentAdapter(
+    model="gpt-realtime-2.1-mini",
     voice="alloy",
     instructions="...",
     tools=[
@@ -158,11 +160,13 @@ from scenario.types import AgentRole
 
 agents = [
     OpenAIRealtimeAgentAdapter(
+        model="gpt-realtime-2.1-mini",
         voice="alloy",
         instructions="You are a helpful support agent.",
         role=AgentRole.AGENT,      # the agent under test
     ),
     OpenAIRealtimeAgentAdapter(
+        model="gpt-realtime-2.1-mini",
         voice="nova",
         instructions="You are a confused elderly customer. Speak slowly.",
         role=AgentRole.USER,       # the user simulator
@@ -201,6 +205,7 @@ async def test_instruction_variants(instructions, expected_to_pass):
     result = await scenario.run(
         agents=[
             OpenAIRealtimeAgentAdapter(
+                model="gpt-realtime-2.1-mini",
                 voice="alloy",
                 instructions=instructions,
             ),
