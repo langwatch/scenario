@@ -41,7 +41,8 @@ Feature: A langwatch/ model id judges with only a LangWatch API key
   Scenario: A default model's provider settings never reach LangWatch
     Given the default model is a ModelConfig with its own provider headers and settings
     When a judge is created with the model "langwatch/judge-preview"
-    Then its calls carry none of the default model's headers or settings, only the LangWatch key
+    Then its calls carry none of the default model's address, key, headers or provider settings, only the LangWatch key
+    And the judge's own temperature and token limit still apply
 
   @unit
   Scenario: A langwatch/ model without a LangWatch API key fails before any call

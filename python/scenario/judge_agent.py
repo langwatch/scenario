@@ -586,11 +586,12 @@ class JudgeAgent(AgentAdapter):
         self.api_key = params.api_key
         # Only the judge's own extras: a default ModelConfig's headers and settings are for the
         # author's provider, and must never reach LangWatch.
-        self._extra_params = {
-            key: value for key, value in own_extra_params.items() if key != "extra_headers"
-        }
+        self._extra_params = dict(own_extra_params)
         if params.extra_headers:
-            self._extra_params["extra_headers"] = params.extra_headers
+            self._extra_params["extra_headers"] = {
+                **own_extra_params.get("extra_headers", {}),
+                **params.extra_headers,
+            }
         # LangWatch Judge (preview) never calls the outline's discovery tools, so it always
         # reads the whole transcript and trace.
         self._token_threshold = sys.maxsize

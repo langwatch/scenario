@@ -111,6 +111,7 @@ async def test_default_model_provider_settings_never_reach_langwatch():
                 "api_base": "https://provider.example.com",
                 "extra_headers": {"api-key": "sk-provider", "Authorization": "Bearer sk-provider"},
                 "api_version": "2026-01-01",
+                "temperature": 0.3,
             }
         )
     )
@@ -122,6 +123,22 @@ async def test_default_model_provider_settings_never_reach_langwatch():
     assert kwargs["api_base"] == "https://app.langwatch.ai/api/judge-preview/v1"
     assert "extra_headers" not in kwargs
     assert "api_version" not in kwargs
+    assert kwargs["temperature"] == 0.3
+
+
+@pytest.mark.asyncio
+async def test_judge_keeps_its_own_headers_beside_the_project_id(monkeypatch):
+    """The author's own judge headers travel with the LangWatch project id."""
+    monkeypatch.setenv("LANGWATCH_PROJECT_ID", "project_123")
+
+    judge = JudgeAgent(
+        criteria=["is polite"],
+        model="langwatch/judge-preview",
+        extra_headers={"X-Team": "qa"},
+    )
+    kwargs = await _first_completion_kwargs(judge)
+
+    assert kwargs["extra_headers"] == {"X-Team": "qa", "X-Project-Id": "project_123"}
 
 
 @pytest.mark.asyncio
