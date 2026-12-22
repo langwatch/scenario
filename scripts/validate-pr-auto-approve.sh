@@ -346,7 +346,8 @@ if len(steps) != 1:
     sys.exit(1)
 step = steps[0]
 model_env = str(step.get('env', {}).get('MODEL', ''))
-run = step.get('run', '')
+# Shell comment lines are ignored: only the code that builds the payload counts.
+run = '\n'.join(l for l in step.get('run', '').splitlines() if not l.lstrip().startswith('#'))
 problems = []
 if not re.match(r'^\$\{\{\s*vars\.AUTO_APPROVE_MODEL\s*\|\|', model_env):
     problems.append("MODEL env does not read vars.AUTO_APPROVE_MODEL: " + repr(model_env))
