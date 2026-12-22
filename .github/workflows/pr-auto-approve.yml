@@ -609,6 +609,7 @@ jobs:
           if [ "$RESULT" = "null" ] || [ -z "$RESULT" ]; then
             echo "Gateway error:"
             echo "$RESPONSE" | jq .
+            echo "::error::The gateway gave no verdict for model $MODEL. If the model is retired, set the AUTO_APPROVE_MODEL repo variable."
             exit 1
           fi
 
