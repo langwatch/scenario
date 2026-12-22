@@ -51,6 +51,11 @@ Feature: A langwatch/ model id judges with only a LangWatch API key
     Then it fails with a message naming LANGWATCH_API_KEY
 
   @unit
+  Scenario: A judge given its own key or address for a langwatch/ model fails before any call
+    When a judge is created with the model "langwatch/judge-preview" and its own api_key or api_base
+    Then it fails with a message saying the key comes from LANGWATCH_API_KEY and the address from LANGWATCH_ENDPOINT
+
+  @unit
   Scenario: Another langwatch/ model fails before any call and names the judge model
     When a judge is created with the model "langwatch/evals-preview"
     Then it fails with a message naming "langwatch/judge-preview" as the model the judge takes

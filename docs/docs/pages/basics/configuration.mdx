@@ -168,7 +168,7 @@ scenario.judgeAgent({
 
 :::
 
-LangWatch Judge (preview) runs on LangWatch Cloud for organisations where it is released, and every judge call is billed to your LangWatch organisation. Where it is not available, the first judge call fails with a message saying so. A judge given `langwatch/judge-preview` without `LANGWATCH_API_KEY`, or a user simulator or red-team agent given a `langwatch/` model, fails when it is created. In TypeScript, a `langwatch/` model set as the default in `scenario.config` is checked on the agent's first turn instead, still before any model is called. A default model's address, key and headers are never sent to LangWatch.
+LangWatch Judge (preview) runs on LangWatch Cloud for organisations where it is released, and every judge call is billed to your LangWatch organisation. Where it is not available, the first judge call fails with a message saying so. A judge given `langwatch/judge-preview` without `LANGWATCH_API_KEY`, or a user simulator or red-team agent given a `langwatch/` model, fails when it is created. In TypeScript, a `langwatch/` model set as the default in `scenario.config` is checked on the agent's first turn instead, still before any model is called. A default model's address, key, headers, temperature and token limit are never sent to LangWatch, and a Python `JudgeAgent` given its own `api_key` or `api_base` with a `langwatch/` model fails when it is created: the key and address always come from `LANGWATCH_API_KEY` and `LANGWATCH_ENDPOINT`.
 
 ---
 

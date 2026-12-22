@@ -239,3 +239,10 @@ def test_without_a_model_the_default_is_unchanged():
     """@scenario Without a configured model the default is unchanged"""
     with pytest.raises(Exception, match="initialized without a model"):
         JudgeAgent(criteria=["is polite"])
+
+
+@pytest.mark.parametrize("own", [{"api_key": "sk-mine"}, {"api_base": "https://mine.example.com"}])
+def test_judge_refuses_its_own_key_or_address_on_a_langwatch_model(own):
+    """@scenario A judge given its own key or address for a langwatch/ model fails before any call"""
+    with pytest.raises(ValueError, match="LANGWATCH_API_KEY"):
+        JudgeAgent(criteria=["is polite"], model="langwatch/judge-preview", **own)

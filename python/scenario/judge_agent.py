@@ -576,6 +576,11 @@ class JudgeAgent(AgentAdapter):
             raise Exception(agent_not_configured_error_message("JudgeAgent"))
 
         if is_langwatch_model(self.model):
+            if api_key or api_base:
+                raise ValueError(
+                    f"{self.model} takes its key from LANGWATCH_API_KEY and its address from "
+                    "LANGWATCH_ENDPOINT; remove api_key and api_base from this JudgeAgent."
+                )
             self._use_langwatch_model(
                 own_extra_params=extra_params,
                 own_temperature=temperature,
