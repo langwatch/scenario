@@ -236,6 +236,7 @@ describe("given LANGWATCH_API_KEY is set", () => {
       ...own,
     }).call(createInput());
 
+    expect(sent).toHaveLength(1);
     expect(sent[0]?.body.temperature).toBe(temperature);
     expect(sent[0]?.body.max_tokens).toBe(maxTokens);
   });
