@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentRole, type AgentInput } from "../../domain";
+import type { RemoteTraceFetcher } from "../../tracing/remote-trace-fetcher";
 import { createSpan } from "../judge/__tests__/helpers/create-span";
 import { judgeAgent } from "../judge/judge-agent";
 import { JudgeSpanCollector } from "../judge/judge-span-collector";
@@ -22,11 +23,16 @@ vi.mock("../../config", () => ({
 
 const stt = vi.hoisted(() => ({ calls: 0 }));
 
+// The simulator calls transcribeAudioMessages and the judge prepareJudgeInput; both count.
 vi.mock("../../voice/judge-stt", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   transcribeAudioMessages: vi.fn(async ({ messages }: { messages: unknown }) => {
     stt.calls += 1;
     return messages;
+  }),
+  prepareJudgeInput: vi.fn(async ({ messages }: { messages: unknown }) => {
+    stt.calls += 1;
+    return { messages };
   }),
 }));
 
@@ -213,6 +219,27 @@ describe("given LANGWATCH_API_KEY is set", () => {
     expect(sent[0]?.url).toMatch(/\/api\/judge-preview\/v1\/chat\/completions$/);
   });
 
+  /** @scenario "A default model's provider settings never reach LangWatch" */
+  it.each([
+    { own: {}, temperature: undefined, maxTokens: undefined },
+    { own: { temperature: 0.2, maxTokens: 900 }, temperature: 0.2, maxTokens: 900 },
+  ])("sends only the judge's own sampling settings (%o)", async ({ own, temperature, maxTokens }) => {
+    projectConfig.value = {
+      defaultModel: { model: "openai/gpt-6-luna", temperature: 0.7, maxTokens: 50 },
+    };
+    const sent = stubFetch();
+
+    await judgeAgent({
+      criteria: ["Agent responds politely"],
+      model: "langwatch/judge-preview",
+      spanCollector: new JudgeSpanCollector(),
+      ...own,
+    }).call(createInput());
+
+    expect(sent[0]?.body.temperature).toBe(temperature);
+    expect(sent[0]?.body.max_tokens).toBe(maxTokens);
+  });
+
   /** @scenario "A langwatch/ model without a LangWatch API key fails before any call" */
   it("fails naming LANGWATCH_API_KEY when the judge is created without the key", () => {
     vi.stubEnv("LANGWATCH_API_KEY", undefined as unknown as string);
@@ -268,6 +295,25 @@ describe("given LANGWATCH_API_KEY is set", () => {
       }).call(audioOnlyInput())
     ).rejects.toThrow(/LANGWATCH_API_KEY/);
     expect(stt.calls).toBe(0);
+  });
+
+  it("checks a langwatch default judge model before asking for trace settings", async () => {
+    vi.stubEnv("LANGWATCH_API_KEY", undefined as unknown as string);
+    projectConfig.value = { defaultModel: { model: "langwatch/judge-preview" } };
+    const recommendedSettings = vi.fn(async () => undefined);
+    const traceFetcher = { recommendedSettings } as unknown as RemoteTraceFetcher;
+
+    await expect(
+      judgeAgent({
+        criteria: ["Agent responds politely"],
+        spanCollector: new JudgeSpanCollector(),
+        traceFetcher,
+      }).call({
+        ...createInput(),
+        scenarioConfig: { ...createInput().scenarioConfig, fetchRemoteTraces: true },
+      } as AgentInput)
+    ).rejects.toThrow(/LANGWATCH_API_KEY/);
+    expect(recommendedSettings).not.toHaveBeenCalled();
   });
 
   it("refuses a langwatch default model reaching the user simulator", async () => {

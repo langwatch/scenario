@@ -576,16 +576,27 @@ class JudgeAgent(AgentAdapter):
             raise Exception(agent_not_configured_error_message("JudgeAgent"))
 
         if is_langwatch_model(self.model):
-            self._use_langwatch_model(extra_params)
+            self._use_langwatch_model(
+                own_extra_params=extra_params,
+                own_temperature=temperature,
+                own_max_tokens=max_tokens,
+            )
 
-    def _use_langwatch_model(self, own_extra_params: dict) -> None:
+    def _use_langwatch_model(
+        self,
+        own_extra_params: dict,
+        own_temperature: float,
+        own_max_tokens: Optional[int],
+    ) -> None:
         """Point the judge at LangWatch Judge (preview) with the LangWatch API key."""
         params = resolve_langwatch_model(self.model)
         self.model = params.model
         self.api_base = params.api_base
         self.api_key = params.api_key
-        # Only the judge's own extras: a default ModelConfig's headers and settings are for the
-        # author's provider, and must never reach LangWatch.
+        # Only the judge's own settings: a default ModelConfig's headers, sampling and token limit
+        # are for the author's provider, and must never reach LangWatch.
+        self.temperature = own_temperature
+        self.max_tokens = own_max_tokens
         self._extra_params = dict(own_extra_params)
         if params.extra_headers:
             self._extra_params["extra_headers"] = {

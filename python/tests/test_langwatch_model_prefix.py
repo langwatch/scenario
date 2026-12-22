@@ -112,6 +112,7 @@ async def test_default_model_provider_settings_never_reach_langwatch():
                 "extra_headers": {"api-key": "sk-provider", "Authorization": "Bearer sk-provider"},
                 "api_version": "2026-01-01",
                 "temperature": 0.3,
+                "max_tokens": 50,
             }
         )
     )
@@ -123,7 +124,27 @@ async def test_default_model_provider_settings_never_reach_langwatch():
     assert kwargs["api_base"] == "https://app.langwatch.ai/api/judge-preview/v1"
     assert "extra_headers" not in kwargs
     assert "api_version" not in kwargs
-    assert kwargs["temperature"] == 0.3
+    assert kwargs["temperature"] == 0.0
+    assert kwargs.get("max_tokens") is None
+
+
+@pytest.mark.asyncio
+async def test_judge_keeps_its_own_sampling_settings_on_langwatch():
+    """@scenario A default model's provider settings never reach LangWatch"""
+    ScenarioConfig.default_config = ScenarioConfig(
+        default_model=ModelConfig(model="openai/gpt-6-luna", temperature=0.3, max_tokens=50)
+    )
+
+    judge = JudgeAgent(
+        criteria=["is polite"],
+        model="langwatch/judge-preview",
+        temperature=0.2,
+        max_tokens=900,
+    )
+    kwargs = await _first_completion_kwargs(judge)
+
+    assert kwargs["temperature"] == 0.2
+    assert kwargs["max_tokens"] == 900
 
 
 @pytest.mark.asyncio

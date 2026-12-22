@@ -701,6 +701,23 @@ export class JudgeAgent extends JudgeAgentAdapter {
 
     const projectConfig = await getProjectConfig();
 
+    const parsedConfig = modelSchema.parse({
+      ...projectConfig?.defaultModel,
+      ...cfg,
+    });
+    const resolvedModel = resolveLangwatchModel(parsedConfig.model);
+    // Resolved before any remote call or STT, so a refused model never pays for one.
+    // LangWatch Judge (preview) takes only the judge's own sampling settings, and reads the
+    // whole trace because it never calls the discovery tools.
+    this.readsWholeTrace = isLangwatchModel(resolvedModel);
+    const mergedConfig = {
+      ...parsedConfig,
+      model: resolvedModel,
+      ...(this.readsWholeTrace
+        ? { temperature: cfg.temperature, maxTokens: cfg.maxTokens }
+        : {}),
+    };
+
     // Remote trace fetching: the per-run scenario config wins over the
     // project-wide scenario.config.js defaults.
     const fetchRemoteTraces =
@@ -752,18 +769,6 @@ export class JudgeAgent extends JudgeAgentAdapter {
       fallback: DEFAULT_TRACE_QUIET_PERIOD_MS,
       allowZero: true,
     });
-
-    const parsedConfig = modelSchema.parse({
-      ...projectConfig?.defaultModel,
-      ...cfg,
-    });
-    const mergedConfig = {
-      ...parsedConfig,
-      model: resolveLangwatchModel(parsedConfig.model),
-    };
-    // Resolved before the STT pre-pass, so a refused model never pays for it.
-    // LangWatch Judge (preview) never calls the discovery tools, so it reads the whole trace.
-    this.readsWholeTrace = isLangwatchModel(mergedConfig.model);
 
     // Automatic STT pre-pass (EDR §3.3 / §7.7): when the conversation carries
     // audio, transcribe audio `file` parts to text using the per-run resolved
