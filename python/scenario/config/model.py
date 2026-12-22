@@ -123,8 +123,8 @@ def langwatch_model_refused_for(model: Optional[str], agent: str) -> None:
     """Raise, before any call, when an agent that writes plain text is given a LangWatch model."""
     if is_langwatch_model(model):
         raise ValueError(
-            f"{model} can only judge: LangWatch models only judge scenarios and do not write "
-            f"messages. Give the {agent} its own model, for example "
-            f'{agent}(model="openai/gpt-6-luna"), and keep {LANGWATCH_JUDGE_MODEL} on the '
-            "JudgeAgent."
+            f"{model} can only judge: LangWatch models only judge scenarios, answering in a JSON "
+            f"schema or with the judge's verdict, never with a message. Use your own model for "
+            f'the {agent}, for example {agent}(model="openai/gpt-6-luna"), and keep '
+            f"{LANGWATCH_JUDGE_MODEL} on the JudgeAgent."
         )
