@@ -335,28 +335,33 @@ else
 fi
 
 # The evaluation step reads its model from a repo variable, so a retired model is a settings
-# change (#1107): MODEL from vars.AUTO_APPROVE_MODEL, bound into the payload, never hard-coded.
+# change (#1107): MODEL from vars.AUTO_APPROVE_MODEL, bound into the PAYLOAD jq call, never literal.
 if python3 - "$WF" <<'EOF'
 import re, sys, yaml
 with open(sys.argv[1]) as f:
     d = yaml.safe_load(f)
-steps = [s for j in d.get('jobs', {}).values() for s in j.get('steps', []) if s.get('id') == 'llm']
+steps = [s for s in d.get('jobs', {}).get('evaluate', {}).get('steps', []) if s.get('id') == 'llm']
 if len(steps) != 1:
-    print("bad: expected one step with id llm, found " + str(len(steps)))
+    print("bad: expected one llm step in the evaluate job, found " + str(len(steps)))
     sys.exit(1)
 step = steps[0]
 model_env = str(step.get('env', {}).get('MODEL', ''))
 # Shell comment lines are ignored: only the code that builds the payload counts.
 run = '\n'.join(l for l in step.get('run', '').splitlines() if not l.lstrip().startswith('#'))
+payload = re.search(r"PAYLOAD=\$\(jq -n(.*?)\}'\)", run, re.S)
 problems = []
 if not re.match(r'^\$\{\{\s*vars\.AUTO_APPROVE_MODEL\s*\|\|', model_env):
     problems.append("MODEL env does not read vars.AUTO_APPROVE_MODEL: " + repr(model_env))
-if not re.search(r'--arg\s+model\s+"\$MODEL"', run):
-    problems.append('payload does not bind --arg model "$MODEL"')
-if not re.search(r'\bmodel:\s*\$model\b', run):
-    problems.append("payload model is not $model")
-if re.search(r'\bmodel:\s*"', run):
-    problems.append("payload hard-codes a model")
+if payload is None:
+    problems.append("no PAYLOAD=$(jq -n ...) call found")
+else:
+    body = payload.group(1)
+    if not re.search(r'--arg\s+model\s+"\$MODEL"', body):
+        problems.append('PAYLOAD does not bind --arg model "$MODEL"')
+    if not re.search(r'"?\bmodel"?\s*:\s*\$model\b', body):
+        problems.append("PAYLOAD model is not $model")
+    if re.search(r'"?\bmodel"?\s*:\s*"', body):
+        problems.append("PAYLOAD hard-codes a model")
 if problems:
     print("bad: " + "; ".join(problems))
     sys.exit(1)
