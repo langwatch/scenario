@@ -334,6 +334,15 @@ else
   fail "evaluation must call https://gateway.langwatch.ai/v1/chat/completions with PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY"
 fi
 
+# The model comes from a repo variable, so a retired model is a settings change (#1107).
+if grep -Eq 'MODEL:[[:space:]]*\$\{\{[[:space:]]*vars\.AUTO_APPROVE_MODEL[[:space:]]*\|\|' "$WF" \
+  && grep -Eq 'model:[[:space:]]*\$model' "$WF" \
+  && ! grep -Eq 'model:[[:space:]]*"' "$WF"; then
+  pass "evaluation model read from vars.AUTO_APPROVE_MODEL, not hard-coded"
+else
+  fail "evaluation model must come from vars.AUTO_APPROVE_MODEL (MODEL env, then model: \$model), never a hard-coded model"
+fi
+
 if grep -q 'api.openai.com' "$WF"; then
   fail "workflow calls api.openai.com directly; CI holds no raw provider keys"
 else
