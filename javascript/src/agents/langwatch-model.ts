@@ -75,6 +75,6 @@ export function refuseLangwatchModelFor({
 }): void {
   if (!isLangwatchModel(model)) return;
   throw new Error(
-    `LangWatch models only judge scenarios, answering in a JSON schema or with the judge's verdict, never with a message. Use your own model for the ${agent}, for example ${agent}({ model: openai("gpt-6-luna") }), and keep ${LANGWATCH_JUDGE_MODEL} on the judge agent.`
+    `LangWatch models only judge scenarios, answering in a JSON schema or with the judge's verdict, never with a message. Use your own model for the ${agent} (for example openai("gpt-6-luna")), and keep ${LANGWATCH_JUDGE_MODEL} on the judge agent.`
   );
 }

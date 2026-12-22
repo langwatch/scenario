@@ -432,6 +432,14 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
     // constructor) can still throw here. Catch it and continue with the original
     // messages so `call()` still reaches the existing `[audio message]` path
     // rather than aborting the whole turn on a config error.
+    const projectConfig = await getProjectConfig();
+    // Merged and checked first, so a refused model never pays for the STT pre-pass.
+    const mergedConfig = modelSchema.parse({
+      ...projectConfig?.defaultModel,
+      ...config,
+    });
+    refuseLangwatchModelFor({ model: mergedConfig.model, agent: "userSimulatorAgent" });
+
     let preparedMessages = input.messages;
     if (hasAudioWithoutTranscript(input.messages)) {
       try {
@@ -463,14 +471,6 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
       { role: "assistant", content: "Hello, how can I help you today" },
       ...strippedMessages,
     ];
-
-    const projectConfig = await getProjectConfig();
-    // Merge the agent config with the project config and validate
-    const mergedConfig = modelSchema.parse({
-      ...projectConfig?.defaultModel,
-      ...config,
-    });
-    refuseLangwatchModelFor({ model: mergedConfig.model, agent: "userSimulatorAgent" });
 
     // User to assistant role reversal (mirrors Python's role reversal to avoid LLM bias).
     const reversedMessages = messageRoleReversal(messages);

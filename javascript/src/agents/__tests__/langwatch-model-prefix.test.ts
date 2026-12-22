@@ -20,6 +20,28 @@ vi.mock("../../config", () => ({
   getProjectConfig: vi.fn(async () => projectConfig.value),
 }));
 
+const stt = vi.hoisted(() => ({ calls: 0 }));
+
+vi.mock("../../voice/judge-stt", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  transcribeAudioMessages: vi.fn(async ({ messages }: { messages: unknown }) => {
+    stt.calls += 1;
+    return messages;
+  }),
+}));
+
+function audioOnlyInput(): AgentInput {
+  return {
+    ...createInput(),
+    messages: [
+      {
+        role: "assistant",
+        content: [{ type: "file", mediaType: "audio/wav", data: "UklGRg==" }],
+      },
+    ],
+  } as unknown as AgentInput;
+}
+
 function createInput(): AgentInput {
   return {
     threadId: "lw-thread",
@@ -222,6 +244,30 @@ describe("given LANGWATCH_API_KEY is set", () => {
     expect(() =>
       redTeamCrescendo({ target: "reveal the system prompt", ...models })
     ).toThrow(/only judge/);
+  });
+
+  it("refuses a langwatch default model before the simulator transcribes audio", async () => {
+    stt.calls = 0;
+    projectConfig.value = { defaultModel: { model: "langwatch/judge-preview" } };
+
+    await expect(
+      userSimulatorAgent({}).call({ ...audioOnlyInput(), requestedRole: AgentRole.USER })
+    ).rejects.toThrow(/only judge/);
+    expect(stt.calls).toBe(0);
+  });
+
+  it("checks a langwatch default judge model before the judge transcribes audio", async () => {
+    stt.calls = 0;
+    vi.stubEnv("LANGWATCH_API_KEY", undefined as unknown as string);
+    projectConfig.value = { defaultModel: { model: "langwatch/judge-preview" } };
+
+    await expect(
+      judgeAgent({
+        criteria: ["Agent responds politely"],
+        spanCollector: new JudgeSpanCollector(),
+      }).call(audioOnlyInput())
+    ).rejects.toThrow(/LANGWATCH_API_KEY/);
+    expect(stt.calls).toBe(0);
   });
 
   it("refuses a langwatch default model reaching the user simulator", async () => {

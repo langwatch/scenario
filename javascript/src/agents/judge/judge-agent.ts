@@ -753,6 +753,18 @@ export class JudgeAgent extends JudgeAgentAdapter {
       allowZero: true,
     });
 
+    const parsedConfig = modelSchema.parse({
+      ...projectConfig?.defaultModel,
+      ...cfg,
+    });
+    const mergedConfig = {
+      ...parsedConfig,
+      model: resolveLangwatchModel(parsedConfig.model),
+    };
+    // Resolved before the STT pre-pass, so a refused model never pays for it.
+    // LangWatch Judge (preview) never calls the discovery tools, so it reads the whole trace.
+    this.readsWholeTrace = isLangwatchModel(mergedConfig.model);
+
     // Automatic STT pre-pass (EDR §3.3 / §7.7): when the conversation carries
     // audio, transcribe audio `file` parts to text using the per-run resolved
     // STT provider BEFORE building the transcript — so the judge reads spoken
@@ -763,17 +775,6 @@ export class JudgeAgent extends JudgeAgentAdapter {
     const transcript = JudgeUtils.buildTranscriptFromMessages(
       messagesForTranscript,
     );
-
-    const parsedConfig = modelSchema.parse({
-      ...projectConfig?.defaultModel,
-      ...cfg,
-    });
-    const mergedConfig = {
-      ...parsedConfig,
-      model: resolveLangwatchModel(parsedConfig.model),
-    };
-    // LangWatch Judge (preview) never calls the discovery tools, so it reads the whole trace.
-    this.readsWholeTrace = isLangwatchModel(mergedConfig.model);
 
     let verdictForced: boolean;
     let exhaustedEntry = false;

@@ -125,6 +125,6 @@ def langwatch_model_refused_for(model: Optional[str], agent: str) -> None:
         raise ValueError(
             f"{model} can only judge: LangWatch models only judge scenarios, answering in a JSON "
             f"schema or with the judge's verdict, never with a message. Use your own model for "
-            f'the {agent}, for example {agent}(model="openai/gpt-6-luna"), and keep '
+            f'the {agent} (for example "openai/gpt-6-luna"), and keep '
             f"{LANGWATCH_JUDGE_MODEL} on the JudgeAgent."
         )
