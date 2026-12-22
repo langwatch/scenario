@@ -348,9 +348,9 @@ step = steps[0]
 model_env = str(step.get('env', {}).get('MODEL', ''))
 # Shell comment lines are ignored: only the code that builds the payload counts.
 run = '\n'.join(l for l in step.get('run', '').splitlines() if not l.lstrip().startswith('#'))
-payload = re.search(r"PAYLOAD=\$\(jq -n(.*?)\}'\)", run, re.S)
+payload = re.search(r"PAYLOAD=\$\(jq -n(.*?)\}'\s*\)", run, re.S)
 problems = []
-if not re.match(r'^\$\{\{\s*vars\.AUTO_APPROVE_MODEL\s*\|\|', model_env):
+if not re.fullmatch(r"\$\{\{\s*vars\.AUTO_APPROVE_MODEL\s*\|\|\s*'[^']+'\s*\}\}", model_env):
     problems.append("MODEL env does not read vars.AUTO_APPROVE_MODEL: " + repr(model_env))
 if payload is None:
     problems.append("no PAYLOAD=$(jq -n ...) call found")
@@ -360,7 +360,7 @@ else:
         problems.append('PAYLOAD does not bind --arg model "$MODEL"')
     if not re.search(r'"?\bmodel"?\s*:\s*\$model\b', body):
         problems.append("PAYLOAD model is not $model")
-    if re.search(r'"?\bmodel"?\s*:\s*"', body):
+    if re.search(r'"?\bmodel"?\s*:(?!\s*\$model\b)', body):
         problems.append("PAYLOAD hard-codes a model")
 if problems:
     print("bad: " + "; ".join(problems))
