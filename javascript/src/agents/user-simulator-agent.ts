@@ -229,6 +229,7 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
 
   constructor(private readonly cfg?: UserSimulatorAgentConfig) {
     super();
+    refuseLangwatchModelFor({ model: cfg?.model, agent: "userSimulatorAgent" });
   }
 
   /**

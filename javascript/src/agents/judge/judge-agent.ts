@@ -192,7 +192,7 @@ export interface JudgeAgentConfig extends TestingAgentConfig {
    * the judge receives a structure-only view with expand_trace and
    * grep_trace tools for progressive discovery.
    *
-   * @default 8192, or no limit on LangWatch Judge (preview), which reads the whole trace
+   * @default 8192. Ignored on LangWatch Judge (preview), which always reads the whole trace
    */
   tokenThreshold?: number;
   /**
@@ -497,6 +497,8 @@ export class JudgeAgent extends JudgeAgentAdapter {
     this.criteria = cfg.criteria ?? [];
     this.spanCollector = cfg.spanCollector ?? judgeSpanCollector;
     this.tokenThreshold = cfg.tokenThreshold ?? DEFAULT_TOKEN_THRESHOLD;
+    // A `langwatch/` id is checked here, so a missing key fails before the run starts.
+    if (cfg.model) resolveLangwatchModel(cfg.model);
     this.maxDiscoverySteps = cfg.maxDiscoverySteps ?? 10;
   }
 
@@ -771,8 +773,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
       model: resolveLangwatchModel(parsedConfig.model),
     };
     // LangWatch Judge (preview) never calls the discovery tools, so it reads the whole trace.
-    this.readsWholeTrace =
-      isLangwatchModel(mergedConfig.model) && cfg.tokenThreshold === undefined;
+    this.readsWholeTrace = isLangwatchModel(mergedConfig.model);
 
     let verdictForced: boolean;
     let exhaustedEntry = false;

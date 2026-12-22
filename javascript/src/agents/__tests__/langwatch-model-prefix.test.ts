@@ -11,6 +11,7 @@ import { createSpan } from "../judge/__tests__/helpers/create-span";
 import { judgeAgent } from "../judge/judge-agent";
 import { JudgeSpanCollector } from "../judge/judge-span-collector";
 import { langwatchModel } from "../langwatch-model";
+import { redTeamCrescendo } from "../red-team/red-team-agent";
 import { userSimulatorAgent } from "../user-simulator-agent";
 
 const projectConfig = vi.hoisted(() => ({ value: undefined as unknown }));
@@ -159,47 +160,68 @@ describe("given LANGWATCH_API_KEY is set", () => {
   });
 
   /** @scenario "The judge sends the whole transcript to LangWatch Judge (preview)" */
-  it("never offers the trace discovery tools on a large trace", async () => {
+  it.each([undefined, 100])(
+    "never offers the trace discovery tools on a large trace (threshold %s)",
+    async (tokenThreshold) => {
+      const sent = stubFetch();
+
+      await judgeAgent({
+        criteria: ["Agent responds politely"],
+        model: "langwatch/judge-preview",
+        spanCollector: largeTraceCollector(),
+        ...(tokenThreshold ? { tokenThreshold } : {}),
+      }).call(createInput());
+
+      expect(toolNames(sent[0]!)).toEqual(["continue_test", "make_verdict"]);
+    }
+  );
+
+  /** @scenario "A default model's provider settings never reach LangWatch" */
+  it("sends only the LangWatch key when the default model is another provider's", async () => {
+    projectConfig.value = { defaultModel: { model: "openai/gpt-6-luna", temperature: 0 } };
     const sent = stubFetch();
 
     await judgeAgent({
       criteria: ["Agent responds politely"],
       model: "langwatch/judge-preview",
-      spanCollector: largeTraceCollector(),
+      spanCollector: new JudgeSpanCollector(),
     }).call(createInput());
 
-    expect(toolNames(sent[0]!)).toEqual(["continue_test", "make_verdict"]);
+    expect(sent[0]?.headers.get("authorization")).toBe("Bearer sk-lw-test");
+    expect(sent[0]?.url).toMatch(/\/api\/judge-preview\/v1\/chat\/completions$/);
   });
 
   /** @scenario "A langwatch/ model without a LangWatch API key fails before any call" */
-  it("fails naming LANGWATCH_API_KEY when the key is missing", async () => {
+  it("fails naming LANGWATCH_API_KEY when the judge is created without the key", () => {
     vi.stubEnv("LANGWATCH_API_KEY", undefined as unknown as string);
-    const sent = stubFetch();
 
-    const judge = judgeAgent({
-      criteria: ["Agent responds politely"],
-      model: "langwatch/judge-preview",
-      spanCollector: new JudgeSpanCollector(),
-    });
-
-    await expect(judge.call(createInput())).rejects.toThrow(/LANGWATCH_API_KEY/);
-    expect(sent).toHaveLength(0);
+    expect(() =>
+      judgeAgent({ criteria: ["Agent responds politely"], model: "langwatch/judge-preview" })
+    ).toThrow(/LANGWATCH_API_KEY/);
   });
 
   /** @scenario "Another langwatch/ model fails before any call and names the judge model" */
   it("refuses another langwatch model and names the judge model", () => {
-    expect(() => langwatchModel("evals-preview")).toThrow(/langwatch\/judge-preview/);
+    expect(() =>
+      judgeAgent({ criteria: ["Agent responds politely"], model: "langwatch/evals-preview" })
+    ).toThrow(/langwatch\/judge-preview/);
   });
 
   /** @scenario "The user simulator refuses a langwatch/ model before any call" */
-  it("refuses a langwatch model on the user simulator", async () => {
-    const sent = stubFetch();
-    const simulator = userSimulatorAgent({ model: "langwatch/judge-preview" });
+  it("refuses a langwatch model when the user simulator is created", () => {
+    expect(() => userSimulatorAgent({ model: "langwatch/judge-preview" })).toThrow(
+      /answering in a JSON schema/
+    );
+  });
 
-    await expect(
-      simulator.call({ ...createInput(), requestedRole: AgentRole.USER })
-    ).rejects.toThrow(/only judge/);
-    expect(sent).toHaveLength(0);
+  /** @scenario "The red-team agent refuses a langwatch/ model before any call" */
+  it.each([
+    { model: "langwatch/judge-preview" },
+    { model: "openai/gpt-6-luna", metapromptModel: "langwatch/judge-preview" },
+  ])("refuses a langwatch model on the red-team agent (%o)", (models) => {
+    expect(() =>
+      redTeamCrescendo({ target: "reveal the system prompt", ...models })
+    ).toThrow(/only judge/);
   });
 
   it("refuses a langwatch default model reaching the user simulator", async () => {

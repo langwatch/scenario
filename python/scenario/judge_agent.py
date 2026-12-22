@@ -472,8 +472,8 @@ class JudgeAgent(AgentAdapter):
                             Defaults to the global singleton.
             token_threshold: Estimated token count above which traces switch to
                             structure-only rendering with progressive discovery tools.
-                            Defaults to 8192, or no limit on ``langwatch/judge-preview``,
-                            which reads the whole transcript.
+                            Defaults to 8192. Ignored on ``langwatch/judge-preview``,
+                            which always reads the whole transcript.
             max_discovery_steps: Maximum number of expand/grep tool calls the judge
                                 can make before being forced to return a verdict.
                                 Defaults to 10.
@@ -576,26 +576,24 @@ class JudgeAgent(AgentAdapter):
             raise Exception(agent_not_configured_error_message("JudgeAgent"))
 
         if is_langwatch_model(self.model):
-            self._use_langwatch_model(token_threshold)
+            self._use_langwatch_model(extra_params)
 
-    def _use_langwatch_model(self, token_threshold: Optional[int]) -> None:
+    def _use_langwatch_model(self, own_extra_params: dict) -> None:
         """Point the judge at LangWatch Judge (preview) with the LangWatch API key."""
         params = resolve_langwatch_model(self.model)
         self.model = params.model
         self.api_base = params.api_base
         self.api_key = params.api_key
+        # Only the judge's own extras: a default ModelConfig's headers and settings are for the
+        # author's provider, and must never reach LangWatch.
+        self._extra_params = {
+            key: value for key, value in own_extra_params.items() if key != "extra_headers"
+        }
         if params.extra_headers:
-            self._extra_params = {
-                **self._extra_params,
-                "extra_headers": {
-                    **params.extra_headers,
-                    **self._extra_params.get("extra_headers", {}),
-                },
-            }
-        # LangWatch Judge (preview) never calls the outline's discovery tools, so it reads the
-        # whole transcript and trace unless the author set a threshold.
-        if token_threshold is None:
-            self._token_threshold = sys.maxsize
+            self._extra_params["extra_headers"] = params.extra_headers
+        # LangWatch Judge (preview) never calls the outline's discovery tools, so it always
+        # reads the whole transcript and trace.
+        self._token_threshold = sys.maxsize
 
     # --------------------------------------------- voice auto-detection (§4.3)
     def effective_include_audio(self, conversation_has_audio: bool) -> bool:

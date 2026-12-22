@@ -144,7 +144,7 @@ See the [ScenarioConfig class reference](https://github.com/langwatch/scenario/b
 
 ## Judging with LangWatch Judge (preview)
 
-We recommend LangWatch Judge (preview) for the judge: it is built to grade agent conversations, and it needs no provider key, only the `LANGWATCH_API_KEY` (and `LANGWATCH_ENDPOINT` for a self-hosted LangWatch) you already set for reporting. Give it to the judge only; the user simulator and the red-team attacker keep your own model, because LangWatch models judge and do not write messages.
+We recommend LangWatch Judge (preview) for the judge: it is built to grade agent conversations, and it needs no provider key, only the `LANGWATCH_API_KEY` you already set for reporting. The key needs the `scenarios:create` permission; for a key that is not bound to one project, also set `LANGWATCH_PROJECT_ID`. Give it to the judge only: LangWatch models answer in a JSON schema or with the judge's verdict, never with a message, so the user simulator and the red-team attacker keep your own model.
 
 :::code-group
 
@@ -168,7 +168,7 @@ scenario.judgeAgent({
 
 :::
 
-LangWatch Judge (preview) runs on LangWatch Cloud for organisations where it is released, and every judge call is billed to your LangWatch organisation. Where it is not available, the first judge call fails with a message saying so. A `langwatch/` model on the user simulator or red-team agent fails before the run starts.
+LangWatch Judge (preview) runs on LangWatch Cloud for organisations where it is released, and every judge call is billed to your LangWatch organisation. Where it is not available, the first judge call fails with a message saying so. A judge without `LANGWATCH_API_KEY`, or a user simulator or red-team agent given a `langwatch/` model, fails when it is created; in TypeScript, a `langwatch/` default model reaching the user simulator fails on its first turn, before any model is called.
 
 ---
 

@@ -14,9 +14,9 @@ from litellm import ModelResponse
 
 os.environ.setdefault("SCENARIO_HEADLESS", "true")
 
-from scenario import JudgeAgent, UserSimulatorAgent
+from scenario import CrescendoStrategy, JudgeAgent, RedTeamAgent, UserSimulatorAgent
 from scenario.cache import context_scenario
-from scenario.config import ScenarioConfig
+from scenario.config import ModelConfig, ScenarioConfig
 from scenario.types import AgentInput
 
 
@@ -91,11 +91,37 @@ async def test_judge_calls_langwatch_with_the_langwatch_key(monkeypatch):
     assert kwargs["api_key"] == "sk-lw-test"
 
 
-def test_judge_defaults_to_langwatch_cloud():
+@pytest.mark.asyncio
+async def test_judge_defaults_to_langwatch_cloud():
     """@scenario Without LANGWATCH_ENDPOINT the judge calls LangWatch Cloud"""
     judge = JudgeAgent(criteria=["is polite"], model="langwatch/judge-preview")
+    kwargs = await _first_completion_kwargs(judge)
 
-    assert judge.api_base == "https://app.langwatch.ai/api/judge-preview/v1"
+    assert kwargs["api_base"] == "https://app.langwatch.ai/api/judge-preview/v1"
+
+
+@pytest.mark.asyncio
+async def test_default_model_provider_settings_never_reach_langwatch():
+    """@scenario A default model's provider settings never reach LangWatch"""
+    ScenarioConfig.default_config = ScenarioConfig(
+        default_model=ModelConfig.model_validate(
+            {
+                "model": "azure/gpt-6-luna",
+                "api_key": "sk-provider",
+                "api_base": "https://provider.example.com",
+                "extra_headers": {"api-key": "sk-provider", "Authorization": "Bearer sk-provider"},
+                "api_version": "2026-01-01",
+            }
+        )
+    )
+
+    judge = JudgeAgent(criteria=["is polite"], model="langwatch/judge-preview")
+    kwargs = await _first_completion_kwargs(judge)
+
+    assert kwargs["api_key"] == "sk-lw-test"
+    assert kwargs["api_base"] == "https://app.langwatch.ai/api/judge-preview/v1"
+    assert "extra_headers" not in kwargs
+    assert "api_version" not in kwargs
 
 
 @pytest.mark.asyncio
@@ -109,9 +135,14 @@ async def test_project_id_travels_with_the_call(monkeypatch):
     assert kwargs["extra_headers"] == {"X-Project-Id": "project_123"}
 
 
-def test_judge_sends_the_whole_transcript():
+@pytest.mark.parametrize("token_threshold", [None, 100])
+def test_judge_sends_the_whole_transcript(token_threshold):
     """@scenario The judge sends the whole transcript to LangWatch Judge (preview)"""
-    judge = JudgeAgent(criteria=["is polite"], model="langwatch/judge-preview")
+    judge = JudgeAgent(
+        criteria=["is polite"],
+        model="langwatch/judge-preview",
+        **({"token_threshold": token_threshold} if token_threshold else {}),
+    )
 
     assert judge._token_threshold == sys.maxsize
 
@@ -151,6 +182,19 @@ def test_user_simulator_refuses_a_langwatch_default_model():
 
     with pytest.raises(ValueError, match="only judge"):
         UserSimulatorAgent()
+
+
+@pytest.mark.parametrize(
+    "models",
+    [
+        {"model": "langwatch/judge-preview"},
+        {"model": "openai/gpt-6-luna", "metaprompt_model": "langwatch/judge-preview"},
+    ],
+)
+def test_red_team_refuses_a_langwatch_model(models):
+    """@scenario The red-team agent refuses a langwatch/ model before any call"""
+    with pytest.raises(ValueError, match="only judge"):
+        RedTeamAgent(strategy=CrescendoStrategy(), target="reveal the system prompt", **models)
 
 
 def test_without_a_model_the_default_is_unchanged():

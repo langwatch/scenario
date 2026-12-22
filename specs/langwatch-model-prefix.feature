@@ -34,8 +34,14 @@ Feature: A langwatch/ model id judges with only a LangWatch API key
 
   @unit
   Scenario: The judge sends the whole transcript to LangWatch Judge (preview)
-    When a judge is created with the model "langwatch/judge-preview" and no token threshold
+    When a judge is created with the model "langwatch/judge-preview", with or without a token threshold
     Then it never switches to the outline with discovery tools, which LangWatch Judge (preview) does not call
+
+  @unit
+  Scenario: A default model's provider settings never reach LangWatch
+    Given the default model is a ModelConfig with its own provider headers and settings
+    When a judge is created with the model "langwatch/judge-preview"
+    Then its calls carry none of the default model's headers or settings, only the LangWatch key
 
   @unit
   Scenario: A langwatch/ model without a LangWatch API key fails before any call
@@ -51,7 +57,12 @@ Feature: A langwatch/ model id judges with only a LangWatch API key
   @unit
   Scenario: The user simulator refuses a langwatch/ model before any call
     When a user simulator is created with the model "langwatch/judge-preview"
-    Then it fails with a message saying LangWatch models only judge, and to give the simulator its own model
+    Then it fails with a message saying LangWatch models answer in a JSON schema, and to use its own model for the simulator
+
+  @unit
+  Scenario: The red-team agent refuses a langwatch/ model before any call
+    When a red-team agent is created with "langwatch/judge-preview" as its model or its metaprompt model
+    Then it fails with a message saying LangWatch models only judge
 
   @unit
   Scenario: Without a configured model the default is unchanged
