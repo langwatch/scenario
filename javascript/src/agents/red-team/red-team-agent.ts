@@ -14,6 +14,7 @@ import { AgentReturnTypes } from "../../domain/agents/types/agent-return.types";
 import { ScriptStep } from "../../domain/scenarios";
 import { user, agent, judge } from "../../script";
 import { Logger } from "../../utils/logger";
+import { refuseLangwatchModelFor } from "../langwatch-model";
 import { createLLMInvoker } from "../llm-invoker.factory";
 
 export interface RedTeamAgentConfig {
@@ -174,6 +175,8 @@ class RedTeamAgentImpl extends UserSimulatorAgentAdapter {
     this.strategy = config.strategy;
     this.target = config.target;
     this.totalTurns = config.totalTurns ?? 30;
+    refuseLangwatchModelFor({ model: config.model, agent: "redTeamAgent" });
+    refuseLangwatchModelFor({ model: config.metapromptModel, agent: "redTeamAgent" });
     this.model = config.model;
     this.metapromptModel = config.metapromptModel ?? config.model;
     // Warn early when the caller passed a metapromptTemplate to a strategy

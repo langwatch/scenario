@@ -132,6 +132,7 @@ import {
   unansweredCriteria,
 } from "./criterion-verdicts";
 import { estimateTokens, DEFAULT_TOKEN_THRESHOLD } from "./estimate-tokens";
+import { isLangwatchModel, resolveLangwatchModel } from "../langwatch-model";
 import { JudgeResult } from "./interfaces";
 import { judgeSpanCollector, JudgeSpanCollector } from "./judge-span-collector";
 import { judgeSpanDigestFormatter } from "./judge-span-digest-formatter";
@@ -191,7 +192,7 @@ export interface JudgeAgentConfig extends TestingAgentConfig {
    * the judge receives a structure-only view with expand_trace and
    * grep_trace tools for progressive discovery.
    *
-   * @default 8192
+   * @default 8192, or no limit on LangWatch Judge (preview), which reads the whole trace
    */
   tokenThreshold?: number;
   /**
@@ -480,6 +481,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
   private logger = new Logger("JudgeAgent");
   private readonly spanCollector: JudgeSpanCollector;
   private readonly tokenThreshold: number;
+  private readsWholeTrace = false;
   private readonly maxDiscoverySteps: number;
   role: AgentRole = AgentRole.JUDGE;
   criteria: string[];
@@ -760,10 +762,17 @@ export class JudgeAgent extends JudgeAgentAdapter {
       messagesForTranscript,
     );
 
-    const mergedConfig = modelSchema.parse({
+    const parsedConfig = modelSchema.parse({
       ...projectConfig?.defaultModel,
       ...cfg,
     });
+    const mergedConfig = {
+      ...parsedConfig,
+      model: resolveLangwatchModel(parsedConfig.model),
+    };
+    // LangWatch Judge (preview) never calls the discovery tools, so it reads the whole trace.
+    this.readsWholeTrace =
+      isLangwatchModel(mergedConfig.model) && cfg.tokenThreshold === undefined;
 
     let verdictForced: boolean;
     let exhaustedEntry = false;
@@ -1291,7 +1300,9 @@ export class JudgeAgent extends JudgeAgentAdapter {
   } {
     const fullDigest = judgeSpanDigestFormatter.format(spans);
     const isLargeTrace =
-      spans.length > 0 && estimateTokens(fullDigest) > this.tokenThreshold;
+      spans.length > 0 &&
+      !this.readsWholeTrace &&
+      estimateTokens(fullDigest) > this.tokenThreshold;
 
     const digest = isLargeTrace
       ? judgeSpanDigestFormatter.formatStructureOnly(spans) +

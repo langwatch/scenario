@@ -19,6 +19,7 @@ from scenario.cache import scenario_cache
 from scenario.agent_adapter import AgentAdapter
 from scenario._utils.utils import reverse_roles
 from scenario.config import ModelConfig, ScenarioConfig
+from scenario.config.model import langwatch_model_refused_for
 
 from ._error_messages import agent_not_configured_error_message
 from ._utils.provider_compat import ProviderCompat
@@ -269,6 +270,7 @@ class UserSimulatorAgent(AgentAdapter):
 
         if not hasattr(self, "model"):
             raise Exception(agent_not_configured_error_message("UserSimulatorAgent"))
+        langwatch_model_refused_for(self.model, "UserSimulatorAgent")
 
     async def call(
         self,

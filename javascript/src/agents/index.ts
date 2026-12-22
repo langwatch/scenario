@@ -1,4 +1,9 @@
 export * from "./judge";
+export {
+  langwatchModel,
+  isLangwatchModel,
+  LANGWATCH_JUDGE_MODEL,
+} from "./langwatch-model";
 export * from "./types";
 export * from "./user-simulator-agent";
 export * from "./realtime";

@@ -5,6 +5,7 @@ import { TestingAgentConfig, InvokeLLMParams, InvokeLLMResult } from "./types";
 import { messageRoleReversal } from "./utils";
 import { getProjectConfig } from "../config";
 import { AgentInput, UserSimulatorAgentAdapter } from "../domain";
+import { refuseLangwatchModelFor } from "./langwatch-model";
 import { modelSchema } from "../domain/core/schemas/model.schema";
 import { Logger } from "../utils/logger";
 import { AudioChunk } from "../voice/audio-chunk";
@@ -468,6 +469,7 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
       ...projectConfig?.defaultModel,
       ...config,
     });
+    refuseLangwatchModelFor({ model: mergedConfig.model, agent: "userSimulatorAgent" });
 
     // User to assistant role reversal (mirrors Python's role reversal to avoid LLM bias).
     const reversedMessages = messageRoleReversal(messages);

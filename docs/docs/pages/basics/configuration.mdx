@@ -142,6 +142,36 @@ See the [ScenarioConfig class reference](https://github.com/langwatch/scenario/b
 
 ---
 
+## Judging with LangWatch Judge (preview)
+
+We recommend LangWatch Judge (preview) for the judge: it is built to grade agent conversations, and it needs no provider key, only the `LANGWATCH_API_KEY` (and `LANGWATCH_ENDPOINT` for a self-hosted LangWatch) you already set for reporting. Give it to the judge only; the user simulator and the red-team attacker keep your own model, because LangWatch models judge and do not write messages.
+
+:::code-group
+
+```python [python]
+scenario.configure(default_model="openai/gpt-6-luna")  # the user simulator's model
+
+scenario.JudgeAgent(
+    model="langwatch/judge-preview",
+    criteria=["Agent looks up the order before promising anything"],
+)
+```
+
+```typescript [typescript]
+import scenario, { langwatchModel } from "@langwatch/scenario";
+
+scenario.judgeAgent({
+  model: langwatchModel(), // or the id "langwatch/judge-preview"
+  criteria: ["Agent looks up the order before promising anything"],
+});
+```
+
+:::
+
+LangWatch Judge (preview) runs on LangWatch Cloud for organisations where it is released, and every judge call is billed to your LangWatch organisation. Where it is not available, the first judge call fails with a message saying so. A `langwatch/` model on the user simulator or red-team agent fails before the run starts.
+
+---
+
 ## Precedence
 
 - Values in `scenario.config.js`/`.mjs` (JavaScript) or `scenario.configure()` (Python) take precedence over environment variables.

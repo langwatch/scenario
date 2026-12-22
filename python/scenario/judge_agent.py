@@ -10,6 +10,7 @@ success/failure verdicts.
 import json
 import logging
 import re
+import sys
 from dataclasses import dataclass, field as dataclass_field
 from typing import Any, List, Optional, Sequence, Union, cast
 
@@ -26,6 +27,7 @@ from openai.types.chat import ChatCompletionMessageParam
 from scenario.cache import scenario_cache
 from scenario.agent_adapter import AgentAdapter
 from scenario.config import ModelConfig, ScenarioConfig
+from scenario.config.model import is_langwatch_model, resolve_langwatch_model
 
 from ._error_messages import agent_not_configured_error_message
 from ._utils.provider_compat import ProviderCompat
@@ -438,7 +440,7 @@ class JudgeAgent(AgentAdapter):
         system_prompt: Optional[str] = None,
         span_collector: Optional[JudgeSpanCollector] = None,
         remote_trace_fetcher: Optional[RemoteTraceFetcher] = None,
-        token_threshold: int = DEFAULT_TOKEN_THRESHOLD,
+        token_threshold: Optional[int] = None,
         max_discovery_steps: int = 10,
         include_audio: Optional[bool] = None,
         include_timeline: Optional[bool] = None,
@@ -470,7 +472,8 @@ class JudgeAgent(AgentAdapter):
                             Defaults to the global singleton.
             token_threshold: Estimated token count above which traces switch to
                             structure-only rendering with progressive discovery tools.
-                            Defaults to 8192.
+                            Defaults to 8192, or no limit on ``langwatch/judge-preview``,
+                            which reads the whole transcript.
             max_discovery_steps: Maximum number of expand/grep tool calls the judge
                                 can make before being forced to return a verdict.
                                 Defaults to 10.
@@ -519,7 +522,9 @@ class JudgeAgent(AgentAdapter):
         self.system_prompt = system_prompt
         self._span_collector = span_collector or judge_span_collector
         self._remote_trace_fetcher = remote_trace_fetcher or default_remote_trace_fetcher
-        self._token_threshold = token_threshold
+        self._token_threshold = (
+            token_threshold if token_threshold is not None else DEFAULT_TOKEN_THRESHOLD
+        )
         self._max_discovery_steps = max_discovery_steps
         self._provider_compat = ProviderCompat()
         # Voice-aware judge behaviour (§4.3). None = auto-detect based on
@@ -569,6 +574,28 @@ class JudgeAgent(AgentAdapter):
 
         if not hasattr(self, "model"):
             raise Exception(agent_not_configured_error_message("JudgeAgent"))
+
+        if is_langwatch_model(self.model):
+            self._use_langwatch_model(token_threshold)
+
+    def _use_langwatch_model(self, token_threshold: Optional[int]) -> None:
+        """Point the judge at LangWatch Judge (preview) with the LangWatch API key."""
+        params = resolve_langwatch_model(self.model)
+        self.model = params.model
+        self.api_base = params.api_base
+        self.api_key = params.api_key
+        if params.extra_headers:
+            self._extra_params = {
+                **self._extra_params,
+                "extra_headers": {
+                    **params.extra_headers,
+                    **self._extra_params.get("extra_headers", {}),
+                },
+            }
+        # LangWatch Judge (preview) never calls the outline's discovery tools, so it reads the
+        # whole transcript and trace unless the author set a threshold.
+        if token_threshold is None:
+            self._token_threshold = sys.maxsize
 
     # --------------------------------------------- voice auto-detection (§4.3)
     def effective_include_audio(self, conversation_has_audio: bool) -> bool:

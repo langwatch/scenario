@@ -1,0 +1,223 @@
+/**
+ * A langwatch/ model id judges with only a LangWatch API key.
+ *
+ * Covers the @unit scenarios of `specs/langwatch-model-prefix.feature`. The judge runs for real
+ * against a stubbed fetch, so the address, key, headers and tools asserted are what goes out.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AgentRole, type AgentInput } from "../../domain";
+import { createSpan } from "../judge/__tests__/helpers/create-span";
+import { judgeAgent } from "../judge/judge-agent";
+import { JudgeSpanCollector } from "../judge/judge-span-collector";
+import { langwatchModel } from "../langwatch-model";
+import { userSimulatorAgent } from "../user-simulator-agent";
+
+const projectConfig = vi.hoisted(() => ({ value: undefined as unknown }));
+
+vi.mock("../../config", () => ({
+  getProjectConfig: vi.fn(async () => projectConfig.value),
+}));
+
+function createInput(): AgentInput {
+  return {
+    threadId: "lw-thread",
+    messages: [
+      { role: "user", content: "Hello" },
+      { role: "assistant", content: "Hi there!" },
+    ],
+    newMessages: [{ role: "assistant", content: "Hi there!" }],
+    requestedRole: AgentRole.JUDGE,
+    scenarioState: { currentTurn: 3 },
+    scenarioConfig: { name: "test", description: "A test scenario", maxTurns: 10 },
+  } as unknown as AgentInput;
+}
+
+function chatCompletionWithTool(name: string) {
+  return {
+    id: "chatcmpl_1",
+    object: "chat.completion",
+    created: 1,
+    model: "langwatch-judge-preview",
+    choices: [
+      {
+        index: 0,
+        finish_reason: "tool_calls",
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            { id: "tc-1", type: "function", function: { name, arguments: "{}" } },
+          ],
+        },
+      },
+    ],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  };
+}
+
+type SentRequest = { url: string; headers: Headers; body: Record<string, unknown> };
+
+function stubFetch(): SentRequest[] {
+  const sent: SentRequest[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string | URL, init?: RequestInit) => {
+      sent.push({
+        url: String(url),
+        headers: new Headers(init?.headers),
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      });
+      return new Response(JSON.stringify(chatCompletionWithTool("continue_test")), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    })
+  );
+  return sent;
+}
+
+function largeTraceCollector(): JudgeSpanCollector {
+  const collector = new JudgeSpanCollector();
+  for (let i = 0; i < 200; i++) {
+    const span = createSpan({
+      spanId: i.toString(16).padStart(16, "0"),
+      name: `operation-${i}`,
+      startTime: [1700000000 + i, 0],
+      endTime: [1700000000 + i, 100_000_000],
+      attributes: { "gen_ai.prompt": "a".repeat(200), "gen_ai.completion": "b".repeat(200) },
+    });
+    (span.attributes as Record<string, unknown>)["langwatch.thread.id"] = "lw-thread";
+    collector.onEnd(span);
+  }
+  return collector;
+}
+
+const toolNames = (request: SentRequest) =>
+  ((request.body.tools as { function: { name: string } }[]) ?? []).map(
+    (tool) => tool.function.name
+  );
+
+describe("given LANGWATCH_API_KEY is set", () => {
+  beforeEach(() => {
+    vi.stubEnv("LANGWATCH_API_KEY", "sk-lw-test");
+    vi.stubEnv("LANGWATCH_ENDPOINT", undefined as unknown as string);
+    vi.stubEnv("LANGWATCH_PROJECT_ID", undefined as unknown as string);
+    projectConfig.value = undefined;
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  /** @scenario "The judge on langwatch/judge-preview calls LangWatch with the LangWatch key" */
+  it("sends the judge's chat call to the endpoint with the LangWatch key", async () => {
+    vi.stubEnv("LANGWATCH_ENDPOINT", "https://langwatch.example.com/");
+    const sent = stubFetch();
+
+    const judge = judgeAgent({
+      criteria: ["Agent responds politely"],
+      model: "langwatch/judge-preview",
+      spanCollector: new JudgeSpanCollector(),
+    });
+    await judge.call(createInput());
+
+    expect(sent[0]?.url).toBe(
+      "https://langwatch.example.com/api/judge-preview/v1/chat/completions"
+    );
+    expect(sent[0]?.headers.get("authorization")).toBe("Bearer sk-lw-test");
+    expect(sent[0]?.body.model).toBe("langwatch-judge-preview");
+    expect(toolNames(sent[0]!)).toEqual(["continue_test", "make_verdict"]);
+  });
+
+  /** @scenario "Without LANGWATCH_ENDPOINT the judge calls LangWatch Cloud" */
+  it("calls LangWatch Cloud when no endpoint is set", async () => {
+    const sent = stubFetch();
+
+    await judgeAgent({
+      criteria: ["Agent responds politely"],
+      model: langwatchModel(),
+      spanCollector: new JudgeSpanCollector(),
+    }).call(createInput());
+
+    expect(sent[0]?.url).toBe("https://app.langwatch.ai/api/judge-preview/v1/chat/completions");
+  });
+
+  /** @scenario "The project id travels with the call when it is set" */
+  it("sends the project id header", async () => {
+    vi.stubEnv("LANGWATCH_PROJECT_ID", "project_123");
+    const sent = stubFetch();
+
+    await judgeAgent({
+      criteria: ["Agent responds politely"],
+      model: "langwatch/judge-preview",
+      spanCollector: new JudgeSpanCollector(),
+    }).call(createInput());
+
+    expect(sent[0]?.headers.get("x-project-id")).toBe("project_123");
+  });
+
+  /** @scenario "The judge sends the whole transcript to LangWatch Judge (preview)" */
+  it("never offers the trace discovery tools on a large trace", async () => {
+    const sent = stubFetch();
+
+    await judgeAgent({
+      criteria: ["Agent responds politely"],
+      model: "langwatch/judge-preview",
+      spanCollector: largeTraceCollector(),
+    }).call(createInput());
+
+    expect(toolNames(sent[0]!)).toEqual(["continue_test", "make_verdict"]);
+  });
+
+  /** @scenario "A langwatch/ model without a LangWatch API key fails before any call" */
+  it("fails naming LANGWATCH_API_KEY when the key is missing", async () => {
+    vi.stubEnv("LANGWATCH_API_KEY", undefined as unknown as string);
+    const sent = stubFetch();
+
+    const judge = judgeAgent({
+      criteria: ["Agent responds politely"],
+      model: "langwatch/judge-preview",
+      spanCollector: new JudgeSpanCollector(),
+    });
+
+    await expect(judge.call(createInput())).rejects.toThrow(/LANGWATCH_API_KEY/);
+    expect(sent).toHaveLength(0);
+  });
+
+  /** @scenario "Another langwatch/ model fails before any call and names the judge model" */
+  it("refuses another langwatch model and names the judge model", () => {
+    expect(() => langwatchModel("evals-preview")).toThrow(/langwatch\/judge-preview/);
+  });
+
+  /** @scenario "The user simulator refuses a langwatch/ model before any call" */
+  it("refuses a langwatch model on the user simulator", async () => {
+    const sent = stubFetch();
+    const simulator = userSimulatorAgent({ model: "langwatch/judge-preview" });
+
+    await expect(
+      simulator.call({ ...createInput(), requestedRole: AgentRole.USER })
+    ).rejects.toThrow(/only judge/);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("refuses a langwatch default model reaching the user simulator", async () => {
+    projectConfig.value = { defaultModel: { model: langwatchModel() } };
+    const simulator = userSimulatorAgent({});
+
+    await expect(
+      simulator.call({ ...createInput(), requestedRole: AgentRole.USER })
+    ).rejects.toThrow(/only judge/);
+  });
+
+  /** @scenario "Without a configured model the default is unchanged" */
+  it("asks for a model when none is configured, as before", async () => {
+    const judge = judgeAgent({
+      criteria: ["Agent responds politely"],
+      spanCollector: new JudgeSpanCollector(),
+    });
+
+    await expect(judge.call(createInput())).rejects.toThrow(/A model is required/);
+  });
+});
