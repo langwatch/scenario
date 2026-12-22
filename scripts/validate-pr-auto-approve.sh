@@ -334,14 +334,34 @@ else
   fail "evaluation must call https://gateway.langwatch.ai/v1/chat/completions with PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY"
 fi
 
-# The model comes from a repo variable, so a retired model is a settings change (#1107).
-if grep -Eq 'MODEL:[[:space:]]*\$\{\{[[:space:]]*vars\.AUTO_APPROVE_MODEL[[:space:]]*\|\|' "$WF" \
-  && grep -Eq 'model:[[:space:]]*\$model' "$WF" \
-  && ! grep -Eq 'model:[[:space:]]*"' "$WF"; then
-  pass "evaluation model read from vars.AUTO_APPROVE_MODEL, not hard-coded"
-else
-  fail "evaluation model must come from vars.AUTO_APPROVE_MODEL (MODEL env, then model: \$model), never a hard-coded model"
-fi
+# The evaluation step reads its model from a repo variable, so a retired model is a settings
+# change (#1107): MODEL from vars.AUTO_APPROVE_MODEL, bound into the payload, never hard-coded.
+if python3 - "$WF" <<'EOF'
+import re, sys, yaml
+with open(sys.argv[1]) as f:
+    d = yaml.safe_load(f)
+steps = [s for j in d.get('jobs', {}).values() for s in j.get('steps', []) if s.get('id') == 'llm']
+if len(steps) != 1:
+    print("bad: expected one step with id llm, found " + str(len(steps)))
+    sys.exit(1)
+step = steps[0]
+model_env = str(step.get('env', {}).get('MODEL', ''))
+run = step.get('run', '')
+problems = []
+if not re.match(r'^\$\{\{\s*vars\.AUTO_APPROVE_MODEL\s*\|\|', model_env):
+    problems.append("MODEL env does not read vars.AUTO_APPROVE_MODEL: " + repr(model_env))
+if not re.search(r'--arg\s+model\s+"\$MODEL"', run):
+    problems.append('payload does not bind --arg model "$MODEL"')
+if not re.search(r'\bmodel:\s*\$model\b', run):
+    problems.append("payload model is not $model")
+if re.search(r'\bmodel:\s*"', run):
+    problems.append("payload hard-codes a model")
+if problems:
+    print("bad: " + "; ".join(problems))
+    sys.exit(1)
+EOF
+then pass "evaluation model read from vars.AUTO_APPROVE_MODEL, not hard-coded"
+else fail "evaluation model must come from vars.AUTO_APPROVE_MODEL (MODEL env, --arg model \"\$MODEL\", model: \$model)"; fi
 
 if grep -q 'api.openai.com' "$WF"; then
   fail "workflow calls api.openai.com directly; CI holds no raw provider keys"
