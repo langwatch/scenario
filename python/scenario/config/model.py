@@ -64,3 +64,67 @@ class ModelConfig(BaseModel):
     api_key: Optional[str] = None
     temperature: float = 0.0
     max_tokens: Optional[int] = None
+
+
+LANGWATCH_MODEL_PREFIX = "langwatch/"
+LANGWATCH_JUDGE_MODEL = "langwatch/judge-preview"
+
+# LangWatch Judge (preview) answers the judge's own tool calls on the LangWatch app, at the address
+# LangWatch's own scenario runs use. The AI gateway is not used: on LangWatch models it answers
+# only a JSON schema and refuses tools. See specs/langwatch-model-prefix.feature.
+_JUDGE_LITELLM_MODEL = "openai/langwatch-judge-preview"
+_JUDGE_API_PATH = "/api/judge-preview/v1"
+
+
+class LangWatchModelParams(BaseModel):
+    """The litellm parameters a `langwatch/` model id resolves to."""
+
+    model: str
+    api_base: str
+    api_key: str
+    extra_headers: Optional[dict[str, str]] = None
+
+
+def is_langwatch_model(model: Optional[str]) -> bool:
+    """Whether a model id names a LangWatch model, such as `langwatch/judge-preview`."""
+    return isinstance(model, str) and model.startswith(LANGWATCH_MODEL_PREFIX)
+
+
+def resolve_langwatch_model(model: str) -> LangWatchModelParams:
+    """
+    Resolve a `langwatch/` model id for the judge from LANGWATCH_API_KEY, LANGWATCH_ENDPOINT
+    and LANGWATCH_PROJECT_ID. Raises ValueError, before any call, when it cannot judge.
+    """
+    from .langwatch import LangWatchSettings
+
+    if model != LANGWATCH_JUDGE_MODEL:
+        raise ValueError(
+            f"{model} cannot judge scenarios. The judge takes {LANGWATCH_JUDGE_MODEL}, "
+            "LangWatch Judge (preview)."
+        )
+    settings = LangWatchSettings()
+    if not settings.api_key:
+        raise ValueError(
+            f"{model} needs a LangWatch API key: set LANGWATCH_API_KEY "
+            "(and LANGWATCH_ENDPOINT for a self-hosted LangWatch)."
+        )
+    endpoint = str(settings.endpoint).rstrip("/")
+    return LangWatchModelParams(
+        model=_JUDGE_LITELLM_MODEL,
+        api_base=f"{endpoint}{_JUDGE_API_PATH}",
+        api_key=settings.api_key,
+        extra_headers=(
+            {"X-Project-Id": settings.project_id} if settings.project_id else None
+        ),
+    )
+
+
+def langwatch_model_refused_for(model: Optional[str], agent: str) -> None:
+    """Raise, before any call, when an agent that writes plain text is given a LangWatch model."""
+    if is_langwatch_model(model):
+        raise ValueError(
+            f"{model} can only judge: LangWatch models only judge scenarios, answering in a JSON "
+            f"schema or with the judge's verdict, never with a message. Use your own model for "
+            f'the {agent} (for example "openai/gpt-6-luna"), and keep '
+            f"{LANGWATCH_JUDGE_MODEL} on the JudgeAgent."
+        )

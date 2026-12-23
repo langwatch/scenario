@@ -132,6 +132,7 @@ import {
   unansweredCriteria,
 } from "./criterion-verdicts";
 import { estimateTokens, DEFAULT_TOKEN_THRESHOLD } from "./estimate-tokens";
+import { isLangwatchModel, resolveLangwatchModel } from "../langwatch-model";
 import { JudgeResult } from "./interfaces";
 import { judgeSpanCollector, JudgeSpanCollector } from "./judge-span-collector";
 import { judgeSpanDigestFormatter } from "./judge-span-digest-formatter";
@@ -191,7 +192,7 @@ export interface JudgeAgentConfig extends TestingAgentConfig {
    * the judge receives a structure-only view with expand_trace and
    * grep_trace tools for progressive discovery.
    *
-   * @default 8192
+   * @default 8192. Ignored on LangWatch Judge (preview), which always reads the whole trace
    */
   tokenThreshold?: number;
   /**
@@ -480,6 +481,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
   private logger = new Logger("JudgeAgent");
   private readonly spanCollector: JudgeSpanCollector;
   private readonly tokenThreshold: number;
+  private readsWholeTrace = false;
   private readonly maxDiscoverySteps: number;
   role: AgentRole = AgentRole.JUDGE;
   criteria: string[];
@@ -495,6 +497,8 @@ export class JudgeAgent extends JudgeAgentAdapter {
     this.criteria = cfg.criteria ?? [];
     this.spanCollector = cfg.spanCollector ?? judgeSpanCollector;
     this.tokenThreshold = cfg.tokenThreshold ?? DEFAULT_TOKEN_THRESHOLD;
+    // A `langwatch/` id is checked here, so a missing key fails before the run starts.
+    if (cfg.model) resolveLangwatchModel(cfg.model);
     this.maxDiscoverySteps = cfg.maxDiscoverySteps ?? 10;
   }
 
@@ -697,6 +701,23 @@ export class JudgeAgent extends JudgeAgentAdapter {
 
     const projectConfig = await getProjectConfig();
 
+    const parsedConfig = modelSchema.parse({
+      ...projectConfig?.defaultModel,
+      ...cfg,
+    });
+    const resolvedModel = resolveLangwatchModel(parsedConfig.model);
+    // Resolved before any remote call or STT, so a refused model never pays for one.
+    // LangWatch Judge (preview) takes only the judge's own sampling settings, and reads the
+    // whole trace because it never calls the discovery tools.
+    this.readsWholeTrace = isLangwatchModel(resolvedModel);
+    const mergedConfig = {
+      ...parsedConfig,
+      model: resolvedModel,
+      ...(this.readsWholeTrace
+        ? { temperature: cfg.temperature, maxTokens: cfg.maxTokens }
+        : {}),
+    };
+
     // Remote trace fetching: the per-run scenario config wins over the
     // project-wide scenario.config.js defaults.
     const fetchRemoteTraces =
@@ -759,11 +780,6 @@ export class JudgeAgent extends JudgeAgentAdapter {
     const transcript = JudgeUtils.buildTranscriptFromMessages(
       messagesForTranscript,
     );
-
-    const mergedConfig = modelSchema.parse({
-      ...projectConfig?.defaultModel,
-      ...cfg,
-    });
 
     let verdictForced: boolean;
     let exhaustedEntry = false;
@@ -1291,7 +1307,9 @@ export class JudgeAgent extends JudgeAgentAdapter {
   } {
     const fullDigest = judgeSpanDigestFormatter.format(spans);
     const isLargeTrace =
-      spans.length > 0 && estimateTokens(fullDigest) > this.tokenThreshold;
+      spans.length > 0 &&
+      !this.readsWholeTrace &&
+      estimateTokens(fullDigest) > this.tokenThreshold;
 
     const digest = isLargeTrace
       ? judgeSpanDigestFormatter.formatStructureOnly(spans) +
