@@ -55,7 +55,7 @@ class SerializableAndPydanticEncoder(json.JSONEncoder):
     """
     def default(self, o: Any) -> Any:
         if isinstance(o, BaseModel):
-            return o.model_dump(exclude_unset=True)
+            return o.model_dump(exclude_unset=True, warnings=False)
         if isinstance(o, Iterator):
             return list(o)
         return super().default(o)
