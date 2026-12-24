@@ -77,7 +77,7 @@ Feature: Adopt langwatch/langwatch PR gate pattern
   Scenario: A signed CVE Monitor dependency-only PR is approved without the LLM
     Given a PR by laze-agents[bot] from the same repository
     And its body has a `cve-monitor-signature:` line that verifies over "<owner/repo>#<pr>:<head sha>" with `.github/cve-monitor-pr-signing.pub.pem` from the base branch
-    And every changed line only moves the version of an existing dependency, within its major, with lockfile sources on the registries only
+    And every change only moves the version of an existing dependency or pins one the lockfile already has, within its major or out of 0.x, with lockfile sources on the registries only
     When the `cve-monitor-deps` job runs on base-branch code with the diff read through the API
     Then the bot APPROVEs the head sha and the LLM evaluation is skipped
     But when any of those rules fails, it comments the failed rule, approves nothing, and the LLM evaluation runs as before
