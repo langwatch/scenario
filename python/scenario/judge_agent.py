@@ -30,7 +30,7 @@ from scenario.config import ModelConfig, ScenarioConfig
 from scenario.config.model import is_langwatch_model, resolve_langwatch_model
 
 from ._error_messages import agent_not_configured_error_message
-from ._utils.provider_compat import ProviderCompat
+from ._utils.provider_compat import ProviderCompat, _forces_tool, _tool_instruction
 from ._judge import JudgeUtils, judge_span_digest_formatter
 from ._judge.criterion_verdicts import (
     merge_criteria_answers,
@@ -1421,10 +1421,29 @@ mark a criterion inconclusive when the conversation ended before the evidence fo
             extension = timeout
         return enabled, float(timeout), float(extension)
 
-    def _completion(self, **kwargs: Any) -> ModelResponse:
-        """``litellm.completion``, re-sent without a parameter the provider
-        refused (see ``scenario._utils.provider_compat``)."""
-        return self._provider_compat.completion(**kwargs)
+    def _completion(
+        self, *, _retry_missing_tool: bool = True, **kwargs: Any
+    ) -> ModelResponse:
+        """Call the provider and retry one omitted required tool response."""
+        response = self._provider_compat.completion(**kwargs)
+        tool_choice = kwargs.get("tool_choice")
+        choices = getattr(response, "choices", None)
+        if (
+            not _retry_missing_tool
+            or not _forces_tool(tool_choice)
+            or not kwargs.get("tools")
+            or not choices
+            or _function_tool_calls(cast(Choices, choices[0]).message)
+        ):
+            return response
+
+        # Some compatible endpoints accept a tool choice without enforcing it.
+        # Retry with a reminder; never interpret plain text as a verdict.
+        messages = [
+            *kwargs.get("messages", []),
+            {"role": "user", "content": _tool_instruction(tool_choice)},
+        ]
+        return self._provider_compat.completion(**{**kwargs, "messages": messages})
 
     def _build_trace_digest(self, spans: Sequence[Any]) -> tuple[str, bool]:
         """
@@ -1847,6 +1866,7 @@ mark a criterion inconclusive when the conversation ended before the evidence fo
         )
         try:
             response = self._completion(
+                _retry_missing_tool=False,
                 model=self.model,
                 messages=[
                     *messages,
