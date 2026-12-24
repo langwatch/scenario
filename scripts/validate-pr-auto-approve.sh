@@ -98,10 +98,10 @@ EOF
 then pass "decision tree order"; else fail "decision tree order"; fi
 
 # ---------------------------------------------------------------------------
-# evaluate job checks out base SHA
+# evaluate job checks out the default branch
 # ---------------------------------------------------------------------------
 echo ""
-echo "--- evaluate checks out base SHA ---"
+echo "--- evaluate checks out the default branch ---"
 if python3 - "$WF" <<'EOF'
 import yaml, sys
 with open(sys.argv[1]) as f:
@@ -111,7 +111,7 @@ for s in steps:
     uses = s.get('uses', '')
     if uses.startswith('actions/checkout'):
         ref = s.get('with', {}).get('ref', '')
-        expected = '${{ github.event.pull_request.base.sha }}'
+        expected = 'refs/heads/${{ github.event.repository.default_branch }}'
         if ref != expected:
             print("bad ref: " + repr(ref))
             sys.exit(1)
@@ -119,10 +119,10 @@ for s in steps:
 print("bad: no checkout step found")
 sys.exit(1)
 EOF
-then pass "base SHA checkout"; else fail "base SHA checkout"; fi
+then pass "default branch checkout"; else fail "default branch checkout"; fi
 
 # ---------------------------------------------------------------------------
-# cve-monitor-deps: signed CVE Monitor dependency-only PRs, base code only
+# cve-monitor-deps: signed CVE Monitor dependency-only PRs, default-branch code only
 # ---------------------------------------------------------------------------
 echo ""
 echo "--- cve-monitor-deps job ---"
@@ -145,13 +145,14 @@ cond = job.get('if', '')
 for part in ("github.event.pull_request.head.repo.full_name == github.repository",
              "needs.preflight.outputs.short_circuit != 'true'",
              "!contains(needs.preflight.outputs.labels, ',firefighting,')",
+             "github.event.pull_request.base.ref == github.event.repository.default_branch",
              "contains(github.event.pull_request.body, 'cve-monitor-signature:')"):
     if part not in cond:
         print("bad: cve-monitor-deps.if lacks " + part)
         sys.exit(1)
 checkouts = [s for s in job.get('steps', []) if s.get('uses', '').startswith('actions/checkout')]
-if len(checkouts) != 1 or checkouts[0].get('with', {}).get('ref') != '${{ github.event.pull_request.base.sha }}':
-    print("bad: cve-monitor-deps must check out the base sha, once")
+if len(checkouts) != 1 or checkouts[0].get('with', {}).get('ref') != 'refs/heads/${{ github.event.repository.default_branch }}':
+    print("bad: cve-monitor-deps must check out the default branch, once")
     sys.exit(1)
 ev = jobs.get('evaluate', {})
 ev_needs = ev.get('needs', [])
@@ -161,7 +162,7 @@ if 'cve-monitor-deps' not in ev_needs or "needs.cve-monitor-deps.outputs.approve
     print("bad: evaluate must wait for cve-monitor-deps and skip when it approved")
     sys.exit(1)
 EOF
-then pass "cve-monitor-deps checks out base only and gates evaluate"; else fail "cve-monitor-deps job wrong"; fi
+then pass "cve-monitor-deps checks out the default branch only and gates evaluate"; else fail "cve-monitor-deps job wrong"; fi
 
 # ---------------------------------------------------------------------------
 # UNTRUSTED_USER_INPUT delimiters in user message
