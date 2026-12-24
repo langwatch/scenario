@@ -473,6 +473,74 @@ describe("run", () => {
     });
   });
 
+  describe("failure output", () => {
+    class FailingJudgeAgent implements AgentAdapter {
+      name = "FailingJudge";
+      role = AgentRole.JUDGE;
+
+      async call(_input: AgentInput) {
+        return {
+          success: false,
+          reasoning: "The agent never stated the price",
+          metCriteria: ["Agent greets the user"],
+          unmetCriteria: ["Agent states the price", "Agent states the trial"],
+        };
+      }
+    }
+
+    function failingConfig(verbose?: boolean): ScenarioConfig {
+      return {
+        name: "pricing",
+        description: "User asks about pricing",
+        agents: [new TestAgent(), new FailingJudgeAgent()],
+        verbose,
+        script: [
+          async (_state: unknown, executor: { judge: () => Promise<unknown> }) => {
+            await executor.judge();
+          },
+        ],
+      };
+    }
+
+    function printed(log: { mock: { calls: unknown[][] } }): string {
+      return log.mock.calls.map((args) => args.join(" ")).join("\n");
+    }
+
+    it("prints the reasoning and unmet criteria without verbose", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      const result = await run(failingConfig());
+
+      expect(result.success).toBe(false);
+      const output = printed(log);
+      expect(output).toContain("Scenario failed: pricing");
+      expect(output).toContain("Reasoning: The agent never stated the price");
+      expect(output).toContain(
+        "Unmet criteria:\n- Agent states the price\n- Agent states the trial",
+      );
+      expect(output).not.toContain("Agent greets the user");
+      expect(output).not.toContain("Assistant:");
+    });
+
+    it("adds met criteria and the conversation with verbose", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      await run(failingConfig(true));
+
+      const output = printed(log);
+      expect(output).toContain("Met criteria: Agent greets the user");
+      expect(output).toContain("Reasoning: The agent never stated the price");
+    });
+
+    it("prints nothing for a passing scenario", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      await run(createScenarioConfig());
+
+      expect(printed(log)).not.toContain("Scenario failed");
+    });
+  });
+
   describe("event delivery reliability", () => {
     it("posts RUN_FINISHED with status ERROR when the run fails", async () => {
       const { capturedEvents } = await mockEventBusWithEventCapture();
