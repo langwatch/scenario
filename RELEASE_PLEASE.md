@@ -81,3 +81,24 @@ To force a release or fix issues:
 - **No release PR created**: Ensure commits follow conventional format
 - **Wrong version bump**: Check commit message types
 - **Failed publish**: Check secrets (NPM_TOKEN, PYPI_API_TOKEN) are set
+
+## The JavaScript package's 1.x line
+
+`@langwatch/scenario` 2.x needs OpenTelemetry JS 3.x and langwatch 3.x. Apps
+still on OpenTelemetry JS 2.x can't move to it (the two need different
+`@opentelemetry/api` versions), so they stay on 1.x, which keeps getting fixes
+from `release/javascript-1.x`, cut at `javascript/v1.8.3`.
+
+- **Copy a fix:** add the `backport-javascript-1.x` label to its pull request.
+  Once merged, `backport-javascript-1x.yml` cherry-picks it onto the 1.x branch
+  and opens a pull request there. If it doesn't apply cleanly, the workflow
+  comments on the original pull request, and the copy is made by hand.
+  Pull requests from forks are skipped (no copy, no comment), so copy those by
+  hand. If a copy's pull request was closed without merging, re-labeling does
+  not open another one: reopen it, or delete its
+  `backport/javascript-1.x/pr-<number>` branch and re-label.
+- **Release:** on the 1.x branch, `release-please-1x.yml` turns merged fixes into
+  a release PR. Merging it tags `javascript/v1.x.y`, and the release publishes
+  under the npm `v1-latest` tag, so `latest` stays on 2.x:
+  `npm install @langwatch/scenario` gets 2.x and `@langwatch/scenario@1` gets
+  the newest 1.x.
