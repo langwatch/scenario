@@ -9,6 +9,7 @@ The EL-specific attributes (agent_id, pump counters) are exercised in
 """
 
 import asyncio
+from unittest.mock import Mock
 
 import pytest
 from opentelemetry import trace
@@ -20,6 +21,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 from opentelemetry.trace import StatusCode
 from opentelemetry.util._once import Once
 
+import scenario
 from scenario.scenario_executor import ScenarioExecutor
 from scenario.voice import AdapterCapabilities, AudioChunk, VoiceAgentAdapter
 
@@ -119,6 +121,30 @@ async def test_a8_disconnect_span_ok():
     span = _by_name(exporter.get_finished_spans())["voice.adapter.disconnect"]
     assert attrs(span)["voice.adapter.class"] == "_ConnAdapter"
     assert span.status.status_code != StatusCode.ERROR
+
+
+@pytest.mark.asyncio
+async def test_disconnect_span_belongs_to_the_last_scenario_turn():
+    """The verdict closes the last turn before the adapter disconnects (#993)."""
+    exporter = _install_in_memory_provider()
+    executor = ScenarioExecutor(
+        name="voice disconnect",
+        description="finish two turns before disconnect",
+        agents=[_ConnAdapter()],
+        script=[scenario.agent("first"), scenario.agent("last"), scenario.succeed()],
+        event_bus=Mock(),  # Keep scenario events local even when an API key is set.
+    )
+    result = await executor.run()
+    assert result.success
+
+    spans = exporter.get_finished_spans()
+    turns = [s for s in spans if s.name == "Scenario Turn"]
+    assert len(turns) == 2
+    last_turn = turns[-1].context
+    disconnect = _by_name(spans)["voice.adapter.disconnect"]
+    assert last_turn is not None and disconnect.context is not None
+    assert disconnect.parent == last_turn
+    assert disconnect.context.trace_id == last_turn.trace_id
 
 
 # --- A-regression -------------------------------------------------------------
