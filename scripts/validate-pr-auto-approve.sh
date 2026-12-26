@@ -53,9 +53,9 @@ with open(sys.argv[1]) as f:
 preflight = d.get('jobs', {}).get('preflight', {})
 cond = preflight.get('if', '').strip()
 # The fork guard, then: an edit runs the jobs only when it changes the body of
-# a PR carrying a CVE Monitor signature line (cve-monitor-deps).
+# a PR carrying a CVE Monitor signature line (cve-monitor-deps), and not its base.
 expected = ("github.event.pull_request.head.repo.full_name == github.repository && "
-            "(github.event.action != 'edited' || github.event.changes.body && contains(github.event.pull_request.body, 'cve-monitor-signature:'))")
+            "(github.event.action != 'edited' || !github.event.changes.base && github.event.changes.body && contains(github.event.pull_request.body, 'cve-monitor-signature:'))")
 if cond != expected:
     print("bad: " + repr(cond))
     sys.exit(1)
@@ -254,6 +254,29 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# dismiss-approvals-on-base-change job: no needs, no checkout, PR access only
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- dismiss-approvals-on-base-change job ---"
+if python3 - "$WF" <<'EOF'
+import yaml, sys
+with open(sys.argv[1]) as f:
+    d = yaml.safe_load(f)
+job = d.get('jobs', {}).get('dismiss-approvals-on-base-change')
+if not job:
+    print("bad: job missing")
+    sys.exit(1)
+cond = job.get('if', '').strip()
+expected = ("github.event.action == 'edited' && github.event.changes.base && "
+            "github.event.pull_request.head.repo.full_name == github.repository")
+uses = [s.get('uses', '').split('@')[0] for s in job.get('steps', [])]
+if cond != expected or 'needs' in job or job.get('permissions') != {'pull-requests': 'write'} or uses != ['actions/github-script']:
+    print("bad: " + str({'if': cond, 'needs': job.get('needs'), 'permissions': job.get('permissions'), 'uses': uses}))
+    sys.exit(1)
+EOF
+then pass "dismiss-approvals-on-base-change runs alone on a base change"; else fail "dismiss-approvals-on-base-change job wrong"; fi
+
+# ---------------------------------------------------------------------------
 # AC-1.11: REMOVED — this check asserted approval-or-hotfix.yml and
 # low-risk-evaluation.yml still existed (PR #1 must not delete them). Both
 # workflows were intentionally deleted in PR #4 of the gate-swap sequence, so
@@ -285,9 +308,10 @@ conc = d.get('concurrency', {})
 group = conc.get('group', '')
 cip = conc.get('cancel-in-progress', False)
 # Per PR; an edit that is not a body change on a PR carrying a CVE Monitor
-# signature line gets a group of its own, so it cannot cancel a run in flight.
+# signature line, or that changes the base branch, gets a group of its own, so
+# it cannot cancel a run in flight and no later event cancels it.
 expected_group = ("pr-auto-approve-${{ github.event.pull_request.number }}"
-                  "${{ !(github.event.action != 'edited' || github.event.changes.body && contains(github.event.pull_request.body, 'cve-monitor-signature:')) && format('-other-edit-{0}', github.run_id) || '' }}")
+                  "${{ !(github.event.action != 'edited' || !github.event.changes.base && github.event.changes.body && contains(github.event.pull_request.body, 'cve-monitor-signature:')) && format('-other-edit-{0}', github.run_id) || '' }}")
 if group != expected_group or cip is not True:
     print("bad group=" + repr(group) + " cancel-in-progress=" + str(cip))
     sys.exit(1)

@@ -160,6 +160,14 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     And that job dismisses the bot's firefighting APPROVE review matching by exact review body
 
   @unit
+  Scenario: Changing the base branch dismisses the bot's approvals
+    Given the bot approved a PR
+    When the base branch of the PR changes (`action == 'edited'` with `changes.base`)
+    Then only the `dismiss-approvals-on-base-change` job runs, with write access to pull requests alone
+    And that job dismisses every APPROVE review of the bot and leaves the reviews of people
+    And a run that started on the earlier base submits no APPROVE review
+
+  @unit
   Scenario: PR #1 does not modify branch protection on main
     Given the diff of PR #1
     When the repository's branch protection settings for `main` are inspected
@@ -171,6 +179,7 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     When the keying is inspected
     Then `group` starts with `pr-auto-approve-${{ github.event.pull_request.number }}`
     And an edit that is not a body change on a PR carrying a CVE Monitor signature line gets a group of its own
+    And a change of the base branch gets a group of its own
     And `cancel-in-progress` equals `true`
 
   @unit
