@@ -5,7 +5,7 @@
 import { createOpenAI as createOpenAIForAiSdk6 } from "@ai-sdk/openai";
 import { generateText, type ModelMessage } from "ai";
 import { createOpenAI } from "ai-sdk-7-openai";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentRole } from "../../domain";
 import { run } from "../../runner";
 import { toLanguageModel } from "../ai-sdk-7-model";
@@ -62,6 +62,13 @@ const verdict = {
 };
 
 describe("given a model from an AI SDK 7 provider", () => {
+  beforeEach(() => {
+    vi.stubEnv("LANGWATCH_API_KEY", "");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   /** @scenario "The user simulator talks through an AI SDK 7 model" */
   it("gives the user simulator its text", async () => {
     const { model } = aiSdk7Model(() => ({ content: "where is my order" }));

@@ -1261,6 +1261,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           };
 
           const agentResponse = await agent.call(agentInput);
+          abortSignal?.throwIfAborted();
           const endTime = Date.now();
           const duration = endTime - startTime;
 

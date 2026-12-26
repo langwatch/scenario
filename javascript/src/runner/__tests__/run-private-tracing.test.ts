@@ -251,6 +251,32 @@ describe("given a host that limits the run", () => {
     expect(called).not.toHaveBeenCalled();
   });
 
+  /** @scenario "A run aborted during its last call does not succeed" */
+  it("rejects when the last agent answers after the abort", async () => {
+    const controller = new AbortController();
+    const late = agent(async () => {
+      controller.abort(new Error("eval timed out"));
+      return "ok";
+    });
+
+    await expect(
+      run(scenario([late, user()]), { tracing: "private", abortSignal: controller.signal })
+    ).rejects.toMatchObject({ cause: { message: "eval timed out" } });
+  });
+
+  /** @scenario "A signal that already fired starts nothing" */
+  it("rejects before it calls anything", async () => {
+    const called = vi.fn().mockResolvedValue("ok");
+
+    await expect(
+      run(scenario([agent(called)], 0), {
+        tracing: "private",
+        abortSignal: AbortSignal.abort(new Error("too late")),
+      })
+    ).rejects.toThrow("too late");
+    expect(called).not.toHaveBeenCalled();
+  });
+
   /** @scenario "Waiting for LangWatch at the end of a run is bounded" */
   it("returns its result although LangWatch never answers", async () => {
     server = createServer(() => undefined);

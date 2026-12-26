@@ -118,13 +118,12 @@ export function createPrivateTracing({
   const contexts = (privateContexts ??=
     new AsyncLocalStorageContextManager().enable());
   const spanProcessors: SpanProcessor[] = [judgeSpanCollector];
-  if (apiKey) {
-    spanProcessors.push(
-      new BatchSpanProcessor({
+  const sender = apiKey
+    ? new BatchSpanProcessor({
         exporter: new LangWatchTraceExporter({ apiKey, endpoint, projectId }),
       })
-    );
-  }
+    : undefined;
+  if (sender) spanProcessors.push(sender);
   const provider = new TracerProvider({
     spanProcessors,
     // The judge reads these spans, so an unsampled host trace must not drop them.
@@ -162,6 +161,8 @@ export function createPrivateTracing({
       await provider
         .forceFlush({ timeoutMillis: timeoutMs })
         .catch(() => undefined);
+      // Not the provider's shutdown: other runs use judgeSpanCollector.
+      void sender?.shutdown().catch(() => undefined);
     },
   };
 }

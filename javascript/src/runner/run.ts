@@ -65,8 +65,9 @@ export interface RunOptions {
    *   when there is none.
    * - `"private"`: use a provider of Scenario's own. The run joins the trace
    *   that is active, and nothing global is registered or changed. For runs
-   *   inside a framework that owns OpenTelemetry. Voice adapters are not
-   *   traced, and the `observability` config is not used.
+   *   inside a framework that owns OpenTelemetry. The spans of voice adapters
+   *   still go to the registered provider, and the `observability` config is
+   *   not used.
    */
   tracing?: "global" | "private";
 
@@ -162,6 +163,8 @@ export async function run(cfg: ScenarioConfig, options?: RunOptions): Promise<Sc
       throw new Error(`Agent ${i} has invalid role: ${agent.role}`);
     }
   });
+
+  options?.abortSignal?.throwIfAborted();
 
   if (!cfg.threadId) {
     cfg.threadId = generateThreadId();

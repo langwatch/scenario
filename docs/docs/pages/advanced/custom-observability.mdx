@@ -225,7 +225,7 @@ With `tracing: "private"`:
 - Scenario registers nothing globally and adds nothing to a provider that is registered.
 - The run joins the trace that is active when `run()` is called, or starts its own.
 - The judge still reads the run's spans, and they are sent to LangWatch when an API key is set.
-- Voice adapters are not traced, and the `observability` config is not used.
+- The spans of voice adapters still go to the provider that is registered, if any. The `observability` config is not used.
 
 An agent that records its own trace can link its reply to it, so the message in LangWatch opens the agent's trace:
 

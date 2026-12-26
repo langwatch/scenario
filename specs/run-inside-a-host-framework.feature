@@ -64,6 +64,19 @@ Feature: Run a scenario inside a framework that owns OpenTelemetry
     And no agent is called after that
 
   @unit
+  Scenario: A run aborted during its last call does not succeed
+    Given a scenario run with an abort signal
+    When the signal aborts while the last agent answers
+    Then the run rejects with the reason of the abort as its cause
+
+  @unit
+  Scenario: A signal that already fired starts nothing
+    Given an abort signal that already fired
+    When a scenario runs with it
+    Then the run rejects with the reason of the abort
+    And no agent is called
+
+  @unit
   Scenario: Waiting for LangWatch at the end of a run is bounded
     Given LangWatch accepts connections and never answers
     And a scenario run with a report timeout of 200 milliseconds
