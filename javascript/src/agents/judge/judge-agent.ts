@@ -1,5 +1,6 @@
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import {
+  type LanguageModel,
   ModelMessage,
   ToolSet,
   Tool,
@@ -147,7 +148,10 @@ import {
   DEFAULT_TRACE_QUIET_PERIOD_MS,
   DEFAULT_TRACE_WAIT_TIMEOUT_MS,
 } from "../../domain";
-import { modelSchema } from "../../domain/core/schemas/model.schema";
+import {
+  modelSchema,
+  type ModelConfig,
+} from "../../domain/core/schemas/model.schema";
 import {
   collectMessageTraceIds,
   remoteTraceFetcher,
@@ -164,6 +168,8 @@ import {
   InvokeLLMResult,
 } from "../types";
 
+/** The judge's model settings, with the model ready for a call. */
+type JudgeModelConfig = Omit<ModelConfig, "model"> & { model: LanguageModel };
 
 /**
  * Configuration for the judge agent.
@@ -883,7 +889,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
     criteria: string[];
     transcript: string;
     fetchRemoteTraces: boolean;
-    mergedConfig: ReturnType<typeof modelSchema.parse>;
+    mergedConfig: JudgeModelConfig;
   }): Promise<
     | { decision: "continue" | "verdict" }
     | { decision: "exhausted"; discoveryRecap: ModelMessage[] }
@@ -1019,7 +1025,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
     traceWaitExtensionMs: number;
     traceQuietPeriodMs: number;
     traceFetcher: RemoteTraceFetcher;
-    mergedConfig: ReturnType<typeof modelSchema.parse>;
+    mergedConfig: JudgeModelConfig;
     verdictForced: boolean;
     exhaustedEntry: boolean;
     discoveryRecap: ModelMessage[];

@@ -310,7 +310,7 @@ The library will automatically load this configuration.
 The following configuration options are all optional. You can specify any combination of them in your `scenario.config.js` file.
 
 - `defaultModel` _(Optional)_: An object to configure the default AI model for all agents.
-  - `model`: **(Required if `defaultModel` is set)** An instance of a language model from a provider like `@ai-sdk/openai`.
+  - `model`: **(Required if `defaultModel` is set)** An instance of a language model from a provider like `@ai-sdk/openai`. Providers for AI SDK 5, 6 and 7 all work.
   - `temperature` _(Optional)_: The default temperature for the model (e.g., `0.1`).
   - `maxTokens` _(Optional)_: The default maximum number of tokens for the model to generate.
 

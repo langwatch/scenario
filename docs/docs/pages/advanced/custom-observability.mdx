@@ -206,6 +206,41 @@ This means you can add Scenario to a project that already has observability set 
 
 ---
 
+## Running Inside a Framework That Owns OpenTelemetry
+
+*TypeScript only.*
+
+Some frameworks register their own OpenTelemetry provider after your code starts, and stop when another library was first. Others own a provider that Scenario should not send its spans to. Give the run its own provider:
+
+```typescript
+await scenario.run(config, {
+  tracing: "private",
+  abortSignal: controller.signal, // stop the run together with its host
+  reportTimeoutMs: 5_000, // wait at most this long for LangWatch at the end
+});
+```
+
+With `tracing: "private"`:
+
+- Scenario registers nothing globally and adds nothing to a provider that is registered.
+- The run joins the trace that is active when `run()` is called, or starts its own.
+- The judge still reads the run's spans, and they are sent to LangWatch when an API key is set.
+- Voice adapters are not traced, and the `observability` config is not used.
+
+An agent that records its own trace can link its reply to it, so the message in LangWatch opens the agent's trace:
+
+```typescript
+const agent: AgentAdapter = {
+  role: AgentRole.AGENT,
+  async call(input) {
+    const { text, traceId } = await myAgent.send(input, { signal: input.abortSignal });
+    return { role: "assistant", content: text, traceId };
+  },
+};
+```
+
+---
+
 ## Configuration Reference
 
 ### Python

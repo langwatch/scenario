@@ -87,6 +87,7 @@
     "@typescript-eslint/parser": "^8.48.0",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "@vitest/coverage-v8": "4.1.12",
+    "ai-sdk-7-openai": "npm:@ai-sdk/openai@^4.0.144",
     "dotenv": "^17.2.3",
     "eslint": "^9.39.1",
     "eslint-import-resolver-typescript": "^4.4.4",

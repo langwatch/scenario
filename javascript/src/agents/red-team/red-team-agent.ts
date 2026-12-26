@@ -14,6 +14,7 @@ import { AgentReturnTypes } from "../../domain/agents/types/agent-return.types";
 import { ScriptStep } from "../../domain/scenarios";
 import { user, agent, judge } from "../../script";
 import { Logger } from "../../utils/logger";
+import { toLanguageModel, type ScenarioModel } from "../ai-sdk-7-model";
 import { refuseLangwatchModelFor } from "../langwatch-model";
 import { createLLMInvoker } from "../llm-invoker.factory";
 
@@ -21,8 +22,8 @@ export interface RedTeamAgentConfig {
   strategy: RedTeamStrategy;
   target: string;
   totalTurns?: number;
-  model?: LanguageModel;
-  metapromptModel?: LanguageModel;
+  model?: ScenarioModel;
+  metapromptModel?: ScenarioModel;
   metapromptTemplate?: string;
   attackPlan?: string;
   /** Score target responses each turn to feed back into the attacker. Default true. */
@@ -177,8 +178,10 @@ class RedTeamAgentImpl extends UserSimulatorAgentAdapter {
     this.totalTurns = config.totalTurns ?? 30;
     refuseLangwatchModelFor({ model: config.model, agent: "redTeamAgent" });
     refuseLangwatchModelFor({ model: config.metapromptModel, agent: "redTeamAgent" });
-    this.model = config.model;
-    this.metapromptModel = config.metapromptModel ?? config.model;
+    this.model = config.model && toLanguageModel(config.model);
+    this.metapromptModel = config.metapromptModel
+      ? toLanguageModel(config.metapromptModel)
+      : this.model;
     // Warn early when the caller passed a metapromptTemplate to a strategy
     // that doesn't use one (e.g. GOAT). The value is stored but never
     // rendered — surface that at construction rather than have users
