@@ -31,7 +31,7 @@ import { openai } from "@ai-sdk/openai";
 const agent = scenario.composableAgent({
   stt: new voice.OpenAISTTProvider(), // any STTProvider (e.g. voice.ElevenLabsSTTProvider)
   llm: openai("gpt-4.1-mini"),        // an AI-SDK LanguageModel
-  tts: "openai/nova",                 // "<provider>/<voiceId>"
+  tts: "openai/marin",                 // "<provider>/<voiceId>"
   systemPrompt: "You are a helpful assistant.",
 });
 ```
@@ -41,6 +41,19 @@ const agent = scenario.composableAgent({
 `stt` accepts any `STTProvider` implementation (`voice.OpenAISTTProvider`,
 `voice.ElevenLabsSTTProvider`, or your own). Note `llm` differs by SDK: Python
 takes a model string; TypeScript takes an AI-SDK `LanguageModel`.
+
+## OpenAI voices
+
+`openai/<voice>` speaks with `gpt-realtime-2.1-mini` over the Realtime API.
+OpenAI switches off every `/v1/audio/speech` model on 6 January 2027.
+
+- Available voices: `alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `marin`,
+  `sage`, `shimmer` and `verse`.
+- `nova`, `onyx` and `fable` do not exist on the Realtime API. Scenario speaks
+  them as `marin`, `cedar` and `ballad`, and logs a warning.
+- The model can stray from the text. Scenario logs a warning when what it said is
+  far from it. For exact wording, use another provider, such as
+  `elevenlabs/<voiceId>`.
 
 ## Capabilities
 

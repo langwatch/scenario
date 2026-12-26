@@ -259,7 +259,7 @@ const result = await scenario.run({
   description: "Customer calls angry about a double charge; agent should de-escalate",
   agents: [
     scenario.pipecatAgent({ url: "ws://localhost:8765/ws" }),
-    userSimulatorAgent({ voice: "openai/nova" }),
+    userSimulatorAgent({ voice: "openai/marin" }),
     judgeAgent({ criteria: ["Agent stays calm and offers a concrete resolution"] }),
   ],
   script: [

@@ -72,8 +72,8 @@ except ImportError:
 from scenario.config.voice_models import (
     OPENAI_BOT_LLM_MODEL,
     OPENAI_BOT_STT_MODEL,
-    OPENAI_TTS_MODEL,
 )
+from scenario.voice.tts import synthesize
 
 
 # ---------------------------------------------------------------------------
@@ -186,16 +186,8 @@ def _openai_tts_pcm16(text: str) -> bytes:
     if TTS fails so the bot keeps the conversation moving.
     """
     try:
-        import openai
-
-        client = openai.OpenAI()
-        resp = client.audio.speech.create(
-            model=OPENAI_TTS_MODEL,
-            voice="alloy",
-            input=text,
-            response_format="pcm",   # raw PCM16 24 kHz from OpenAI
-        )
-        return resp.content
+        # Called on an executor thread, which has no running event loop.
+        return asyncio.run(synthesize(text, "openai/alloy")).data
     except Exception as exc:
         logger.warning("TTS call failed (%s); sending 500 ms silence", exc)
         # 500 ms of silence: 24000 samples/s * 0.5 s * 2 bytes/sample
@@ -204,7 +196,7 @@ def _openai_tts_pcm16(text: str) -> bytes:
 
 def _openai_stt(mulaw_bytes: bytes) -> str:
     """
-    Transcribe accumulated µ-law audio via OpenAI Whisper.
+    Transcribe accumulated µ-law audio via OpenAI.
 
     Returns empty string on failure.
     """
@@ -213,7 +205,7 @@ def _openai_stt(mulaw_bytes: bytes) -> str:
     try:
         import openai
 
-        # Convert µ-law 8k → PCM16 24k → WAV in memory for the Whisper API.
+        # Convert µ-law 8k → PCM16 24k → WAV in memory for the transcription API.
         pcm24k = _mulaw8k_to_pcm16_24k(mulaw_bytes)
         wav_bytes = _pcm16_to_wav(pcm24k)
         client = openai.OpenAI()

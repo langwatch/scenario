@@ -101,7 +101,7 @@ async def main() -> scenario.ScenarioResult:
                     audio_format="mulaw",
                     sample_rate=8000,
                 ),
-                scenario.UserSimulatorAgent(voice="openai/nova"),
+                scenario.UserSimulatorAgent(voice="openai/marin"),
                 scenario.JudgeAgent(
                     # AC #58 (Example 6.5) is structural — the callable script
                     # step ran and the timeline carries the synthetic

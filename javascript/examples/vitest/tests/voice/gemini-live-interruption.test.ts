@@ -85,7 +85,7 @@ describeFeature(
                 systemInstruction:
                   "You are a helpful assistant that gives long, detailed answers.",
               }),
-              scenario.userSimulatorAgent({ voice: "openai/nova" }),
+              scenario.userSimulatorAgent({ voice: "openai/marin" }),
               scenario.judgeAgent({
                 // CONVERSATIONAL criteria (mirror the Python twin). The AUDIO
                 // proof that the first reply was CUT OFF (its segment is short +

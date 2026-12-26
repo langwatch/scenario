@@ -16,7 +16,7 @@
  *       → message bus               (createAudioMessage → canonical AI-SDK
  *                                     `file` part, mediaType audio/pcm16)
  *       → judge STT                 (prepareJudgeInput → OpenAISTTProvider
- *                                     → gpt-4o-transcribe)
+ *                                     → gpt-transcribe)
  *       → far-side transcript
  *
  * and asserts the transcript matches the input within a word-level tolerance.

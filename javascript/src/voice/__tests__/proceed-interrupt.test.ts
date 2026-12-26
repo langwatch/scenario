@@ -137,7 +137,7 @@ class LongReplyAgent extends VoiceAgentAdapter {
  */
 class VoiceUserSim extends UserSimulatorAgentAdapter {
   role = AgentRole.USER;
-  readonly voice = "openai/nova";
+  readonly voice = "openai/marin";
   readonly interruptProbability = 1.0;
   private turn = 0;
 
@@ -209,7 +209,7 @@ class QuickReplyAgent extends VoiceAgentAdapter {
  */
 class ExplicitBargeInUserSim extends UserSimulatorAgentAdapter {
   role = AgentRole.USER;
-  readonly voice = "openai/nova";
+  readonly voice = "openai/marin";
   // No interruptProbability: we don't want maybeScheduleInterruptedAgentTurn
   // to fire automatically; the test drives the barge-in explicitly.
 

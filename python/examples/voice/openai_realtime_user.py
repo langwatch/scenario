@@ -93,7 +93,7 @@ async def main() -> scenario.ScenarioResult:
                 ),
                 scenario.OpenAIRealtimeAgentAdapter(
                     model=OPENAI_REALTIME_MODEL,
-                    voice="nova",
+                    voice="marin",
                     instructions=(
                         "You are simulating a confused elderly customer who is not "
                         "familiar with technology. Speak slowly and hesitantly."

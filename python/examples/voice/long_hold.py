@@ -69,7 +69,7 @@ async def main() -> scenario.ScenarioResult:
                     audio_format="mulaw",
                     sample_rate=8000,
                 ),
-                scenario.UserSimulatorAgent(voice="openai/nova"),
+                scenario.UserSimulatorAgent(voice="openai/marin"),
                 scenario.JudgeAgent(
                     criteria=[
                         "Agent provides audio feedback while waiting (hold music or verbal)",

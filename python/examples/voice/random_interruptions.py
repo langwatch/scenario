@@ -70,7 +70,7 @@ async def main() -> scenario.ScenarioResult:
                     sample_rate=8000,
                 ),
                 scenario.UserSimulatorAgent(
-                    voice="openai/nova",
+                    voice="openai/marin",
                     # 0.7 over 5 turns → P(zero interrupts) ≈ 0.24%, effectively
                     # reliable for the demo as a test. The original 0.4 was a
                     # better statistical illustration but flaked at ~7.8% per run.

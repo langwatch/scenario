@@ -71,7 +71,7 @@ async def main() -> scenario.ScenarioResult:
                     sample_rate=8000,
                 ),
                 scenario.UserSimulatorAgent(
-                    voice="openai/nova",
+                    voice="openai/marin",
                     persona=(
                         "Caller with a heavy Indian-English accent trying to spell "
                         "their last name 'Rajesh'. Gets increasingly frustrated when "

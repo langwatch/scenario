@@ -71,7 +71,7 @@ class ComposableVoiceAgent(VoiceAgentAdapter):
             stt: STTProvider implementation for the user's audio.
             llm: litellm-style model identifier, e.g. ``COMPOSABLE_VOICE_LLM_MODEL``.
             tts: TTS voice string in ``"provider/voice"`` format,
-                 e.g. ``"openai/nova"`` or ``"elevenlabs/rachel"``.
+                 e.g. ``"openai/marin"`` or ``"elevenlabs/rachel"``.
             system_prompt: Optional system prompt seeded at turn zero so the
                 LLM has guidance before the first user message. Defaults to a
                 generic helpful-assistant prompt.

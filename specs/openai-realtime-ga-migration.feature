@@ -12,7 +12,7 @@ Feature: OpenAIRealtimeAgentAdapter speaks the GA Realtime wire protocol
   # docstring; they must move together (no working intermediate state).
   #
   # Scope guards (NOT changed, per Investigation §3):
-  #   - Model constants already GA (gpt-realtime-mini / gpt-4o-transcribe).
+  #   - Model constants already GA (gpt-realtime-2.1-mini / gpt-transcribe).
   #   - Client→server events unchanged: input_audio_buffer.append/.commit,
   #     conversation.item.create (input_text/input_audio), response.create,
   #     response.cancel.
@@ -23,7 +23,7 @@ Feature: OpenAIRealtimeAgentAdapter speaks the GA Realtime wire protocol
   # Realtime/transcription model-name changes.
 
   Background:
-    Given an OpenAIRealtimeAgentAdapter constructed with model "gpt-realtime-mini" and voice "alloy"
+    Given an OpenAIRealtimeAgentAdapter constructed with model "gpt-realtime-2.1-mini" and voice "alloy"
 
   # ======================================================================
   # AC1 — GA handshake, no beta header
@@ -36,7 +36,7 @@ Feature: OpenAIRealtimeAgentAdapter speaks the GA Realtime wire protocol
     When connect() opens the Realtime WebSocket
     Then the handshake sends an "Authorization: Bearer <key>" header
     And the handshake sends no "OpenAI-Beta" header
-    And the connect URL is "wss://api.openai.com/v1/realtime?model=gpt-realtime-mini"
+    And the connect URL is "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini"
 
   @e2e
   Scenario: A scenario run against the live GA endpoint is no longer rejected at the handshake
@@ -60,7 +60,7 @@ Feature: OpenAIRealtimeAgentAdapter speaks the GA Realtime wire protocol
     And session.audio.input.format is the object {"type": "audio/pcm", "rate": 24000}
     And session.audio.output.format is the object {"type": "audio/pcm", "rate": 24000}
     And session.audio.output.voice is "alloy"
-    And session.audio.input.transcription.model is "gpt-4o-transcribe"
+    And session.audio.input.transcription.model is "gpt-transcribe"
     And session.audio.input.turn_detection is null
     And no flat "input_audio_format" or "output_audio_format" string field is present
     And tools and instructions remain top-level under session, not under audio

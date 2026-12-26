@@ -104,7 +104,7 @@ async def main() -> scenario.ScenarioResult:
             ),
             agents=[
                 agent_adapter,
-                scenario.UserSimulatorAgent(voice="openai/nova"),
+                scenario.UserSimulatorAgent(voice="openai/marin"),
                 scenario.JudgeAgent(
                     criteria=[
                         "The agent received audio from the user simulator",

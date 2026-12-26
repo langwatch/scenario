@@ -58,7 +58,7 @@ describe("#735 P1 — ComposableVoiceAgent carries its LLM reply as the chunk tr
     const agent = new ComposableVoiceAgent({
       stt: stubStt,
       llm: stubLlm("here are your two options: blue and red"),
-      tts: "openai/nova",
+      tts: "openai/marin",
     });
 
     // Drive one turn: user audio in (STT), then drain one agent chunk (LLM + TTS).
@@ -77,7 +77,7 @@ describe("#735 P1 — ComposableVoiceAgent carries its LLM reply as the chunk tr
     const agent = new ComposableVoiceAgent({
       stt: stubStt,
       llm: stubLlm(""),
-      tts: "openai/nova",
+      tts: "openai/marin",
     });
 
     await agent.sendAudio(new AudioChunk({ data: new Uint8Array([1, 2, 3, 4]) }));

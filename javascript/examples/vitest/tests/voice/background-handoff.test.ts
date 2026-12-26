@@ -77,7 +77,7 @@ describeFeature(
                 sampleRate: 8000,
               }),
               scenario.userSimulatorAgent({
-                voice: "openai/nova",
+                voice: "openai/marin",
                 // Cafe ambience simulates the overheard side conversation.
                 audioEffects: [voice.effects.backgroundNoise("cafe", 0.5)],
               }),

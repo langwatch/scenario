@@ -68,7 +68,7 @@ async def main() -> scenario.ScenarioResult:
         ),
         agents=[
             agent,
-            scenario.UserSimulatorAgent(voice="openai/nova"),
+            scenario.UserSimulatorAgent(voice="openai/marin"),
             scenario.JudgeAgent(
                 criteria=[
                     "The agent responded naturally to the greeting",

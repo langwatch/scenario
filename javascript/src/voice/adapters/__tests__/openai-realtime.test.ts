@@ -223,11 +223,11 @@ describeFeature(
         const sentinelText = "i'm trying to reset my password";
 
         Given(
-          'an OpenAIRealtimeAgentAdapter configured with role=AgentRole.USER, voice "nova", instructions "simulate a confused elderly customer"',
+          'an OpenAIRealtimeAgentAdapter configured with role=AgentRole.USER, voice "marin", instructions "simulate a confused elderly customer"',
           async () => {
             handle = newHandle();
             adapter = buildAdapter(handle.port, {
-              voice: "nova",
+              voice: "marin",
               instructions: "simulate a confused elderly customer",
               apiKey: "test-key",
               role: AgentRole.USER,

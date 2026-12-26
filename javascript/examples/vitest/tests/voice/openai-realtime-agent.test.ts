@@ -79,7 +79,7 @@ describeFeature(
               }),
               // Voice user simulator: scripted text is TTS'd to audio and sent
               // into the Realtime session as the user turn.
-              scenario.userSimulatorAgent({ voice: "openai/nova" }),
+              scenario.userSimulatorAgent({ voice: "openai/marin" }),
               scenario.judgeAgent({
                 criteria: [
                   "The agent responded naturally to the user's greeting",

@@ -77,7 +77,7 @@ if (hasHostedKey || hasComposableKey) {
                 scenario.elevenLabsAgent({
                   agentId: ELEVENLABS_AGENT_ID!,
                 }),
-                scenario.userSimulatorAgent({ voice: "openai/nova" }),
+                scenario.userSimulatorAgent({ voice: "openai/marin" }),
                 scenario.judgeAgent({
                   criteria: [
                     "The agent's greeting (sent on connect) is natural and conversational",
@@ -184,7 +184,7 @@ if (hasHostedKey || hasComposableKey) {
                 "ElevenLabs rachel TTS. The user greets, the agent responds; judge passes.",
               agents: [
                 agent,
-                scenario.userSimulatorAgent({ voice: "openai/nova" }),
+                scenario.userSimulatorAgent({ voice: "openai/marin" }),
                 scenario.judgeAgent({
                   criteria: [
                     "The agent responded naturally across both turns",

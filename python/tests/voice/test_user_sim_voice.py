@@ -15,8 +15,8 @@ def test_user_sim_without_voice_unchanged():
 
 
 def test_user_sim_accepts_voice_parameter():
-    sim = scenario.UserSimulatorAgent(model="openai/gpt-4.1-mini", voice="openai/nova")
-    assert sim.voice == "openai/nova"
+    sim = scenario.UserSimulatorAgent(model="openai/gpt-4.1-mini", voice="openai/marin")
+    assert sim.voice == "openai/marin"
 
 
 def test_user_sim_accepts_persona():
@@ -31,7 +31,7 @@ def test_user_sim_accepts_audio_effects_list():
     effect = lambda b: b  # noqa: E731
     sim = scenario.UserSimulatorAgent(
         model="openai/gpt-4.1-mini",
-        voice="openai/nova",
+        voice="openai/marin",
         audio_effects=[effect],
     )
     assert sim.audio_effects == [effect]

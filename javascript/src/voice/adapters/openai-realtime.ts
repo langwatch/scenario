@@ -43,6 +43,7 @@ import {
 } from "../broker";
 import { AdapterCapabilities } from "../capabilities";
 import { createAudioMessage, extractAudio } from "../messages";
+import { resolveRealtimeUrl } from "../realtime-url";
 import { currentSpan, setSpanAttributes, voiceSpan } from "../telemetry";
 import { OPENAI_REALTIME_MODEL, OPENAI_STT_MODEL } from "../voice-models";
 
@@ -74,25 +75,6 @@ interface CompletedToolCall {
 }
 
 /**
- * The vendor's own realtime endpoint.
- *
- * Overridable per adapter (`url`) and per environment
- * (`OPENAI_REALTIME_URL`), because the media socket is not always dialled at
- * OpenAI directly: a proxy in front of it, or a loopback server in a test,
- * both need a different address while everything else stays the same.
- */
-const REALTIME_URL_TEMPLATE = "wss://api.openai.com/v1/realtime?model={model}";
-
-/** Resolves the realtime endpoint from an override, the environment, or the vendor default. */
-function resolveRealtimeUrl(override: string | null, model: string): string {
-  const configured = override ?? process.env.OPENAI_REALTIME_URL ?? null;
-  if (!configured) return REALTIME_URL_TEMPLATE.replace("{model}", model);
-  return configured.includes("{model}")
-    ? configured.replace("{model}", model)
-    : configured;
-}
-
-/**
  * Realtime tool definition — structural shape passed through to the
  * `session.update` payload. Tightened from `unknown[]` so call-site typos
  * surface at compile time; extra fields are still allowed via the
@@ -108,7 +90,7 @@ export type RealtimeToolDef = {
 export interface OpenAIRealtimeAgentAdapterInit {
   /** Realtime model id. Defaults to {@link OPENAI_REALTIME_MODEL}. */
   model?: string;
-  /** Voice id (e.g. "alloy", "nova"). */
+  /** Voice id (e.g. "alloy", "marin"). */
   voice?: string;
   /** System instructions passed via `session.update`. */
   instructions?: string;
@@ -190,7 +172,7 @@ export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
   readonly tools: RealtimeToolDef[];
   override role: AgentRole;
 
-  /** Most recent user-side transcript from the Whisper input pipeline. */
+  /** Most recent user-side transcript from the input transcription. */
   lastUserTranscript: string | null = null;
   /** Most recent finalized agent transcript (post `audio_transcript.done`). */
   lastAgentTranscript: string | null = null;
@@ -422,8 +404,9 @@ export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
         input: {
           format: { type: "audio/pcm", rate: 24000 },
           // Deliberate STT lock: the Realtime API's `input.transcription.model`
-          // accepts only transcription-class models (gpt-4o-transcribe,
-          // whisper-1). It is NOT exposed as an adapter constructor option
+          // accepts only transcription-class models. `gpt-transcribe` starts
+          // once a turn is committed, which is how this adapter ends every
+          // turn, and it needs a WebSocket. It is NOT exposed as an adapter constructor option
           // because the Realtime session already transcribes the user's audio
           // internally — this field only controls the *inline transcript* side
           // channel, which OPENAI_STT_MODEL is already the current-gen choice

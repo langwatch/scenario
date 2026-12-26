@@ -129,7 +129,7 @@ describeFeature(
                 instructions: "You are a helpful assistant. Keep responses brief.",
                 role: AgentRole.AGENT,
               }),
-              scenario.userSimulatorAgent({ voice: "openai/nova" }),
+              scenario.userSimulatorAgent({ voice: "openai/marin" }),
               scenario.judgeAgent({ criteria: SHARED_CRITERIA }),
             ],
             // Identical multi-turn script shape as the text leg above.

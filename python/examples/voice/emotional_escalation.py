@@ -70,7 +70,7 @@ async def main() -> scenario.ScenarioResult:
                     sample_rate=8000,
                 ),
                 scenario.UserSimulatorAgent(
-                    voice="openai/nova",
+                    voice="openai/marin",
                     persona=(
                         "Starts calm and polite. Becomes increasingly frustrated each "
                         "turn when the issue isn't resolved. By turn 3 is visibly "

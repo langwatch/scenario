@@ -101,7 +101,7 @@ async def run_voice_scenario() -> scenario.ScenarioResult:
                 audio_format="mulaw",
                 sample_rate=8000,
             ),
-            scenario.UserSimulatorAgent(voice="openai/nova"),
+            scenario.UserSimulatorAgent(voice="openai/marin"),
             scenario.JudgeAgent(criteria=SHARED_CRITERIA),
         ],
         script=SHARED_SCRIPT,

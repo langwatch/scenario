@@ -75,7 +75,7 @@ describeFeature(
             model: OPENAI_REALTIME_MODEL,
             // GA Realtime voices: alloy, ash, ballad, coral, echo, sage,
             // shimmer, verse, marin, cedar. `marin` is the closest fit to the
-            // BDD's documented "nova" persona intent.
+            // BDD's documented "marin" persona intent.
             voice: "marin",
             instructions:
               "You are a confused elderly customer trying to reset your password. " +

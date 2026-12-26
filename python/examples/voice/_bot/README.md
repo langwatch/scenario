@@ -9,9 +9,9 @@ expects — without depending on `pipecat-ai`:
 
 1. Accepts a WebSocket connection on `ws://localhost:8765/stream`
 2. Handles the `connected` / `start` / `media` / `stop` / `dtmf` event sequence
-3. Uses OpenAI chat API (`gpt-4o-mini`) for LLM responses
-4. Uses OpenAI TTS (`tts-1 / alloy`) to synthesise speech
-5. Uses OpenAI Whisper (`whisper-1`) to transcribe incoming audio
+3. Uses OpenAI chat API (`OPENAI_BOT_LLM_MODEL`) for LLM responses
+4. Uses OpenAI TTS (voice `openai/alloy`) to synthesise speech
+5. Uses OpenAI transcription (`OPENAI_BOT_STT_MODEL`) to transcribe incoming audio
 6. Streams reply audio back as base64-encoded µ-law 8 kHz `media` frames
 
 All audio conversion (PCM16 24 kHz ↔ µ-law 8 kHz) is done with stdlib

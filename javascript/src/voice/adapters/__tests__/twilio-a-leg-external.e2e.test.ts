@@ -225,7 +225,7 @@ describeMaybe("Twilio a-leg external live e2e (set TWILIO_* + SCENARIO_TWILIO_EX
     "AC11 - a-leg dials an external number and audio flows in both directions",
     async () => {
       const externalTo = process.env.SCENARIO_TWILIO_EXTERNAL_TO!;
-      const voice = process.env.SCENARIO_TWILIO_E2E_VOICE ?? "openai/nova";
+      const voice = process.env.SCENARIO_TWILIO_E2E_VOICE ?? "openai/marin";
       const model = resolveModel(
         process.env.SCENARIO_TWILIO_E2E_MODEL ?? "openai/gpt-4.1-mini",
       );

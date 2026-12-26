@@ -74,7 +74,7 @@ async def main() -> scenario.ScenarioResult:
                     sample_rate=8000,
                 ),
                 scenario.UserSimulatorAgent(
-                    voice="openai/nova",
+                    voice="openai/marin",
                     # background_noise simulates overheard conversation audio layered on top.
                     audio_effects=[
                         scenario.effects.background_noise("cafe", 0.5),

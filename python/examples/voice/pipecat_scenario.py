@@ -74,7 +74,7 @@ async def main(demo_name: str = "pipecat_scenario") -> scenario.ScenarioResult:
                     audio_format="mulaw",
                     sample_rate=8000,
                 ),
-                scenario.UserSimulatorAgent(voice="openai/nova"),
+                scenario.UserSimulatorAgent(voice="openai/marin"),
                 scenario.JudgeAgent(
                     criteria=[
                         "The bot responded conversationally (not robotic)",

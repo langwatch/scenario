@@ -39,6 +39,7 @@ from ..adapter import VoiceAgentAdapter
 from ..audio_chunk import AudioChunk
 from ..broker import (
     REALTIME_MINT_PATH,
+    REALTIME_URL_TEMPLATE,
     RealtimeMintEndpoint,
     accumulate_realtime_usage,
     mint_openai_realtime_session,
@@ -51,8 +52,6 @@ from ..capabilities import AdapterCapabilities
 
 
 logger = logging.getLogger("scenario.voice.openai_realtime")
-
-REALTIME_URL_TEMPLATE = "wss://api.openai.com/v1/realtime?model={model}"
 
 
 class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
@@ -765,7 +764,7 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
                     return AudioChunk(data=b"")
 
             elif etype == "conversation.item.input_audio_transcription.completed":
-                # User-side transcript from Whisper.
+                # User-side transcript of the committed turn.
                 self.last_user_transcript = event.get("transcript", "")
 
             elif etype == "response.function_call_arguments.delta":

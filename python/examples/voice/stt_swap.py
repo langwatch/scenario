@@ -3,7 +3,7 @@ Cross-cutting demo — STT provider swap via scenario.set_stt_provider.
 
 What this demo proves:
     scenario.set_stt_provider(ElevenLabsSTTProvider(...)) replaces the default
-    OpenAI gpt-4o-transcribe with ElevenLabs STT.  When the judge transcribes
+    OpenAI gpt-transcribe with ElevenLabs STT.  When the judge transcribes
     an audio turn, ElevenLabsSTTProvider.transcribe() is called instead of the
     default path.  result.success is True.
 
@@ -91,7 +91,7 @@ async def main() -> scenario.ScenarioResult:
                     audio_format="mulaw",
                     sample_rate=8000,
                 ),
-                scenario.UserSimulatorAgent(voice="openai/nova"),
+                scenario.UserSimulatorAgent(voice="openai/marin"),
                 scenario.JudgeAgent(
                     criteria=[
                         # The judge only sees the transcript; it cannot

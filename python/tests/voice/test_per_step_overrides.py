@@ -8,7 +8,7 @@ import scenario
 def test_user_sim_one_shot_override_is_scoped_to_context():
     sim = scenario.UserSimulatorAgent(
         model="openai/gpt-4.1-mini",
-        voice="openai/nova",
+        voice="openai/marin",
         audio_effects=[lambda b: b],
     )
     default_effects = list(sim.audio_effects)
@@ -25,7 +25,7 @@ def test_user_sim_one_shot_override_is_scoped_to_context():
 
 
 def test_user_sim_one_shot_override_nesting_restores_outer_state():
-    sim = scenario.UserSimulatorAgent(model="openai/gpt-4.1-mini", voice="openai/nova")
+    sim = scenario.UserSimulatorAgent(model="openai/gpt-4.1-mini", voice="openai/marin")
 
     with sim._one_shot_override(voice_style="outer"):
         assert sim._voice_style_override == "outer"

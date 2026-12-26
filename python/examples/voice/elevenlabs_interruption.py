@@ -92,7 +92,7 @@ async def main() -> scenario.ScenarioResult:
                 agent_id=os.environ["ELEVENLABS_AGENT_ID"],
                 api_key=os.environ["ELEVENLABS_API_KEY"],
             ),
-            scenario.UserSimulatorAgent(voice="openai/nova"),
+            scenario.UserSimulatorAgent(voice="openai/marin"),
             scenario.JudgeAgent(
                 criteria=[
                     # The mechanism: a fresh user audio turn arrives while

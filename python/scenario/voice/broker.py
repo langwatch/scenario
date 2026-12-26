@@ -38,6 +38,9 @@ OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 #: The vendor's default, used when ``ELEVENLABS_BASE_URL`` is unset.
 ELEVENLABS_DEFAULT_BASE_URL = "https://api.elevenlabs.io"
 
+#: The Realtime socket, always dialled at the vendor.
+REALTIME_URL_TEMPLATE = "wss://api.openai.com/v1/realtime?model={model}"
+
 REALTIME_MINT_PATH = "/realtime/client_secrets"
 ELEVENLABS_SIGNED_URL_PATH = "/v1/convai/conversation/get-signed-url"
 

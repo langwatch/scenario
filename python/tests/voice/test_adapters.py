@@ -128,7 +128,7 @@ def test_vapi_capabilities():
 # ---------------------------------------------------------------- OpenAIRealtime
 
 def test_openai_realtime_defaults_to_agent_role():
-    a = OpenAIRealtimeAgentAdapter(model="gpt-realtime-mini", voice="alloy")
+    a = OpenAIRealtimeAgentAdapter(model="gpt-realtime-2.1-mini", voice="alloy")
     assert a.role == scenario.AgentRole.AGENT
 
 
@@ -406,7 +406,7 @@ async def test_composable_voice_agent_mix_and_match():
     assert len(synthesized_pcm) % 2 == 0
     synthesized_chunk = AudioChunk(data=synthesized_pcm, transcript="hi there")
 
-    agent = ComposableVoiceAgent(stt=fake_stt, llm="openai/gpt-4o-mini", tts="openai/nova")
+    agent = ComposableVoiceAgent(stt=fake_stt, llm="openai/gpt-4o-mini", tts="openai/marin")
     await agent.connect()
 
     chunk_in = AudioChunk(data=b"\x00\x00" * 100)
@@ -426,7 +426,7 @@ async def test_composable_voice_agent_mix_and_match():
     assert agent.last_llm_response == "hi there"
 
     # TTS seam called once.
-    mock_tts.assert_called_once_with("hi there", "openai/nova")
+    mock_tts.assert_called_once_with("hi there", "openai/marin")
 
     # Result is a valid AudioChunk.
     assert isinstance(result, AudioChunk)
@@ -510,7 +510,7 @@ async def test_openai_realtime_adapter_connects_and_sends_pcm16():
     test_openai_realtime_adapter_uses_ga_wire_protocol_not_beta.
     """
     adapter = OpenAIRealtimeAgentAdapter(
-        model="gpt-realtime-mini",
+        model="gpt-realtime-2.1-mini",
         voice="alloy",
         api_key="sk-test",
     )
@@ -586,7 +586,7 @@ async def test_openai_realtime_adapter_uses_ga_wire_protocol_not_beta():
       (c) recv_audio returns PCM16 from the GA response.output_audio.delta event (AC3).
     """
     adapter = OpenAIRealtimeAgentAdapter(
-        model="gpt-realtime-mini",
+        model="gpt-realtime-2.1-mini",
         voice="alloy",
         api_key="sk-test",
     )
@@ -645,7 +645,7 @@ async def test_openai_realtime_adapter_uses_ga_wire_protocol_not_beta():
         # Voice and transcription/turn_detection must be under audio subtree
         assert session["audio"]["output"]["voice"] == "alloy"
         assert session["audio"]["input"]["turn_detection"] is None
-        assert session["audio"]["input"]["transcription"]["model"] == "gpt-4o-transcribe"
+        assert session["audio"]["input"]["transcription"]["model"] == "gpt-transcribe"
 
         # Beta flat fields must NOT be present
         assert "input_audio_format" not in session, (

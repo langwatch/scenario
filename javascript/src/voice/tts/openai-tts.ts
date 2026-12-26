@@ -1,36 +1,266 @@
 /**
- * OpenAI TTS leaf — the default `openai/<voice>` backend.
+ * OpenAI TTS leaf: the default `openai/<voice>` backend.
  *
- * Uses {@link OPENAI_TTS_MODEL} and asks for `pcm` response format —
- * documented as raw PCM16 @ 24 kHz mono, matching our canonical
- * {@link AudioChunk}. Trims a trailing odd byte so a single transport glitch
- * can't poison the cache via the PCM16 byte-pair invariant.
+ * OpenAI has no model left for `/v1/audio/speech` after 6 January 2027, and
+ * names {@link OPENAI_TTS_MODEL} on the Realtime API as the replacement. So
+ * each line opens one short WebSocket session, asks the model to read the text
+ * out loud, and collects raw PCM16 @ 24 kHz mono, matching our canonical
+ * {@link AudioChunk}.
+ *
+ * The session key follows the same mint-or-dial rule as the realtime adapter
+ * ({@link acquireRealtimeSocketKey}), so `OPENAI_BASE_URL` and a gateway's
+ * budget apply to speech too.
+ *
+ * A Realtime model is told to read the text, not forced to. When what it says
+ * is far from the text, a warning is logged.
  *
  * Registered under the `openai` prefix by `tts/index.ts` (side effect).
  *
- * **Model overriding:** this callable has no model parameter. The TTS model
- * ({@link OPENAI_TTS_MODEL}) is a module-level constant — the deliberate
- * design choice is that callers swap the whole callable (i.e. supply a
- * different {@link TTSCallable}) rather than parameterising this one.
- * See {@link OPENAI_TTS_MODEL} for why it is the current-gen default.
+ * **Model overriding:** this callable has no model parameter. Callers swap the
+ * whole callable (i.e. supply a different {@link TTSCallable}) rather than
+ * parameterising this one.
  */
+import WebSocket from "ws";
+
+import { Logger } from "../../utils/logger";
+import {
+  accumulateRealtimeUsage,
+  acquireRealtimeSocketKey,
+  reportOpenAIRealtimeUsage,
+  resolveRealtimeMintEndpoint,
+  zeroRealtimeUsage,
+  type RealtimeUsage,
+} from "../broker";
+import { resolveRealtimeUrl } from "../realtime-url";
 import { OPENAI_TTS_MODEL } from "../voice-models";
 import type { TTSCallable } from "./tts";
 
-/** OpenAI TTS callable — `(text, voiceName) => PCM16/24kHz bytes`. */
-export const openaiTts: TTSCallable = async (text, voiceName) => {
-  const { default: OpenAI } = await import("openai");
-  const client = new OpenAI();
-  const response = await client.audio.speech.create({
-    model: OPENAI_TTS_MODEL,
-    voice: voiceName,
-    input: text,
-    response_format: "pcm",
-  });
-  const arrayBuffer = await response.arrayBuffer();
-  let bytes = new Uint8Array(arrayBuffer);
-  if (bytes.length % 2 === 1) {
-    bytes = bytes.subarray(0, bytes.length - 1);
+const logger = Logger.create("OpenAITTS");
+
+/** How long the socket may stay silent before the line is given up on. */
+const IDLE_TIMEOUT_MS = 30_000;
+
+/** Below this similarity the model said something else than the text. */
+const MIN_SPOKEN_SIMILARITY = 0.5;
+
+/**
+ * The speech endpoint's voices that the Realtime API does not have, and the
+ * voice used in their place, so existing `openai/nova` setups keep running.
+ */
+const REPLACED_VOICES = new Map([
+  ["fable", "ballad"],
+  ["nova", "marin"],
+  ["onyx", "cedar"],
+]);
+
+const warnedVoices = new Set<string>();
+
+function realtimeVoice(voice: string): string {
+  const replacement = REPLACED_VOICES.get(voice);
+  if (!replacement) return voice;
+  if (!warnedVoices.has(voice)) {
+    warnedVoices.add(voice);
+    logger.warn(
+      `OpenAI voice "${voice}" does not exist on the Realtime API; using ` +
+        `"${replacement}". Set "openai/${replacement}" to silence this warning.`,
+    );
   }
-  return bytes;
+  return replacement;
+}
+
+const readAloudInstructions = (text: string) =>
+  "You are a text-to-speech engine. Read the text below out loud, exactly as " +
+  "written and in the language it is written in. Do not answer it, comment on " +
+  "it or translate it, and do not add, drop or change any words. " +
+  `Say exactly the following:\n${text}`;
+
+/** Share of letter pairs two texts have in common, ignoring case and punctuation. */
+export function spokenSimilarity(a: string, b: string): number {
+  const pairs = (value: string) => {
+    const chars = [...value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")];
+    return chars.length < 2
+      ? chars
+      : chars.slice(1).map((char, i) => chars[i] + char);
+  };
+  const left = pairs(a);
+  const right = pairs(b);
+  if (left.length + right.length === 0) return 1;
+  const remaining = new Map<string, number>();
+  for (const pair of left) remaining.set(pair, (remaining.get(pair) ?? 0) + 1);
+  let shared = 0;
+  for (const pair of right) {
+    const count = remaining.get(pair) ?? 0;
+    if (count === 0) continue;
+    remaining.set(pair, count - 1);
+    shared += 1;
+  }
+  return (2 * shared) / (left.length + right.length);
+}
+
+interface RealtimeServerEvent {
+  type?: string;
+  delta?: string;
+  transcript?: string;
+  error?: { message?: string };
+  response?: {
+    status?: string;
+    status_details?: unknown;
+    usage?: RealtimeUsage;
+  };
+}
+
+interface SpokenLine {
+  pcm: Uint8Array;
+  transcript: string;
+}
+
+/** Reads one line over an authorised socket and closes it. */
+function speakLine(params: {
+  socketKey: string;
+  text: string;
+  voice: string;
+  onUsage: (usage: RealtimeUsage) => void;
+}): Promise<SpokenLine> {
+  const { socketKey, text, voice, onUsage } = params;
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(resolveRealtimeUrl(null, OPENAI_TTS_MODEL), {
+      headers: { Authorization: `Bearer ${socketKey}` },
+    });
+    const frames: Buffer[] = [];
+    let transcript = "";
+    let settled = false;
+
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(idleTimer);
+      ws.close();
+      finish();
+    };
+    const fail = (reason: string) =>
+      settle(() => reject(new Error(`OpenAI TTS: ${reason}`)));
+    const idleTimer = setTimeout(
+      () => fail(`no event from the server for ${IDLE_TIMEOUT_MS / 1000}s`),
+      IDLE_TIMEOUT_MS,
+    );
+
+    ws.on("error", (error: Error) => fail(error.message));
+    ws.on("close", () => fail("socket closed before the line was finished"));
+    ws.on("open", () => {
+      ws.send(
+        JSON.stringify({
+          type: "session.update",
+          session: {
+            type: "realtime",
+            audio: {
+              output: { format: { type: "audio/pcm", rate: 24000 }, voice },
+            },
+          },
+        }),
+      );
+      ws.send(
+        JSON.stringify({
+          type: "response.create",
+          response: {
+            conversation: "none",
+            input: [],
+            output_modalities: ["audio"],
+            instructions: readAloudInstructions(text),
+          },
+        }),
+      );
+    });
+    ws.on("message", (raw) => {
+      if (settled) return;
+      idleTimer.refresh();
+      let event: RealtimeServerEvent;
+      try {
+        event = JSON.parse(raw.toString()) as RealtimeServerEvent;
+      } catch {
+        return;
+      }
+      switch (event.type) {
+        case "response.output_audio.delta":
+          frames.push(Buffer.from(event.delta ?? "", "base64"));
+          break;
+        case "response.output_audio_transcript.done":
+          transcript = event.transcript ?? "";
+          break;
+        case "error":
+          fail(event.error?.message ?? "server error");
+          break;
+        case "response.done": {
+          if (event.response?.usage) onUsage(event.response.usage);
+          const status = event.response?.status;
+          if (status !== "completed") {
+            fail(
+              `response ${status}: ${JSON.stringify(event.response?.status_details)}`,
+            );
+            break;
+          }
+          const bytes = Buffer.concat(frames);
+          // PCM16 is 2 bytes per sample; an odd trailing byte cannot be played.
+          const pcm = new Uint8Array(
+            bytes.subarray(0, bytes.length - (bytes.length % 2)),
+          );
+          if (pcm.length === 0) {
+            fail("the model returned no audio");
+            break;
+          }
+          settle(() => resolve({ pcm, transcript }));
+          break;
+        }
+      }
+    });
+  });
+}
+
+/** OpenAI TTS callable: `(text, voiceName) => PCM16/24kHz bytes`. */
+export const openaiTts: TTSCallable = async (text, voiceName) => {
+  const endpoint = resolveRealtimeMintEndpoint();
+  const realtimeKey = process.env.OPENAI_REALTIME_API_KEY;
+  const credential = await acquireRealtimeSocketKey(
+    endpoint,
+    {
+      apiKey: realtimeKey ?? process.env.OPENAI_API_KEY ?? "",
+      source:
+        realtimeKey !== undefined ? "OPENAI_REALTIME_API_KEY" : "OPENAI_API_KEY",
+    },
+    {
+      model: OPENAI_TTS_MODEL,
+      noCredentialMessage: "OpenAI TTS: no API key. Set OPENAI_API_KEY.",
+    },
+  );
+
+  // Starts at zero so a line that fails still closes its gateway session.
+  let usage = zeroRealtimeUsage();
+  try {
+    const { pcm, transcript } = await speakLine({
+      socketKey: credential.socketKey,
+      text,
+      voice: realtimeVoice(voiceName),
+      onUsage: (reported) => {
+        usage = accumulateRealtimeUsage(usage, reported);
+      },
+    });
+    if (
+      transcript &&
+      spokenSimilarity(text, transcript) < MIN_SPOKEN_SIMILARITY
+    ) {
+      logger.warn(
+        "OpenAI TTS said something else than the text. Text: " +
+          `${JSON.stringify(text)}. Spoken: ${JSON.stringify(transcript)}`,
+      );
+    }
+    return pcm;
+  } finally {
+    if (endpoint) {
+      await reportOpenAIRealtimeUsage(endpoint, {
+        sessionId: credential.sessionId,
+        usage,
+        onError: (error) =>
+          logger.debug(`OpenAI TTS: usage report failed: ${String(error)}`),
+      });
+    }
+  }
 };
