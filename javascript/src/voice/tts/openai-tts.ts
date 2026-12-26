@@ -48,6 +48,15 @@ const MAX_ATTEMPTS = 3;
 /** Below this similarity the model said something else than the text. */
 const MIN_SPOKEN_SIMILARITY = 0.7;
 
+/** A number as digits or as English words. */
+const NUMBERS = new RegExp(
+  "\\d|\\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven" +
+    "|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen" +
+    "|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|and" +
+    "|point|percent|dollars?|cents?|euros?)\\b",
+  "gi",
+);
+
 /**
  * The speech endpoint's voices that the Realtime API does not have, and the
  * voice used in their place, so existing `openai/nova` setups keep running.
@@ -86,7 +95,11 @@ function letterPairs(value: string): string[] {
     : chars.slice(1).map((char, i) => chars[i] + char);
 }
 
-function countShared(left: string[], right: string[]): number {
+/** Share of letter pairs two texts have in common. */
+function similarity(a: string, b: string): number {
+  const left = letterPairs(a);
+  const right = letterPairs(b);
+  if (left.length + right.length === 0) return 1;
   const remaining = new Map<string, number>();
   for (const pair of left) remaining.set(pair, (remaining.get(pair) ?? 0) + 1);
   let shared = 0;
@@ -96,27 +109,25 @@ function countShared(left: string[], right: string[]): number {
     remaining.set(pair, count - 1);
     shared += 1;
   }
-  return shared;
+  return (2 * shared) / (left.length + right.length);
 }
 
 /**
  * Whether `spoken` is a reading of `text`.
  *
  * Compares the letter pairs of both, ignoring case, punctuation and stage
- * directions such as `[laughs]`. Digits may come back spelled out, so a text
- * with digits also passes when its other letters were all said.
+ * directions such as `[laughs]`. Digits may come back as words, so a text with
+ * digits is also compared with the numbers left out of both.
  */
 export function saidTheText(text: string, spoken: string): boolean {
   const line = text.replace(/\[[^\]]*\]/g, " ");
-  const wanted = letterPairs(line);
-  const said = letterPairs(spoken);
-  if (wanted.length === 0 || said.length === 0) return true;
-  const similarity =
-    (2 * countShared(wanted, said)) / (wanted.length + said.length);
-  if (similarity >= MIN_SPOKEN_SIMILARITY) return true;
-  if (!/\p{Nd}/u.test(line)) return false;
-  const letters = letterPairs(line.replace(/\p{Nd}/gu, ""));
-  return countShared(letters, said) >= MIN_SPOKEN_SIMILARITY * letters.length;
+  if (letterPairs(line).length === 0) return true;
+  if (similarity(line, spoken) >= MIN_SPOKEN_SIMILARITY) return true;
+  if (!/\d/.test(line) || letterPairs(spoken).length === 0) return false;
+  const [rest, said] = [line, spoken].map((value) =>
+    value.replace(NUMBERS, " "),
+  ) as [string, string];
+  return similarity(rest, said) >= MIN_SPOKEN_SIMILARITY;
 }
 
 interface RealtimeServerEvent {
@@ -144,7 +155,8 @@ function speakLine(params: {
       headers: { Authorization: `Bearer ${socketKey}` },
     });
     let frames: Buffer[] = [];
-    let transcript = "";
+    // One transcript per spoken part: the model may say something before the line.
+    let parts: string[] = [];
     let attempts = 0;
     let settled = false;
 
@@ -160,7 +172,7 @@ function speakLine(params: {
     const requestReading = () => {
       attempts += 1;
       frames = [];
-      transcript = "";
+      parts = [];
       ws.send(
         JSON.stringify({
           type: "response.create",
@@ -168,6 +180,8 @@ function speakLine(params: {
             conversation: "none",
             input: [],
             output_modalities: ["audio"],
+            // With more, it may announce the line before reading it.
+            reasoning: { effort: "minimal" },
             instructions: readAloudInstructions(text),
           },
         }),
@@ -208,7 +222,7 @@ function speakLine(params: {
           frames.push(Buffer.from(event.delta ?? "", "base64"));
           break;
         case "response.output_audio_transcript.done":
-          transcript = event.transcript ?? "";
+          parts.push(event.transcript ?? "");
           break;
         case "error":
           fail(event.error?.message ?? "server error");
@@ -231,6 +245,7 @@ function speakLine(params: {
             fail("the model returned no audio");
             break;
           }
+          const transcript = parts.join(" ");
           if (saidTheText(text, transcript)) {
             settle(() => resolve(pcm));
           } else if (attempts < MAX_ATTEMPTS) {

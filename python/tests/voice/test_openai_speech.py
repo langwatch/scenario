@@ -142,6 +142,7 @@ async def test_speaks_the_text_over_a_minted_realtime_session(server: RealtimeSe
     assert response["conversation"] == "none"
     assert response["input"] == []
     assert response["output_modalities"] == ["audio"]
+    assert response["reasoning"] == {"effort": "minimal"}
     assert response["instructions"].endswith(f"Say exactly the following:\n{TEXT}")
 
 
@@ -224,6 +225,14 @@ async def test_asks_again_when_the_model_answers_the_text(server: RealtimeServer
 
 
 @pytest.mark.asyncio
+async def test_checks_every_part_the_model_said(server: RealtimeServer):
+    server.script = [_audio(b"\x01\x02"), _said(ANSWER), _said(TEXT), _done()]
+
+    with pytest.raises(RuntimeError, match="did not read the text"):
+        await synthesize(TEXT, "openai/marin")
+
+
+@pytest.mark.asyncio
 async def test_raises_when_the_model_keeps_answering_the_text(server: RealtimeServer):
     server.answers = 3
 
@@ -248,6 +257,9 @@ async def test_raises_when_the_model_keeps_answering_the_text(server: RealtimeSe
         ("What are your hours?", "Sure, I can help with that.", False),
         ("Can you help me reset it?", "Sure, I can help you reset it.", False),
         ("What is 12 times 12?", "One hundred forty-four.", False),
+        ("48213", "Sorry, I cannot help", False),
+        ("48213", "Okay, let me share that. Four eight two one three.", False),
+        ("Hello", "", False),
     ],
 )
 def test_said_the_text(text: str, spoken: str, read: bool):

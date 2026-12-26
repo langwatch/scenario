@@ -52,6 +52,15 @@ MAX_ATTEMPTS = 3
 #: Below this similarity the model said something else than the text.
 MIN_SPOKEN_SIMILARITY = 0.7
 
+#: A number as digits or as English words.
+_NUMBERS = re.compile(
+    r"\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven"
+    r"|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen"
+    r"|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|and"
+    r"|point|percent|dollars?|cents?|euros?)\b",
+    re.IGNORECASE,
+)
+
 #: The speech endpoint's voices that the Realtime API does not have, and the
 #: voice used in their place, so existing ``openai/nova`` setups keep running.
 REPLACED_VOICES: Dict[str, str] = {
@@ -106,24 +115,28 @@ def _letter_pairs(value: str) -> Counter[str]:
     return Counter(chars[i : i + 2] for i in range(len(chars) - 1))
 
 
+def _similarity(a: str, b: str) -> float:
+    left, right = _letter_pairs(a), _letter_pairs(b)
+    total = left.total() + right.total()
+    return 2 * (left & right).total() / total if total else 1.0
+
+
 def said_the_text(text: str, spoken: str) -> bool:
     """Whether ``spoken`` is a reading of ``text``.
 
     Compares the letter pairs of both, ignoring case, punctuation and stage
-    directions such as ``[laughs]``. Digits may come back spelled out, so a
-    text with digits also passes when its other letters were all said.
+    directions such as ``[laughs]``. Digits may come back as words, so a text
+    with digits is also compared with the numbers left out of both.
     """
     text = re.sub(r"\[[^\]]*\]", " ", text)
-    wanted, said = _letter_pairs(text), _letter_pairs(spoken)
-    if not wanted or not said:
+    if not _letter_pairs(text):
         return True
-    shared = sum((wanted & said).values())
-    if 2 * shared / (wanted.total() + said.total()) >= MIN_SPOKEN_SIMILARITY:
+    if _similarity(text, spoken) >= MIN_SPOKEN_SIMILARITY:
         return True
-    if not re.search(r"\d", text):
+    if not re.search(r"\d", text) or not _letter_pairs(spoken):
         return False
-    letters = _letter_pairs(re.sub(r"\d", "", text))
-    return sum((letters & said).values()) >= MIN_SPOKEN_SIMILARITY * letters.total()
+    rest, said = _NUMBERS.sub(" ", text), _NUMBERS.sub(" ", spoken)
+    return _similarity(rest, said) >= MIN_SPOKEN_SIMILARITY
 
 
 def _realtime_voice(voice: str) -> str:
@@ -190,6 +203,8 @@ async def _read_aloud(
                             "conversation": "none",
                             "input": [],
                             "output_modalities": ["audio"],
+                            # With more, it may announce the line first.
+                            "reasoning": {"effort": "minimal"},
                             "instructions": _read_aloud_instructions(text),
                         },
                     }
@@ -212,7 +227,8 @@ async def _collect_response(
     import websockets
 
     audio = bytearray()
-    transcript = ""
+    # One transcript per spoken part: the model may say something before the line.
+    parts: list[str] = []
     while True:
         try:
             raw = await asyncio.wait_for(ws.recv(), IDLE_TIMEOUT_S)
@@ -225,7 +241,7 @@ async def _collect_response(
         if event_type == "response.output_audio.delta":
             audio += base64.b64decode(event.get("delta", ""))
         elif event_type == "response.output_audio_transcript.done":
-            transcript = event.get("transcript") or ""
+            parts.append(event.get("transcript") or "")
         elif event_type == "error":
             detail = event.get("error") or {}
             raise RuntimeError(f"OpenAI TTS: {detail.get('message') or 'server error'}")
@@ -241,4 +257,4 @@ async def _collect_response(
             pcm = bytes(audio[: len(audio) - len(audio) % 2])
             if not pcm:
                 raise RuntimeError("OpenAI TTS: the model returned no audio")
-            return pcm, transcript
+            return pcm, " ".join(parts)

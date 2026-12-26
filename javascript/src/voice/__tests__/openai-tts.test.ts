@@ -130,6 +130,7 @@ describe("OpenAI TTS", () => {
           conversation: "none",
           input: [],
           output_modalities: ["audio"],
+          reasoning: { effort: "minimal" },
           instructions: expect.stringMatching(
             /Say exactly the following:\nWhat are your support hours\?$/,
           ),
@@ -212,6 +213,14 @@ describe("OpenAI TTS", () => {
     });
   });
 
+  it("checks every part the model said", async () => {
+    script = [audio(1, 2), said(ANSWER), said(TEXT), done()];
+
+    await expect(synthesize(TEXT, "openai/marin")).rejects.toThrow(
+      /did not read the text/,
+    );
+  });
+
   it("throws when the model keeps answering the text", async () => {
     answers = 3;
 
@@ -238,6 +247,9 @@ describe("saidTheText", () => {
     ["What are your hours?", "Sure, I can help with that.", false],
     ["Can you help me reset it?", "Sure, I can help you reset it.", false],
     ["What is 12 times 12?", "One hundred forty-four.", false],
+    ["48213", "Sorry, I cannot help", false],
+    ["48213", "Okay, let me share that. Four eight two one three.", false],
+    ["Hello", "", false],
   ])("%s / %s", (text, spoken, read) => {
     expect(saidTheText(text, spoken)).toBe(read);
   });

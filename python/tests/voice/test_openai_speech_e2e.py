@@ -28,6 +28,7 @@ from scenario.voice.tts import synthesize
         "Hello?",
         "My order number is 48213 and I paid 149 dollars and 95 cents.",
         "I'm calling about flight KL 1234 to Lisbon on March 3rd at 7:45.",
+        "48213",
         "Goedemiddag, ik wil graag mijn afspraak van donderdag verzetten.",
     ],
 )
@@ -36,4 +37,5 @@ async def test_openai_speech_reads_the_line(requires_llm, line: str):
 
     heard = await OpenAISTTProvider().transcribe(spoken)
 
+    # Transcribed from the audio, not taken from what the model reports it said.
     assert said_the_text(line, heard), f"Line: {line!r}. Heard: {heard!r}"
