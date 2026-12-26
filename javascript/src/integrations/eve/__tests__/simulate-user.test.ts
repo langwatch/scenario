@@ -122,8 +122,18 @@ function fakeEval({ askOn }: { askOn?: number } = {}) {
     const made = {
       events: [{ type: "turn.started", data: { trace: { traceId: id } } }],
       interactions,
-      toolCalls: [{ callId: `c${sent.length}`, name: "lookup", input: { q: 1 }, output: { ok: true } }],
-      reply: `reply ${sent.length}`,
+      toolCalls: [
+        interactions.length > 0
+          ? { callId: "c1", name: "cancel_order", input: {}, status: "pending" }
+          : {
+              callId: `c${sent.length}`,
+              name: "lookup",
+              input: { q: 1 },
+              output: { ok: true },
+              status: "completed",
+            },
+      ],
+      reply: interactions.length > 0 ? undefined : `reply ${sent.length}`,
       session,
       expectOk: () => made,
     };
@@ -158,6 +168,9 @@ function fakeEval({ askOn }: { askOn?: number } = {}) {
   return { t: t as unknown as EveEvalContext, sent, scores, controller };
 }
 
+const lastSnapshot = () =>
+  events.filter(({ type }) => type === "SCENARIO_MESSAGE_SNAPSHOT").at(-1)?.messages;
+
 const goal = "find order A-1001, then cancel it";
 
 describe("given a goal that needs more than one message", () => {
@@ -183,8 +196,7 @@ describe("given a goal that needs more than one message", () => {
   it("puts eve's trace id on each reply", async () => {
     await simulateUser(fakeEval().t, { goal, model });
 
-    const snapshot = events.filter(({ type }) => type === "SCENARIO_MESSAGE_SNAPSHOT").at(-1);
-    const replies = snapshot?.messages?.filter(({ role }) => role !== "user");
+    const replies = lastSnapshot()?.filter(({ role }) => role !== "user");
     expect(new Set(replies?.map(({ trace_id }) => trace_id))).toEqual(
       new Set(["1", "2", "3"].map((n) => n.padStart(32, "a"))),
     );
@@ -213,6 +225,11 @@ describe("given the agent asks for an approval", () => {
     expect(sent.map(({ via }) => via)).toEqual(["open", "session", "respond", "session"]);
     expect(sent[2]!.value).toEqual([{ interactionId: "i1", optionId: "approve" }]);
     expect(result.success).toBe(true);
+    expect(lastSnapshot()?.map(({ role }) => role)).toEqual([
+      ...["user", "assistant", "tool", "assistant"],
+      ...["user", "assistant", "tool", "assistant"],
+      ...["user", "assistant", "tool", "assistant"],
+    ]);
   });
 });
 

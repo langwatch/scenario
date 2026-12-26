@@ -82,3 +82,10 @@ Feature: Run a scenario inside a framework that owns OpenTelemetry
     And a scenario run with a report timeout of 200 milliseconds
     When the scenario ends
     Then the run returns its result without waiting for LangWatch any longer
+
+  @unit
+  Scenario: A reply of several messages arrives whole
+    Given an agent that answers with a tool call, its result and a text at once
+    When the scenario runs
+    Then every event has a later timestamp than the one before it
+    And LangWatch, which keeps one snapshot per millisecond, shows the text

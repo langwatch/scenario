@@ -3,7 +3,7 @@ import { createServer, type IncomingHttpHeaders, type Server, type ServerRespons
 import type { AddressInfo } from "node:net";
 import type { EveEvalResult, EveEvalRunSummary } from "eve/evals";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { version } from "../../package.json";
+import { version } from "../../../../package.json";
 import { langwatchReporter } from "../reporter";
 import { CRITERION_MARK } from "../settings";
 

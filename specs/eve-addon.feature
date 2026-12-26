@@ -3,7 +3,7 @@ Feature: LangWatch add-on for eve
   I want a simulated user in my evals and one results page per run
   So that I can test whole conversations and compare runs
 
-  # Package: javascript/packages/eve, published as @langwatch/eve.
+  # javascript/src/integrations/eve, imported as @langwatch/scenario/eve.
 
   Rule: The reporter sends one eval run as one experiment run
 
@@ -19,8 +19,8 @@ Feature: LangWatch add-on for eve
     @unit
     Scenario: Runs are tagged as coming from eve
       When an eval run is sent
-      Then the run's target carries source "eve" and the add-on version
-      And each request names the add-on and its version in its headers
+      Then the run's target carries source "eve" and the Scenario version
+      And each request names the add-on and the Scenario version in its headers
 
     @unit
     Scenario: A long run is sent in batches
@@ -86,6 +86,7 @@ Feature: LangWatch add-on for eve
       Given onInteraction returns an answer
       When a turn ends with an open approval
       Then the session gets the answer and the conversation goes on
+      And the call is in the conversation once, with its result
 
     @unit
     Scenario: eve's time limit stops the conversation

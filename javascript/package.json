@@ -27,7 +27,7 @@
     "generate:api-reference": "npx typedoc src --out api-reference-docs && rm -rf ../docs/docs/public/reference/javascript/scenario && mv api-reference-docs ../docs/docs/public/reference/javascript/scenario",
     "prepublishOnly": "pnpm run typecheck && pnpm run build",
     "clean:all": "pnpm -r --parallel exec rm -rf dist *.tgz .cache",
-    "build:all": "pnpm run build && pnpm -F @langwatch/eve build",
+    "build:all": "pnpm run build",
     "typecheck:all": "pnpm -r --parallel --include-workspace-root run typecheck",
     "lint:all": "pnpm -r --parallel run lint",
     "format:all": "pnpm -r --parallel run format",
@@ -93,6 +93,7 @@
     "eslint-import-resolver-typescript": "^4.4.4",
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-unused-imports": "^4.3.0",
+    "eve": "1.28.0",
     "globals": "^17.11.0",
     "jest": "^30.2.0",
     "ts-jest": "^29.4.5",
@@ -127,12 +128,18 @@
       "types": "./dist/integrations/vitest/config.d.ts",
       "require": "./dist/integrations/vitest/config.js",
       "import": "./dist/integrations/vitest/config.mjs"
+    },
+    "./eve": {
+      "types": "./dist/integrations/eve/index.d.ts",
+      "require": "./dist/integrations/eve/index.js",
+      "import": "./dist/integrations/eve/index.mjs"
     }
   },
   "peerDependencies": {
     "@elevenlabs/elevenlabs-js": ">=2.51.0",
     "@google/genai": ">=2.0.0",
     "ai": ">=6.0.0",
+    "eve": ">=1.28.0",
     "vitest": ">=3.2.4"
   },
   "peerDependenciesMeta": {
@@ -140,6 +147,9 @@
       "optional": true
     },
     "@google/genai": {
+      "optional": true
+    },
+    "eve": {
       "optional": true
     }
   },

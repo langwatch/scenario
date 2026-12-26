@@ -2815,13 +2815,21 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     this.eventSubject.next(event);
   }
 
+  private lastEventAt = 0;
+
+  /** Never the same twice: LangWatch keeps one message snapshot per run and millisecond. */
+  private nextEventTimestamp(): number {
+    this.lastEventAt = Math.max(Date.now(), this.lastEventAt + 1);
+    return this.lastEventAt;
+  }
+
   /**
    * Creates base event properties shared across all scenario events.
    */
   private makeBaseEvent({ scenarioRunId }: { scenarioRunId: string }) {
     return {
       type: "placeholder", // This will be replaced by the specific event type
-      timestamp: Date.now(),
+      timestamp: this.nextEventTimestamp(),
       batchRunId: this.batchRunId,
       scenarioId: this.config.id,
       scenarioRunId,

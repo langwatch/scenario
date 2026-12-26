@@ -1,5 +1,12 @@
-import * as scenario from "@langwatch/scenario";
 import type { EveEvalContext, EveEvalSession, EveEvalTurn } from "eve/evals";
+// By its own name, so that dist holds one copy of Scenario.
+import type {
+  AgentAdapter,
+  AgentInput,
+  AgentMessage,
+  ScenarioModel,
+  ScenarioResult,
+} from "@langwatch/scenario";
 import {
   CRITERION_MARK,
   resolveConnection,
@@ -24,8 +31,8 @@ export interface SimulateUserOptions extends LangWatchOptions {
   /** How the user talks, for example "in a hurry, answers in a few words". */
   persona?: string;
   /** AI SDK model that plays the user. It also judges, unless `judgeModel` is set. */
-  model: scenario.ScenarioModel;
-  judgeModel?: scenario.ScenarioModel;
+  model: ScenarioModel;
+  judgeModel?: ScenarioModel;
   /** Checked by the judge at the end. Defaults to one: the user reached the goal. */
   criteria?: string[];
   /** Messages the user sends at most. Defaults to 6. */
@@ -65,11 +72,13 @@ export async function simulateUser(
   // eve prints the link of the run; a browser tab per conversation is not wanted.
   process.env.SCENARIO_BROWSER ??= "never";
 
+  // Here, so that a config with only the reporter does not load it.
+  const scenario = await import("@langwatch/scenario");
   const conversation = new Conversation(t, options.onInteraction);
   const settings = { ...sharedOptions(), ...definedOf(options) };
   const { apiKey, endpoint, projectId } = resolveConnection(settings);
 
-  let result: scenario.ScenarioResult;
+  let result: ScenarioResult;
   try {
     result = await scenario.run(
       {
@@ -79,7 +88,7 @@ export async function simulateUser(
         maxTurns: options.maxTurns ?? DEFAULT_MAX_TURNS,
         metadata: { source: SOURCE, version: VERSION },
         agents: [
-          conversation.agent,
+          { name: "eve", role: scenario.AgentRole.AGENT, call: conversation.reply },
           scenario.userSimulatorAgent({ model: options.model, persona: options.persona }),
           scenario.judgeAgent({
             model: options.judgeModel ?? options.model,
@@ -134,17 +143,13 @@ class Conversation {
     private readonly onInteraction: SimulateUserOptions["onInteraction"],
   ) {}
 
-  readonly agent: scenario.AgentAdapter = {
-    name: "eve",
-    role: scenario.AgentRole.AGENT,
-    call: async (input) => {
-      try {
-        return await this.#reply(input);
-      } catch (error) {
-        this.error ??= error;
-        throw error;
-      }
-    },
+  readonly reply: AgentAdapter["call"] = async (input) => {
+    try {
+      return await this.#reply(input);
+    } catch (error) {
+      this.error ??= error;
+      throw error;
+    }
   };
 
   requireSession(): EveEvalSession {
@@ -152,14 +157,14 @@ class Conversation {
     return this.#session;
   }
 
-  async #reply(input: scenario.AgentInput): Promise<scenario.AgentMessage[]> {
+  async #reply(input: AgentInput): Promise<AgentMessage[]> {
     const text = input.newMessages
       .flatMap(({ role, content }) =>
         role === "user" && typeof content === "string" ? [content] : [],
       )
       .join("\n");
     const request = { headers: input.propagationHeaders };
-    const messages: scenario.AgentMessage[] = [];
+    const messages: AgentMessage[] = [];
 
     let turn = this.#record(
       await (this.#session ? this.#session.send(text, request) : this.t.send(text, request)),
@@ -204,9 +209,11 @@ function unansweredMessage({ request, call }: Interaction): string {
   );
 }
 
-function messagesOf(turn: EveEvalTurn): scenario.AgentMessage[] {
+/** A call that waits for an approval is left out: it comes back, settled, after the answer. */
+function messagesOf(turn: EveEvalTurn): AgentMessage[] {
   const traceId = traceIdOf(turn);
-  const messages: scenario.AgentMessage[] = turn.toolCalls.flatMap((call) => [
+  const settled = turn.toolCalls.filter(({ status }) => status !== "pending");
+  const messages: AgentMessage[] = settled.flatMap((call) => [
     {
       role: "assistant" as const,
       traceId,
@@ -232,7 +239,7 @@ function messagesOf(turn: EveEvalTurn): scenario.AgentMessage[] {
       ],
     },
   ]);
-  return [...messages, { role: "assistant", content: turn.reply ?? "", traceId }];
+  return turn.reply ? [...messages, { role: "assistant", content: turn.reply, traceId }] : messages;
 }
 
 function traceIdOf(turn: EveEvalTurn): string | undefined {

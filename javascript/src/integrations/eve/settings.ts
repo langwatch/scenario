@@ -1,4 +1,4 @@
-import { version } from "../package.json";
+import { version } from "../../../package.json";
 
 export const SOURCE = "eve";
 export const VERSION = version;
@@ -24,7 +24,7 @@ export interface LangWatchOptions {
  * eve can load the config and an eval as separate copies of this module, so the reporter's options
  * are shared through the process instead of a module variable.
  */
-const SHARED = Symbol.for("@langwatch/eve/options");
+const SHARED = Symbol.for("@langwatch/scenario/eve/options");
 const store = globalThis as { [SHARED]?: LangWatchOptions };
 
 export function shareOptions(options: LangWatchOptions): void {
