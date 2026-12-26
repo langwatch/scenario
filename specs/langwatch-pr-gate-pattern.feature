@@ -79,7 +79,8 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     And its body has a `cve-monitor-signature:` line that verifies over "<owner/repo>#<pr>:<head sha>" with `.github/cve-monitor-pr-signing.pub.pem` from the default branch
     And every change only moves the version of an existing dependency or pins one the lockfile already has, within its major or out of 0.x, with lockfile sources on the registries only and every new version at least 7 days old
     And each version that changes stays at one place of its whole file, its table and key, which is a dependency
-    And each manifest and lockfile it changes is plain text of a limited length that the rules can read in full
+    And each manifest and lockfile it changes is a regular file of plain text of a limited length that the rules can read in full
+    And a range counts only when every lockfile in the manifest's folder records it for the same table or list
     When the `cve-monitor-deps` job runs on default-branch code with the diff read through the API
     Then the bot APPROVEs the head sha and the LLM evaluation is skipped
     But when any of those rules fails, it comments the failed rule, approves nothing, and the LLM evaluation runs, which never approves a laze-agents[bot] PR
