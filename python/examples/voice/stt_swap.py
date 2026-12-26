@@ -57,7 +57,7 @@ from scenario.voice import (  # noqa: E402
     get_stt_provider,
 )
 
-scenario.configure(default_model="openai/gpt-5-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 BOT_WS_URL = os.environ.get("PIPECAT_BOT_URL", "ws://localhost:8765/stream")
 

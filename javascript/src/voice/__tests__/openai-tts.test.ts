@@ -11,10 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 
 import { clearTtsCache, synthesize } from "../tts";
-import { spokenSimilarity } from "../tts/openai-tts";
+import { saidTheText } from "../tts/openai-tts";
 
 const TEXT = "What are your support hours?";
 const USAGE = { input_tokens: 12, output_tokens: 34 };
+const ANSWER = "We're open Monday through Friday, nine to six.";
 
 type Event = Record<string, unknown>;
 
@@ -34,6 +35,8 @@ const done = (status = "completed", extra: Event = {}): Event => ({
 let http: Server;
 let sockets: WebSocketServer;
 let script: Event[];
+/** How many responses answer the text before `script` is used. */
+let answers: number;
 let received: Event[];
 let dials: { path?: string; auth?: string }[];
 let requests: { path?: string; body: unknown }[];
@@ -43,6 +46,7 @@ const portOf = (server: { address(): unknown }) =>
 
 beforeEach(async () => {
   script = [];
+  answers = 0;
   received = [];
   dials = [];
   requests = [];
@@ -62,8 +66,10 @@ beforeEach(async () => {
       const message = JSON.parse(raw.toString()) as Event;
       received.push(message);
       if (message.type !== "response.create") return;
-      for (const event of script) socket.send(JSON.stringify(event));
-      const last = script.at(-1)?.type;
+      const events =
+        answers-- > 0 ? [audio(9, 9), said(ANSWER), done()] : script;
+      for (const event of events) socket.send(JSON.stringify(event));
+      const last = events.at(-1)?.type;
       if (last !== "response.done" && last !== "error") socket.close();
     });
   });
@@ -192,31 +198,47 @@ describe("OpenAI TTS", () => {
     expect(dials).toHaveLength(2);
   });
 
-  it("warns when the model answers the text", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    script = [
-      audio(1, 2),
-      said("We're open Monday through Friday, nine to six."),
-      done(),
-    ];
+  it("asks again when the model answers the text", async () => {
+    answers = 1;
+    script = [audio(1, 2), said(TEXT), done()];
 
-    await synthesize(TEXT, "openai/marin");
+    const chunk = await synthesize(TEXT, "openai/marin");
 
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("said something else than the text"),
+    expect([...chunk.data]).toEqual([1, 2]);
+    expect(dials).toHaveLength(1);
+    // Both responses are billed.
+    expect(requests.at(-1)?.body).toEqual({
+      usage: { input_tokens: 24, output_tokens: 68 },
+    });
+  });
+
+  it("throws when the model keeps answering the text", async () => {
+    answers = 3;
+
+    await expect(synthesize(TEXT, "openai/marin")).rejects.toThrow(
+      /did not read the text.*Monday/,
     );
+
+    expect(
+      received.filter((event) => event.type === "response.create"),
+    ).toHaveLength(3);
   });
 });
 
-describe("spokenSimilarity", () => {
+describe("saidTheText", () => {
   it.each([
     ["Hello, world!", "hello world", true],
+    ["OK, thanks.", "Okay, thanks.", true],
     ["Qual é o horário?", "Qual é o horário", true],
     ["営業時間は何時ですか", "営業時間は何時ですか。", true],
+    ["[laughs] No way.", "No way.", true],
     ["My order is AC-42, please.", "My order is A C forty-two, please.", true],
-    ["What are your hours?", "Sure, I can help with that.", false],
+    ["48213", "four eight two one three", true],
     ["...", "", true],
-  ])("%s / %s", (text, spoken, close) => {
-    expect(spokenSimilarity(text, spoken) >= 0.5).toBe(close);
+    ["What are your hours?", "Sure, I can help with that.", false],
+    ["Can you help me reset it?", "Sure, I can help you reset it.", false],
+    ["What is 12 times 12?", "One hundred forty-four.", false],
+  ])("%s / %s", (text, spoken, read) => {
+    expect(saidTheText(text, spoken)).toBe(read);
   });
 });

@@ -74,7 +74,7 @@ from _recording_helper import save_demo_recording  # noqa: E402
 from scenario.voice.testing import TwilioHarness  # noqa: E402
 
 
-scenario.configure(default_model="openai/gpt-5-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 
 async def main() -> scenario.ScenarioResult:

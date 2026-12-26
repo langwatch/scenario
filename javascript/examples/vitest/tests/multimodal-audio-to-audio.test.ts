@@ -67,7 +67,7 @@ describe.skipIf(skipInCi)("Multimodal Audio to Audio Tests", () => {
     } satisfies UserModelMessage;
 
     const audioJudge = wrapJudgeForAudioTranscription(
-      scenario.judgeAgent({ model: openai("gpt-5-mini") }),
+      scenario.judgeAgent({ model: openai("gpt-6-luna") }),
     );
 
     const result = await scenario.run({

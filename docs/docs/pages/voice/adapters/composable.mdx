@@ -51,9 +51,10 @@ OpenAI switches off every `/v1/audio/speech` model on 6 January 2027.
   `sage`, `shimmer` and `verse`.
 - `nova`, `onyx` and `fable` do not exist on the Realtime API. Scenario speaks
   them as `marin`, `cedar` and `ballad`, and logs a warning.
-- The model can stray from the text. Scenario logs a warning when what it said is
-  far from it. For exact wording, use another provider, such as
-  `elevenlabs/<voiceId>`.
+- Scenario checks that the model read the text. If it said something else,
+  Scenario asks again, and the turn fails after three attempts.
+- Numbers can be read in different ways, such as digit by digit. For a fixed
+  reading, write the number out in words.
 
 ## Capabilities
 

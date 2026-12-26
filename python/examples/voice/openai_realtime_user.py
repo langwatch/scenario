@@ -71,7 +71,7 @@ from _recording_helper import save_demo_recording  # noqa: E402
 from scenario.config.voice_models import OPENAI_REALTIME_MODEL  # noqa: E402
 from scenario.types import AgentRole  # noqa: E402
 
-scenario.configure(default_model="openai/gpt-5-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 BOT_WS_URL = os.environ.get("PIPECAT_BOT_URL", "ws://localhost:8765/stream")
 

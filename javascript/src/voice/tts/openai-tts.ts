@@ -12,7 +12,9 @@
  * budget apply to speech too.
  *
  * A Realtime model is told to read the text, not forced to. When what it says
- * is far from the text, a warning is logged.
+ * is not the text, the line is asked for again, and after {@link MAX_ATTEMPTS}
+ * it fails: a simulated user that answers its own line would make the test
+ * meaningless.
  *
  * Registered under the `openai` prefix by `tts/index.ts` (side effect).
  *
@@ -40,8 +42,11 @@ const logger = Logger.create("OpenAITTS");
 /** How long the socket may stay silent before the line is given up on. */
 const IDLE_TIMEOUT_MS = 30_000;
 
+/** How often a line is asked for before a wrong reading is an error. */
+const MAX_ATTEMPTS = 3;
+
 /** Below this similarity the model said something else than the text. */
-const MIN_SPOKEN_SIMILARITY = 0.5;
+const MIN_SPOKEN_SIMILARITY = 0.7;
 
 /**
  * The speech endpoint's voices that the Realtime API does not have, and the
@@ -74,17 +79,14 @@ const readAloudInstructions = (text: string) =>
   "it or translate it, and do not add, drop or change any words. " +
   `Say exactly the following:\n${text}`;
 
-/** Share of letter pairs two texts have in common, ignoring case and punctuation. */
-export function spokenSimilarity(a: string, b: string): number {
-  const pairs = (value: string) => {
-    const chars = [...value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")];
-    return chars.length < 2
-      ? chars
-      : chars.slice(1).map((char, i) => chars[i] + char);
-  };
-  const left = pairs(a);
-  const right = pairs(b);
-  if (left.length + right.length === 0) return 1;
+function letterPairs(value: string): string[] {
+  const chars = [...value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")];
+  return chars.length < 2
+    ? chars
+    : chars.slice(1).map((char, i) => chars[i] + char);
+}
+
+function countShared(left: string[], right: string[]): number {
   const remaining = new Map<string, number>();
   for (const pair of left) remaining.set(pair, (remaining.get(pair) ?? 0) + 1);
   let shared = 0;
@@ -94,7 +96,27 @@ export function spokenSimilarity(a: string, b: string): number {
     remaining.set(pair, count - 1);
     shared += 1;
   }
-  return (2 * shared) / (left.length + right.length);
+  return shared;
+}
+
+/**
+ * Whether `spoken` is a reading of `text`.
+ *
+ * Compares the letter pairs of both, ignoring case, punctuation and stage
+ * directions such as `[laughs]`. Digits may come back spelled out, so a text
+ * with digits also passes when its other letters were all said.
+ */
+export function saidTheText(text: string, spoken: string): boolean {
+  const line = text.replace(/\[[^\]]*\]/g, " ");
+  const wanted = letterPairs(line);
+  const said = letterPairs(spoken);
+  if (wanted.length === 0 || said.length === 0) return true;
+  const similarity =
+    (2 * countShared(wanted, said)) / (wanted.length + said.length);
+  if (similarity >= MIN_SPOKEN_SIMILARITY) return true;
+  if (!/\p{Nd}/u.test(line)) return false;
+  const letters = letterPairs(line.replace(/\p{Nd}/gu, ""));
+  return countShared(letters, said) >= MIN_SPOKEN_SIMILARITY * letters.length;
 }
 
 interface RealtimeServerEvent {
@@ -109,25 +131,21 @@ interface RealtimeServerEvent {
   };
 }
 
-interface SpokenLine {
-  pcm: Uint8Array;
-  transcript: string;
-}
-
 /** Reads one line over an authorised socket and closes it. */
 function speakLine(params: {
   socketKey: string;
   text: string;
   voice: string;
   onUsage: (usage: RealtimeUsage) => void;
-}): Promise<SpokenLine> {
+}): Promise<Uint8Array> {
   const { socketKey, text, voice, onUsage } = params;
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(resolveRealtimeUrl(null, OPENAI_TTS_MODEL), {
       headers: { Authorization: `Bearer ${socketKey}` },
     });
-    const frames: Buffer[] = [];
+    let frames: Buffer[] = [];
     let transcript = "";
+    let attempts = 0;
     let settled = false;
 
     const settle = (finish: () => void) => {
@@ -139,6 +157,22 @@ function speakLine(params: {
     };
     const fail = (reason: string) =>
       settle(() => reject(new Error(`OpenAI TTS: ${reason}`)));
+    const requestReading = () => {
+      attempts += 1;
+      frames = [];
+      transcript = "";
+      ws.send(
+        JSON.stringify({
+          type: "response.create",
+          response: {
+            conversation: "none",
+            input: [],
+            output_modalities: ["audio"],
+            instructions: readAloudInstructions(text),
+          },
+        }),
+      );
+    };
     const idleTimer = setTimeout(
       () => fail(`no event from the server for ${IDLE_TIMEOUT_MS / 1000}s`),
       IDLE_TIMEOUT_MS,
@@ -158,17 +192,7 @@ function speakLine(params: {
           },
         }),
       );
-      ws.send(
-        JSON.stringify({
-          type: "response.create",
-          response: {
-            conversation: "none",
-            input: [],
-            output_modalities: ["audio"],
-            instructions: readAloudInstructions(text),
-          },
-        }),
-      );
+      requestReading();
     });
     ws.on("message", (raw) => {
       if (settled) return;
@@ -207,7 +231,20 @@ function speakLine(params: {
             fail("the model returned no audio");
             break;
           }
-          settle(() => resolve({ pcm, transcript }));
+          if (saidTheText(text, transcript)) {
+            settle(() => resolve(pcm));
+          } else if (attempts < MAX_ATTEMPTS) {
+            logger.debug(
+              `OpenAI TTS: attempt ${attempts} did not read the text`,
+            );
+            requestReading();
+          } else {
+            fail(
+              `the model did not read the text in ${MAX_ATTEMPTS} attempts. ` +
+                `Text: ${JSON.stringify(text)}. ` +
+                `Spoken: ${JSON.stringify(transcript)}`,
+            );
+          }
           break;
         }
       }
@@ -235,7 +272,7 @@ export const openaiTts: TTSCallable = async (text, voiceName) => {
   // Starts at zero so a line that fails still closes its gateway session.
   let usage = zeroRealtimeUsage();
   try {
-    const { pcm, transcript } = await speakLine({
+    return await speakLine({
       socketKey: credential.socketKey,
       text,
       voice: realtimeVoice(voiceName),
@@ -243,16 +280,6 @@ export const openaiTts: TTSCallable = async (text, voiceName) => {
         usage = accumulateRealtimeUsage(usage, reported);
       },
     });
-    if (
-      transcript &&
-      spokenSimilarity(text, transcript) < MIN_SPOKEN_SIMILARITY
-    ) {
-      logger.warn(
-        "OpenAI TTS said something else than the text. Text: " +
-          `${JSON.stringify(text)}. Spoken: ${JSON.stringify(transcript)}`,
-      );
-    }
-    return pcm;
   } finally {
     if (endpoint) {
       await reportOpenAIRealtimeUsage(endpoint, {

@@ -328,10 +328,11 @@ Feature: Voice agent testing in Scenario SDK
     And nothing is cached
 
   @unit
-  Scenario: OpenAI TTS warns when the model says something else than the text
-    Given the spoken transcript has little in common with the text
+  Scenario: OpenAI TTS never returns a line the model answered instead of read
+    Given the spoken transcript is not a reading of the text
     When TTS is invoked
-    Then a warning shows the text and what was said
+    Then the line is asked for again in the same session, three times at most
+    And if no attempt reads the text, it raises an error with the text and what was said
 
   @unit @ts-tts
   Scenario: TTS cache key is (text, voice) only and effects apply after cache hit

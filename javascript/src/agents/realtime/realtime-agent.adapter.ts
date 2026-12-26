@@ -33,7 +33,49 @@ import {
   type RealtimeMintEndpoint,
   type RealtimeUsage,
 } from "../../voice/broker";
-import { OPENAI_REALTIME_MODEL } from "../../voice/voice-models";
+import {
+  OPENAI_REALTIME_MODEL,
+  OPENAI_STT_MODEL,
+} from "../../voice/voice-models";
+
+/** The session options `@openai/agents` reads as its older, flat config shape. */
+const FLAT_CONFIG_KEYS = [
+  "modalities",
+  "inputAudioFormat",
+  "outputAudioFormat",
+  "inputAudioTranscription",
+  "turnDetection",
+  "inputAudioNoiseReduction",
+  "speed",
+] as const;
+
+/**
+ * Makes {@link OPENAI_STT_MODEL} the session's transcription model when its
+ * creator named none. `@openai/agents` falls back to `gpt-4o-mini-transcribe`,
+ * which OpenAI shuts down on 26 February 2027. `null` keeps transcription off.
+ */
+function applyDefaultTranscription(session: RealtimeSession): void {
+  const options = session.options as
+    | { config?: Record<string, unknown> }
+    | undefined;
+  if (!options) return;
+  const config = options.config ?? {};
+  const transcription = { model: OPENAI_STT_MODEL };
+
+  if (FLAT_CONFIG_KEYS.some((key) => config[key] !== undefined)) {
+    if (config.inputAudioTranscription !== undefined) return;
+    options.config = { ...config, inputAudioTranscription: transcription };
+    return;
+  }
+  const audio = config.audio as
+    | { input?: { transcription?: unknown } }
+    | undefined;
+  if (audio?.input?.transcription !== undefined) return;
+  options.config = {
+    ...config,
+    audio: { ...audio, input: { ...audio?.input, transcription } },
+  };
+}
 
 /**
  * Configuration for RealtimeAgentAdapter
@@ -48,7 +90,8 @@ export interface RealtimeAgentAdapterConfig {
    * A RealtimeSession instance
    *
    * The session should be created using your agent's session creator function.
-   * Connect it through the adapter, which mints the session credential.
+   * Connect it through the adapter, which mints the session credential and
+   * transcribes with {@link OPENAI_STT_MODEL} unless the session names a model.
    *
    * @example
    * ```typescript
@@ -155,6 +198,7 @@ export class RealtimeAgentAdapter extends AgentAdapter {
     this.role = this.config.role;
     this.name = this.config.agentName;
     this.session = config.session;
+    applyDefaultTranscription(this.session);
     this.eventHandler = new RealtimeEventHandler(this.session);
   }
 

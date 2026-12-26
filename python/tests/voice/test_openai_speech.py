@@ -24,6 +24,7 @@ from scenario.voice.tts import synthesize
 
 TEXT = "What are your support hours?"
 USAGE = {"input_tokens": 12, "output_tokens": 34}
+ANSWER = "We're open Monday through Friday, nine to six."
 
 
 def _audio(pcm: bytes) -> Dict[str, Any]:
@@ -49,6 +50,8 @@ class RealtimeServer:
 
     def __init__(self) -> None:
         self.script: List[Dict[str, Any]] = []
+        #: How many responses answer the text before the script is used.
+        self.answers = 0
         self.received: List[Dict[str, Any]] = []
         self.dials: List[Dict[str, str]] = []
         self.http: List[httpx.Request] = []
@@ -62,9 +65,13 @@ class RealtimeServer:
             message = json.loads(raw)
             self.received.append(message)
             if message["type"] == "response.create":
-                for event in self.script:
+                script = self.script
+                if self.answers > 0:
+                    self.answers -= 1
+                    script = [_audio(b"\x09\x09"), _said(ANSWER), _done()]
+                for event in script:
                     await ws.send(json.dumps(event))
-                if self.script and self.script[-1]["type"] not in (
+                if script and script[-1]["type"] not in (
                     "response.done",
                     "error",
                 ):
@@ -202,32 +209,46 @@ async def test_raises_instead_of_returning_a_broken_line(
 
 
 @pytest.mark.asyncio
-async def test_warns_when_the_model_answers_the_text(
-    server: RealtimeServer, caplog: pytest.LogCaptureFixture
-):
-    server.script = [
-        _audio(b"\x01\x02"),
-        _said("We're open Monday through Friday, nine to six."),
-        _done(),
-    ]
+async def test_asks_again_when_the_model_answers_the_text(server: RealtimeServer):
+    server.answers = 1
+    server.script = [_audio(b"\x01\x02"), _said(TEXT), _done()]
 
-    with caplog.at_level(logging.WARNING, "scenario.voice.openai_speech"):
+    chunk = await synthesize(TEXT, "openai/marin")
+
+    assert chunk.data == b"\x01\x02"
+    assert len(server.dials) == 1
+    # Both responses are billed.
+    assert json.loads(server.http[-1].content) == {
+        "usage": {"input_tokens": 24, "output_tokens": 68}
+    }
+
+
+@pytest.mark.asyncio
+async def test_raises_when_the_model_keeps_answering_the_text(server: RealtimeServer):
+    server.answers = 3
+
+    with pytest.raises(RuntimeError, match="did not read the text.*Monday"):
         await synthesize(TEXT, "openai/marin")
 
-    assert "said something else than the text" in caplog.text
+    assert [event["type"] for event in server.received].count("response.create") == 3
+    assert not tts_module._CACHE
 
 
 @pytest.mark.parametrize(
-    ("text", "spoken", "close"),
+    ("text", "spoken", "read"),
     [
         ("Hello, world!", "hello world", True),
+        ("OK, thanks.", "Okay, thanks.", True),
         ("Qual é o horário?", "Qual é o horário", True),
         ("営業時間は何時ですか", "営業時間は何時ですか。", True),
+        ("[laughs] No way.", "No way.", True),
         ("My order is AC-42, please.", "My order is A C forty-two, please.", True),
-        ("What are your hours?", "Sure, I can help with that.", False),
+        ("48213", "four eight two one three", True),
         ("...", "", True),
+        ("What are your hours?", "Sure, I can help with that.", False),
+        ("Can you help me reset it?", "Sure, I can help you reset it.", False),
+        ("What is 12 times 12?", "One hundred forty-four.", False),
     ],
 )
-def test_spoken_similarity(text: str, spoken: str, close: bool):
-    similarity = _openai_speech.spoken_similarity(text, spoken)
-    assert (similarity >= _openai_speech.MIN_SPOKEN_SIMILARITY) is close
+def test_said_the_text(text: str, spoken: str, read: bool):
+    assert _openai_speech.said_the_text(text, spoken) is read

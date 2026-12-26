@@ -10,7 +10,8 @@ The session is minted the same way as in ``OpenAIRealtimeAgentAdapter``, so
 ``OPENAI_BASE_URL`` and a gateway's budget apply to speech too.
 
 A Realtime model is told to read the text, not forced to. When what it says is
-far from the text, a warning is logged.
+not the text, the line is asked for again, and after ``MAX_ATTEMPTS`` it fails:
+a simulated user that answers its own line would make the test meaningless.
 
 Port of ``javascript/src/voice/tts/openai-tts.ts``; the two SDKs keep the same
 semantics on purpose.
@@ -23,8 +24,9 @@ import base64
 import json
 import logging
 import os
+import re
 from collections import Counter
-from typing import Any, Dict, Tuple
+from typing import Any, Callable, Dict, Tuple
 
 from ..config.voice_models import OPENAI_TTS_MODEL
 from .broker import (
@@ -44,8 +46,11 @@ logger = logging.getLogger("scenario.voice.openai_speech")
 #: How long the socket may stay silent before the line is given up on.
 IDLE_TIMEOUT_S = 30.0
 
+#: How often a line is asked for before a wrong reading is an error.
+MAX_ATTEMPTS = 3
+
 #: Below this similarity the model said something else than the text.
-MIN_SPOKEN_SIMILARITY = 0.5
+MIN_SPOKEN_SIMILARITY = 0.7
 
 #: The speech endpoint's voices that the Realtime API does not have, and the
 #: voice used in their place, so existing ``openai/nova`` setups keep running.
@@ -80,48 +85,45 @@ async def speak(text: str, voice: str) -> bytes:
 
     # Starts at zero so a line that fails still closes its gateway session.
     usage = zero_realtime_usage()
+
+    def add_usage(reported: Dict[str, Any]) -> None:
+        nonlocal usage
+        usage = accumulate_realtime_usage(usage, reported)
+
     try:
-        response, pcm, transcript = await _read_aloud(
-            socket_key, text, _realtime_voice(voice)
-        )
-        usage = accumulate_realtime_usage(usage, response.get("usage") or {})
-        if response.get("status") != "completed":
-            raise RuntimeError(
-                f"OpenAI TTS: response {response.get('status')}: "
-                f"{json.dumps(response.get('status_details'))}"
-            )
-        if not pcm:
-            raise RuntimeError("OpenAI TTS: the model returned no audio")
+        return await _read_aloud(socket_key, text, _realtime_voice(voice), add_usage)
     finally:
         if endpoint is not None:
             error = await report_openai_realtime_usage(endpoint, session_id, usage)
             if error is not None:
                 logger.debug("OpenAI TTS: usage report failed: %r", error)
 
-    if transcript and spoken_similarity(text, transcript) < MIN_SPOKEN_SIMILARITY:
-        logger.warning(
-            "OpenAI TTS said something else than the text. Text: %r. Spoken: %r",
-            text,
-            transcript,
-        )
-    return pcm
+
+def _letter_pairs(value: str) -> Counter[str]:
+    chars = "".join(char for char in value.lower() if char.isalnum())
+    if len(chars) < 2:
+        return Counter(chars)
+    return Counter(chars[i : i + 2] for i in range(len(chars) - 1))
 
 
-def spoken_similarity(a: str, b: str) -> float:
-    """Share of letter pairs two texts have in common, ignoring case and
-    punctuation."""
+def said_the_text(text: str, spoken: str) -> bool:
+    """Whether ``spoken`` is a reading of ``text``.
 
-    def pairs(value: str) -> Counter[str]:
-        chars = "".join(char for char in value.lower() if char.isalnum())
-        if len(chars) < 2:
-            return Counter(chars)
-        return Counter(chars[i : i + 2] for i in range(len(chars) - 1))
-
-    left, right = pairs(a), pairs(b)
-    total = sum(left.values()) + sum(right.values())
-    if total == 0:
-        return 1.0
-    return 2 * sum((left & right).values()) / total
+    Compares the letter pairs of both, ignoring case, punctuation and stage
+    directions such as ``[laughs]``. Digits may come back spelled out, so a
+    text with digits also passes when its other letters were all said.
+    """
+    text = re.sub(r"\[[^\]]*\]", " ", text)
+    wanted, said = _letter_pairs(text), _letter_pairs(spoken)
+    if not wanted or not said:
+        return True
+    shared = sum((wanted & said).values())
+    if 2 * shared / (wanted.total() + said.total()) >= MIN_SPOKEN_SIMILARITY:
+        return True
+    if not re.search(r"\d", text):
+        return False
+    letters = _letter_pairs(re.sub(r"\d", "", text))
+    return sum((letters & said).values()) >= MIN_SPOKEN_SIMILARITY * letters.total()
 
 
 def _realtime_voice(voice: str) -> str:
@@ -150,17 +152,14 @@ def _read_aloud_instructions(text: str) -> str:
 
 
 async def _read_aloud(
-    socket_key: str, text: str, voice: str
-) -> Tuple[Dict[str, Any], bytes, str]:
-    """Run one response over an authorised socket.
-
-    Returns the finished response, the PCM16 audio and what the model says it
-    said.
-    """
+    socket_key: str,
+    text: str,
+    voice: str,
+    on_usage: Callable[[Dict[str, Any]], None],
+) -> bytes:
+    """Read one line over an authorised socket and return its PCM16 audio."""
     import websockets
 
-    audio = bytearray()
-    transcript = ""
     async with websockets.connect(
         REALTIME_URL_TEMPLATE.format(model=OPENAI_TTS_MODEL),
         additional_headers={"Authorization": f"Bearer {socket_key}"},
@@ -181,38 +180,65 @@ async def _read_aloud(
                 }
             )
         )
-        await ws.send(
-            json.dumps(
-                {
-                    "type": "response.create",
-                    "response": {
-                        "conversation": "none",
-                        "input": [],
-                        "output_modalities": ["audio"],
-                        "instructions": _read_aloud_instructions(text),
-                    },
-                }
-            )
-        )
-        while True:
-            try:
-                raw = await asyncio.wait_for(ws.recv(), IDLE_TIMEOUT_S)
-            except websockets.ConnectionClosed as closed:
-                raise RuntimeError(
-                    f"OpenAI TTS: socket closed before the line was finished: {closed}"
-                ) from closed
-            event = json.loads(raw)
-            event_type = event.get("type")
-            if event_type == "response.output_audio.delta":
-                audio += base64.b64decode(event.get("delta", ""))
-            elif event_type == "response.output_audio_transcript.done":
-                transcript = event.get("transcript") or ""
-            elif event_type == "error":
-                detail = event.get("error") or {}
-                raise RuntimeError(
-                    f"OpenAI TTS: {detail.get('message') or 'server error'}"
+        transcript = ""
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "response.create",
+                        "response": {
+                            "conversation": "none",
+                            "input": [],
+                            "output_modalities": ["audio"],
+                            "instructions": _read_aloud_instructions(text),
+                        },
+                    }
                 )
-            elif event_type == "response.done":
-                # PCM16 is 2 bytes/sample; an odd trailing byte cannot be played.
-                pcm = bytes(audio[: len(audio) - len(audio) % 2])
-                return event.get("response") or {}, pcm, transcript
+            )
+            pcm, transcript = await _collect_response(ws, on_usage)
+            if said_the_text(text, transcript):
+                return pcm
+            logger.debug("OpenAI TTS: attempt %d did not read the text", attempt)
+        raise RuntimeError(
+            f"OpenAI TTS: the model did not read the text in {MAX_ATTEMPTS} "
+            f"attempts. Text: {text!r}. Spoken: {transcript!r}"
+        )
+
+
+async def _collect_response(
+    ws: Any, on_usage: Callable[[Dict[str, Any]], None]
+) -> Tuple[bytes, str]:
+    """Wait for the running response. Returns its audio and what was said."""
+    import websockets
+
+    audio = bytearray()
+    transcript = ""
+    while True:
+        try:
+            raw = await asyncio.wait_for(ws.recv(), IDLE_TIMEOUT_S)
+        except websockets.ConnectionClosed as closed:
+            raise RuntimeError(
+                f"OpenAI TTS: socket closed before the line was finished: {closed}"
+            ) from closed
+        event = json.loads(raw)
+        event_type = event.get("type")
+        if event_type == "response.output_audio.delta":
+            audio += base64.b64decode(event.get("delta", ""))
+        elif event_type == "response.output_audio_transcript.done":
+            transcript = event.get("transcript") or ""
+        elif event_type == "error":
+            detail = event.get("error") or {}
+            raise RuntimeError(f"OpenAI TTS: {detail.get('message') or 'server error'}")
+        elif event_type == "response.done":
+            response = event.get("response") or {}
+            on_usage(response.get("usage") or {})
+            if response.get("status") != "completed":
+                raise RuntimeError(
+                    f"OpenAI TTS: response {response.get('status')}: "
+                    f"{json.dumps(response.get('status_details'))}"
+                )
+            # PCM16 is 2 bytes/sample; an odd trailing byte cannot be played.
+            pcm = bytes(audio[: len(audio) - len(audio) % 2])
+            if not pcm:
+                raise RuntimeError("OpenAI TTS: the model returned no audio")
+            return pcm, transcript

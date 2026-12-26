@@ -79,7 +79,7 @@ describeFeature(
               scenario.userSimulatorAgent({
                 voice: "openai/marin",
                 // Cafe ambience simulates the overheard side conversation.
-                audioEffects: [voice.effects.backgroundNoise("cafe", 0.5)],
+                audioEffects: [voice.effects.backgroundNoise("cafe", 0.3)],
               }),
               scenario.judgeAgent({
                 // CONVERSATIONAL criteria: the handoff SCRIPT (hold-on → silence
@@ -124,7 +124,7 @@ describeFeature(
           ).toBeGreaterThanOrEqual(4);
 
           // AUDIO-PROPERTY proof: the overheard cafe conversation
-          // (backgroundNoise("cafe", 0.5)) was actually MIXED onto the user
+          // (backgroundNoise("cafe", 0.3)) was actually MIXED onto the user
           // audio — the user segments' quiet-frame noise floor is well above
           // digital silence (clean TTS ~0). Guards the silent-no-op regression.
           const userSegs = result!.audio!.segments
