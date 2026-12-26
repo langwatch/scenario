@@ -1,0 +1,103 @@
+Feature: LangWatch add-on for eve
+  As a developer who tests an eve agent with eve evals
+  I want a simulated user in my evals and one results page per run
+  So that I can test whole conversations and compare runs
+
+  # Package: javascript/packages/eve, published as @langwatch/eve.
+
+  Rule: The reporter sends one eval run as one experiment run
+
+    @unit
+    Scenario: A finished run becomes one results page
+      Given LANGWATCH_API_KEY is set
+      When an eval run with passed, failed and skipped evals completes
+      Then one experiment run is sent with a row per eval
+      And each row has the first user message, the reply, the verdict and the trace id
+      And every assertion is an evaluation of its row
+      And the link of the results page is printed
+
+    @unit
+    Scenario: Runs are tagged as coming from eve
+      When an eval run is sent
+      Then the run's target carries source "eve" and the add-on version
+      And each request names the add-on and its version in its headers
+
+    @unit
+    Scenario: A long run is sent in batches
+      Given an eval run with more than 100 evals
+      When the run completes
+      Then the rows are sent in batches of one run
+      And only the last batch marks the run as finished with the expected counts
+
+    @unit
+    Scenario: A self-hosted LangWatch receives the run
+      Given LANGWATCH_ENDPOINT is set to a self-hosted address
+      When the run completes
+      Then every request goes to that address
+
+  Rule: The reporter never fails or slows down the eval run
+
+    @unit
+    Scenario: No API key
+      Given LANGWATCH_API_KEY is not set
+      When the run completes
+      Then nothing is sent and one line says how to turn reporting on
+
+    @unit
+    Scenario: The plan's experiment limit is reached
+      Given LangWatch answers 403 with a message
+      When the run completes
+      Then the reporter resolves and prints that message in one line
+
+    @unit
+    Scenario: LangWatch cannot be reached
+      Given LangWatch refuses connections
+      When the run completes
+      Then the reporter resolves and says the results were not sent
+
+    @unit
+    Scenario: LangWatch does not answer
+      Given LangWatch accepts the connection and never answers
+      When the run completes
+      Then the reporter gives up within its time limit
+
+  Rule: A simulated user talks to the eve agent
+
+    @unit
+    Scenario: One eve session holds the whole conversation
+      Given a goal that needs more than one message
+      When the simulated user talks to the agent
+      Then the first message opens the session and later messages continue it
+      And every criterion of the judge is a gate of the eval
+
+    @unit
+    Scenario: Replies open the agent's own trace
+      Given eve reports a trace id for each turn
+      When the agent replies
+      Then the reply in LangWatch carries that trace id
+
+    @unit
+    Scenario: The agent asks for an approval and there is no handler
+      When a turn ends with an open approval or question
+      Then the eval fails with the question and the name of the option that answers it
+
+    @unit
+    Scenario: The agent asks for an approval and the caller has a handler
+      Given onInteraction returns an answer
+      When a turn ends with an open approval
+      Then the session gets the answer and the conversation goes on
+
+    @unit
+    Scenario: eve's time limit stops the conversation
+      When the eval's abort signal fires
+      Then the pending model request is aborted and no further message is sent
+
+  Rule: One option keeps eval content out of LangWatch
+
+    @unit
+    Scenario: A redacted run
+      Given the reporter has redact set to true
+      When the run completes
+      Then eval ids, scores, verdicts, durations and trace ids are sent
+      And no message, reply, criterion, assertion message or error text is sent
+      And simulateUser in the same process sends no conversation

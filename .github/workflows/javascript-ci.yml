@@ -134,6 +134,10 @@ jobs:
         run: pnpm run test:ci
         working-directory: javascript
 
+      - name: Tests (@langwatch/eve)
+        run: pnpm -F @langwatch/eve test
+        working-directory: javascript
+
       # The custom-observability probes assert that importing @langwatch/scenario
       # does not auto-initialize OpenTelemetry, and that scenarioOnly filtering
       # works both from setupScenarioTracing() and from a scenario.config.mjs.

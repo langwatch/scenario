@@ -3,7 +3,24 @@
     "javascript": {
       "component": "javascript",
       "package-name": "javascript",
+      "exclude-paths": ["javascript/packages"],
       "release-type": "node",
+      "include-component-in-tag": true,
+      "include-v-in-tag": true,
+      "prerelease": false,
+      "changelog-sections": [
+        { "type": "feat", "section": "Features" },
+        { "type": "fix", "section": "Bug Fixes" },
+        { "type": "chore", "section": "Miscellaneous", "hidden": false },
+        { "type": "docs", "section": "Documentation", "hidden": false },
+        { "type": "refactor", "section": "Code Refactoring", "hidden": false }
+      ]
+    },
+    "javascript/packages/eve": {
+      "component": "eve",
+      "package-name": "@langwatch/eve",
+      "release-type": "node",
+      "initial-version": "0.1.0",
       "include-component-in-tag": true,
       "include-v-in-tag": true,
       "prerelease": false,

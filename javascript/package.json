@@ -27,7 +27,7 @@
     "generate:api-reference": "npx typedoc src --out api-reference-docs && rm -rf ../docs/docs/public/reference/javascript/scenario && mv api-reference-docs ../docs/docs/public/reference/javascript/scenario",
     "prepublishOnly": "pnpm run typecheck && pnpm run build",
     "clean:all": "pnpm -r --parallel exec rm -rf dist *.tgz .cache",
-    "build:all": "pnpm run build",
+    "build:all": "pnpm run build && pnpm -F @langwatch/eve build",
     "typecheck:all": "pnpm -r --parallel --include-workspace-root run typecheck",
     "lint:all": "pnpm -r --parallel run lint",
     "format:all": "pnpm -r --parallel run format",
