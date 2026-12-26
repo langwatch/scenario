@@ -6,8 +6,9 @@ names ``OPENAI_TTS_MODEL`` on the Realtime API as the replacement. So each line
 opens one short WebSocket session, asks the model to read the text out loud,
 and collects raw PCM16 @ 24kHz mono, matching our internal AudioChunk.
 
-The session is minted the same way as in ``OpenAIRealtimeAgentAdapter``, so
-``OPENAI_BASE_URL`` and a gateway's budget apply to speech too.
+The session is minted at ``OPENAI_BASE_URL``, as in
+``OpenAIRealtimeAgentAdapter``, so a gateway's budget applies to speech too. The
+audio itself runs at api.openai.com, or at ``OPENAI_REALTIME_URL`` when set.
 
 A Realtime model is told to read the text, not forced to. When what it says is
 not the text, the line is asked for again, and after ``MAX_ATTEMPTS`` it fails:
@@ -24,18 +25,21 @@ import base64
 import json
 import logging
 import os
-import re
-from collections import Counter
 from typing import Any, Callable, Dict, Tuple
 
+import httpx
+
 from ..config.voice_models import OPENAI_TTS_MODEL
+from ._spoken_text import said_the_text
 from .broker import (
+    OPENAI_DEFAULT_BASE_URL,
     REALTIME_MINT_PATH,
-    REALTIME_URL_TEMPLATE,
+    VoiceGatewayMintError,
     accumulate_realtime_usage,
     mint_openai_realtime_session,
     report_openai_realtime_usage,
     resolve_realtime_mint_endpoint,
+    resolve_realtime_url,
     warn_direct_dial_fallback,
     zero_realtime_usage,
 )
@@ -49,18 +53,6 @@ IDLE_TIMEOUT_S = 30.0
 #: How often a line is asked for before a wrong reading is an error.
 MAX_ATTEMPTS = 3
 
-#: Below this similarity the model said something else than the text.
-MIN_SPOKEN_SIMILARITY = 0.7
-
-#: A number as digits or as English words.
-_NUMBERS = re.compile(
-    r"\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven"
-    r"|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen"
-    r"|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|and"
-    r"|point|percent|dollars?|cents?|euros?)\b",
-    re.IGNORECASE,
-)
-
 #: The speech endpoint's voices that the Realtime API does not have, and the
 #: voice used in their place, so existing ``openai/nova`` setups keep running.
 REPLACED_VOICES: Dict[str, str] = {
@@ -69,11 +61,36 @@ REPLACED_VOICES: Dict[str, str] = {
     "onyx": "cedar",
 }
 
+#: How long to wait before trying once more after a temporary error.
+RETRY_DELAY_S = 1.0
+
 _warned_voices: set[str] = set()
 
 
 async def speak(text: str, voice: str) -> bytes:
-    """Read ``text`` out loud and return PCM16 @ 24kHz mono bytes."""
+    """Read ``text`` out loud and return PCM16 @ 24kHz mono bytes.
+
+    Tries once more after a dropped connection, a rate limit or a server error.
+    """
+    try:
+        return await _speak_once(text, voice)
+    except Exception as error:
+        if not _is_temporary(error):
+            raise
+        logger.debug("OpenAI TTS: trying once more after %r", error)
+    await asyncio.sleep(RETRY_DELAY_S)
+    return await _speak_once(text, voice)
+
+
+def _is_temporary(error: Exception) -> bool:
+    if isinstance(error, VoiceGatewayMintError):
+        return error.status is not None and (
+            error.status == 429 or error.status >= 500
+        )
+    return isinstance(error, (ConnectionError, httpx.TransportError))
+
+
+async def _speak_once(text: str, voice: str) -> bytes:
     endpoint = resolve_realtime_mint_endpoint()
     realtime_key = os.environ.get("OPENAI_REALTIME_API_KEY")
     socket_key = realtime_key or os.environ.get("OPENAI_API_KEY", "")
@@ -83,6 +100,13 @@ async def speak(text: str, voice: str) -> bytes:
         if minted.minted:
             socket_key = minted.credential
             session_id = minted.session_id
+        elif endpoint.base_url != OPENAI_DEFAULT_BASE_URL and not realtime_key:
+            raise RuntimeError(
+                f"OpenAI TTS: {endpoint.base_url}{REALTIME_MINT_PATH} does not "
+                "exist, and OPENAI_API_KEY belongs to that server. Set "
+                "OPENAI_REALTIME_API_KEY to an OpenAI key to speak at OpenAI "
+                "directly, or use a voice of another provider."
+            )
         else:
             warn_direct_dial_fallback(
                 endpoint.base_url,
@@ -106,37 +130,6 @@ async def speak(text: str, voice: str) -> bytes:
             error = await report_openai_realtime_usage(endpoint, session_id, usage)
             if error is not None:
                 logger.debug("OpenAI TTS: usage report failed: %r", error)
-
-
-def _letter_pairs(value: str) -> Counter[str]:
-    chars = "".join(char for char in value.lower() if char.isalnum())
-    if len(chars) < 2:
-        return Counter(chars)
-    return Counter(chars[i : i + 2] for i in range(len(chars) - 1))
-
-
-def _similarity(a: str, b: str) -> float:
-    left, right = _letter_pairs(a), _letter_pairs(b)
-    total = left.total() + right.total()
-    return 2 * (left & right).total() / total if total else 1.0
-
-
-def said_the_text(text: str, spoken: str) -> bool:
-    """Whether ``spoken`` is a reading of ``text``.
-
-    Compares the letter pairs of both, ignoring case, punctuation and stage
-    directions such as ``[laughs]``. Digits may come back as words, so a text
-    with digits is also compared with the numbers left out of both.
-    """
-    text = re.sub(r"\[[^\]]*\]", " ", text)
-    if not _letter_pairs(text):
-        return True
-    if _similarity(text, spoken) >= MIN_SPOKEN_SIMILARITY:
-        return True
-    if not re.search(r"\d", text) or not _letter_pairs(spoken):
-        return False
-    rest, said = _NUMBERS.sub(" ", text), _NUMBERS.sub(" ", spoken)
-    return _similarity(rest, said) >= MIN_SPOKEN_SIMILARITY
 
 
 def _realtime_voice(voice: str) -> str:
@@ -174,7 +167,7 @@ async def _read_aloud(
     import websockets
 
     async with websockets.connect(
-        REALTIME_URL_TEMPLATE.format(model=OPENAI_TTS_MODEL),
+        resolve_realtime_url(OPENAI_TTS_MODEL),
         additional_headers={"Authorization": f"Bearer {socket_key}"},
     ) as ws:
         await ws.send(
@@ -233,9 +226,13 @@ async def _collect_response(
         try:
             raw = await asyncio.wait_for(ws.recv(), IDLE_TIMEOUT_S)
         except websockets.ConnectionClosed as closed:
-            raise RuntimeError(
+            raise ConnectionError(
                 f"OpenAI TTS: socket closed before the line was finished: {closed}"
             ) from closed
+        except asyncio.TimeoutError as silent:
+            raise RuntimeError(
+                f"OpenAI TTS: no event from the server for {IDLE_TIMEOUT_S:g}s"
+            ) from silent
         event = json.loads(raw)
         event_type = event.get("type")
         if event_type == "response.output_audio.delta":

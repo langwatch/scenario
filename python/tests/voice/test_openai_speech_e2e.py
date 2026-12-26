@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from scenario.voice._openai_speech import said_the_text
+from scenario.voice._spoken_text import said_the_text
 from scenario.voice.stt import OpenAISTTProvider
 from scenario.voice.tts import synthesize
 

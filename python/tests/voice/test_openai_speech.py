@@ -55,6 +55,10 @@ class RealtimeServer:
         self.received: List[Dict[str, Any]] = []
         self.dials: List[Dict[str, str]] = []
         self.http: List[httpx.Request] = []
+        #: Statuses the mint refuses with before it answers.
+        self.refusals: List[int] = []
+        #: How many sockets close before the line is spoken.
+        self.drops = 0
 
     async def handle(self, ws: Any) -> None:
         self.dials.append(
@@ -65,6 +69,10 @@ class RealtimeServer:
             message = json.loads(raw)
             self.received.append(message)
             if message["type"] == "response.create":
+                if self.drops > 0:
+                    self.drops -= 1
+                    await ws.close()
+                    return
                 script = self.script
                 if self.answers > 0:
                     self.answers -= 1
@@ -79,6 +87,8 @@ class RealtimeServer:
 
     def answer_http(self, request: httpx.Request) -> httpx.Response:
         self.http.append(request)
+        if self.refusals and request.url.path.endswith("/client_secrets"):
+            return httpx.Response(self.refusals.pop(0))
         return httpx.Response(
             200,
             json={"value": "ek_test"},
@@ -100,12 +110,12 @@ async def server(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[RealtimeServe
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example/v1")
     monkeypatch.delenv("OPENAI_REALTIME_API_KEY", raising=False)
     monkeypatch.setattr(_openai_speech, "_warned_voices", set())
+    monkeypatch.setattr(_openai_speech, "RETRY_DELAY_S", 0)
     tts_module.clear_cache()
     async with websockets.serve(realtime.handle, "127.0.0.1", 0) as listening:
         port = listening.sockets[0].getsockname()[1]
-        monkeypatch.setattr(
-            _openai_speech,
-            "REALTIME_URL_TEMPLATE",
+        monkeypatch.setenv(
+            "OPENAI_REALTIME_URL",
             f"ws://127.0.0.1:{port}/v1/realtime?model={{model}}",
         )
         yield realtime
@@ -193,7 +203,6 @@ async def test_replaces_a_voice_the_realtime_api_does_not_have(
             "incomplete.*content_filter",
         ),
         ([_done()], "no audio"),
-        ([_audio(b"\x01\x02")], "OpenAI TTS: socket closed"),
     ],
 )
 async def test_raises_instead_of_returning_a_broken_line(
@@ -243,24 +252,84 @@ async def test_raises_when_the_model_keeps_answering_the_text(server: RealtimeSe
     assert not tts_module._CACHE
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("text", "spoken", "read"),
-    [
-        ("Hello, world!", "hello world", True),
-        ("OK, thanks.", "Okay, thanks.", True),
-        ("Qual é o horário?", "Qual é o horário", True),
-        ("営業時間は何時ですか", "営業時間は何時ですか。", True),
-        ("[laughs] No way.", "No way.", True),
-        ("My order is AC-42, please.", "My order is A C forty-two, please.", True),
-        ("48213", "four eight two one three", True),
-        ("...", "", True),
-        ("What are your hours?", "Sure, I can help with that.", False),
-        ("Can you help me reset it?", "Sure, I can help you reset it.", False),
-        ("What is 12 times 12?", "One hundred forty-four.", False),
-        ("48213", "Sorry, I cannot help", False),
-        ("48213", "Okay, let me share that. Four eight two one three.", False),
-        ("Hello", "", False),
-    ],
+    ("drops", "refusals"),
+    [(1, []), (0, [429]), (0, [503])],
+    ids=["dropped socket", "rate limited mint", "mint that is down"],
 )
-def test_said_the_text(text: str, spoken: str, read: bool):
-    assert _openai_speech.said_the_text(text, spoken) is read
+async def test_tries_once_more_after_a_temporary_error(
+    server: RealtimeServer, drops: int, refusals: List[int]
+):
+    server.drops, server.refusals = drops, refusals
+    server.script = [_audio(b"\x01\x02"), _said(TEXT), _done()]
+
+    chunk = await synthesize(TEXT, "openai/marin")
+
+    assert chunk.data == b"\x01\x02"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("drops", "refusals", "error", "message"),
+    [
+        (2, [], ConnectionError, "OpenAI TTS: socket closed"),
+        (0, [401], broker.VoiceGatewayMintError, "HTTP 401"),
+    ],
+    ids=["socket drops twice", "key is refused"],
+)
+async def test_raises_when_a_second_try_does_not_help(
+    server: RealtimeServer,
+    drops: int,
+    refusals: List[int],
+    error: type[Exception],
+    message: str,
+):
+    server.drops, server.refusals = drops, refusals
+
+    with pytest.raises(error, match=message):
+        await synthesize(TEXT, "openai/marin")
+
+
+@pytest.mark.asyncio
+async def test_names_the_cause_when_the_server_goes_silent(
+    server: RealtimeServer, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(_openai_speech, "IDLE_TIMEOUT_S", 0.05)
+
+    with pytest.raises(RuntimeError, match="no event from the server for 0.05s"):
+        await synthesize(TEXT, "openai/marin")
+
+
+@pytest.mark.asyncio
+async def test_does_not_send_another_servers_key_to_openai(server: RealtimeServer):
+    server.refusals = [404]
+
+    with pytest.raises(RuntimeError, match="does not exist.*OPENAI_REALTIME_API_KEY"):
+        await synthesize(TEXT, "openai/marin")
+
+    assert server.dials == []
+
+
+@pytest.mark.asyncio
+async def test_dials_with_the_realtime_key_when_the_server_has_no_mint(
+    server: RealtimeServer, monkeypatch: pytest.MonkeyPatch
+):
+    server.refusals = [404]
+    server.script = [_audio(b"\x01\x02"), _said(TEXT), _done()]
+    monkeypatch.setenv("OPENAI_REALTIME_API_KEY", "sk-openai")
+
+    with pytest.warns(broker.VoiceGatewayFallbackWarning):
+        await synthesize(TEXT, "openai/marin")
+
+    assert [dial["auth"] for dial in server.dials] == ["Bearer sk-openai"]
+
+
+@pytest.mark.asyncio
+async def test_names_the_missing_key(
+    server: RealtimeServer, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.delenv("OPENAI_API_KEY")
+
+    with pytest.raises(RuntimeError, match="Set OPENAI_API_KEY"):
+        await synthesize(TEXT, "openai/marin")

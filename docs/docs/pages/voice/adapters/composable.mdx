@@ -31,7 +31,7 @@ import { openai } from "@ai-sdk/openai";
 const agent = scenario.composableAgent({
   stt: new voice.OpenAISTTProvider(), // any STTProvider (e.g. voice.ElevenLabsSTTProvider)
   llm: openai("gpt-4.1-mini"),        // an AI-SDK LanguageModel
-  tts: "openai/marin",                 // "<provider>/<voiceId>"
+  tts: "openai/marin",                // "<provider>/<voiceId>"
   systemPrompt: "You are a helpful assistant.",
 });
 ```
@@ -53,6 +53,13 @@ OpenAI switches off every `/v1/audio/speech` model on 6 January 2027.
   them as `marin`, `cedar` and `ballad`, and logs a warning.
 - Scenario checks that the model read the text. If it said something else,
   Scenario asks again, and the turn fails after three attempts.
+- Scenario starts the session at `OPENAI_BASE_URL`, so a LangWatch AI Gateway
+  budget applies. The text and audio go to `api.openai.com`. Set
+  `OPENAI_REALTIME_URL` to send them elsewhere, for example
+  `wss://eu.api.openai.com/v1/realtime?model={model}`.
+- If the server at `OPENAI_BASE_URL` has no `/realtime/client_secrets` route,
+  set `OPENAI_REALTIME_API_KEY` to an OpenAI key, or use a voice of another
+  provider.
 - Numbers can be read in different ways, such as digit by digit. For a fixed
   reading, write the number out in words.
 

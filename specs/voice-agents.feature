@@ -334,6 +334,21 @@ Feature: Voice agent testing in Scenario SDK
     Then the line is asked for again in the same session, three times at most
     And if no attempt reads the text, it raises an error with the text and what was said
 
+  @unit
+  Scenario: OpenAI TTS tries once more after a temporary error
+    Given the socket drops, or the mint answers 429 or a server error
+    When TTS is invoked
+    Then the line is spoken over a new session
+    And a second failure is raised
+
+  @unit
+  Scenario: OpenAI TTS never sends another server's key to OpenAI
+    Given OPENAI_BASE_URL points at a server without a Realtime mint route
+    And OPENAI_REALTIME_API_KEY is not set
+    When TTS is invoked
+    Then it raises an error that names OPENAI_REALTIME_API_KEY
+    And no socket is opened
+
   @unit @ts-tts
   Scenario: TTS cache key is (text, voice) only and effects apply after cache hit
     # Locked decision: TTS cache key; Source §7.2 L1158 deterministic caching claim

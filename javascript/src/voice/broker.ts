@@ -33,7 +33,7 @@ export interface RealtimeMintEndpoint {
 }
 
 /** The vendor's default, used when `OPENAI_BASE_URL` is unset. */
-const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
+export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
 
 const MINT_PATH = "/realtime/client_secrets";
 const usagePath = (sessionId: string) =>
@@ -153,6 +153,18 @@ export function resolveRealtimeMintEndpoint(
   return { baseUrl: baseUrl.replace(/\/+$/, ""), apiKey };
 }
 
+/** The endpoint has a mint route and refused to mint. */
+export class RealtimeMintRefusedError extends Error {
+  constructor(
+    message: string,
+    /** The HTTP status of the refusal. */
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "RealtimeMintRefusedError";
+  }
+}
+
 /**
  * Mints a realtime session, and reports whether the route existed.
  *
@@ -199,10 +211,11 @@ export async function mintOpenAIRealtimeSession(
   if (!response.ok) {
     // The endpoint's own message is the useful one: it names the budget, the
     // session cap or the missing provider far more precisely than a status.
-    throw new Error(
+    throw new RealtimeMintRefusedError(
       `realtime mint refused with HTTP ${response.status}: the gateway at ` +
         `${endpoint.baseUrl} refused the mint, so this session must not fall ` +
         `back to a direct provider key. ${text.slice(0, 500)}`,
+      response.status,
     );
   }
 
@@ -281,9 +294,9 @@ export async function acquireRealtimeSocketKey(
         minted: true,
       };
     }
-    warnDirectDialFallback(endpoint.baseUrl, fallback.source);
   }
   if (!fallback.apiKey) throw new Error(params.noCredentialMessage);
+  if (endpoint) warnDirectDialFallback(endpoint.baseUrl, fallback.source);
   return { socketKey: fallback.apiKey, sessionId: "", minted: false };
 }
 

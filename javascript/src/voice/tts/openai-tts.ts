@@ -7,9 +7,10 @@
  * out loud, and collects raw PCM16 @ 24 kHz mono, matching our canonical
  * {@link AudioChunk}.
  *
- * The session key follows the same mint-or-dial rule as the realtime adapter
- * ({@link acquireRealtimeSocketKey}), so `OPENAI_BASE_URL` and a gateway's
- * budget apply to speech too.
+ * The session is minted at `OPENAI_BASE_URL`, by the same rule as the realtime
+ * adapter ({@link acquireRealtimeSocketKey}), so a gateway's budget applies to
+ * speech too. The audio itself runs at api.openai.com, or at
+ * `OPENAI_REALTIME_URL` when set.
  *
  * A Realtime model is told to read the text, not forced to. When what it says
  * is not the text, the line is asked for again, and after {@link MAX_ATTEMPTS}
@@ -26,6 +27,8 @@ import WebSocket from "ws";
 
 import { Logger } from "../../utils/logger";
 import {
+  OPENAI_DEFAULT_BASE_URL,
+  RealtimeMintRefusedError,
   accumulateRealtimeUsage,
   acquireRealtimeSocketKey,
   reportOpenAIRealtimeUsage,
@@ -35,6 +38,7 @@ import {
 } from "../broker";
 import { resolveRealtimeUrl } from "../realtime-url";
 import { OPENAI_TTS_MODEL } from "../voice-models";
+import { saidTheText } from "./spoken-text";
 import type { TTSCallable } from "./tts";
 
 const logger = Logger.create("OpenAITTS");
@@ -45,17 +49,8 @@ const IDLE_TIMEOUT_MS = 30_000;
 /** How often a line is asked for before a wrong reading is an error. */
 const MAX_ATTEMPTS = 3;
 
-/** Below this similarity the model said something else than the text. */
-const MIN_SPOKEN_SIMILARITY = 0.7;
-
-/** A number as digits or as English words. */
-const NUMBERS = new RegExp(
-  "\\d|\\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven" +
-    "|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen" +
-    "|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|and" +
-    "|point|percent|dollars?|cents?|euros?)\\b",
-  "gi",
-);
+/** How long to wait before trying once more after a temporary error. */
+const RETRY_DELAY_MS = 1000;
 
 /**
  * The speech endpoint's voices that the Realtime API does not have, and the
@@ -88,48 +83,6 @@ const readAloudInstructions = (text: string) =>
   "it or translate it, and do not add, drop or change any words. " +
   `Say exactly the following:\n${text}`;
 
-function letterPairs(value: string): string[] {
-  const chars = [...value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")];
-  return chars.length < 2
-    ? chars
-    : chars.slice(1).map((char, i) => chars[i] + char);
-}
-
-/** Share of letter pairs two texts have in common. */
-function similarity(a: string, b: string): number {
-  const left = letterPairs(a);
-  const right = letterPairs(b);
-  if (left.length + right.length === 0) return 1;
-  const remaining = new Map<string, number>();
-  for (const pair of left) remaining.set(pair, (remaining.get(pair) ?? 0) + 1);
-  let shared = 0;
-  for (const pair of right) {
-    const count = remaining.get(pair) ?? 0;
-    if (count === 0) continue;
-    remaining.set(pair, count - 1);
-    shared += 1;
-  }
-  return (2 * shared) / (left.length + right.length);
-}
-
-/**
- * Whether `spoken` is a reading of `text`.
- *
- * Compares the letter pairs of both, ignoring case, punctuation and stage
- * directions such as `[laughs]`. Digits may come back as words, so a text with
- * digits is also compared with the numbers left out of both.
- */
-export function saidTheText(text: string, spoken: string): boolean {
-  const line = text.replace(/\[[^\]]*\]/g, " ");
-  if (letterPairs(line).length === 0) return true;
-  if (similarity(line, spoken) >= MIN_SPOKEN_SIMILARITY) return true;
-  if (!/\d/.test(line) || letterPairs(spoken).length === 0) return false;
-  const [rest, said] = [line, spoken].map((value) =>
-    value.replace(NUMBERS, " "),
-  ) as [string, string];
-  return similarity(rest, said) >= MIN_SPOKEN_SIMILARITY;
-}
-
 interface RealtimeServerEvent {
   type?: string;
   delta?: string;
@@ -141,6 +94,9 @@ interface RealtimeServerEvent {
     usage?: RealtimeUsage;
   };
 }
+
+/** The connection failed, not the line. */
+class DroppedConnectionError extends Error {}
 
 /** Reads one line over an authorised socket and closes it. */
 function speakLine(params: {
@@ -192,8 +148,10 @@ function speakLine(params: {
       IDLE_TIMEOUT_MS,
     );
 
-    ws.on("error", (error: Error) => fail(error.message));
-    ws.on("close", () => fail("socket closed before the line was finished"));
+    const drop = (reason: string) =>
+      settle(() => reject(new DroppedConnectionError(`OpenAI TTS: ${reason}`)));
+    ws.on("error", (error: Error) => drop(error.message));
+    ws.on("close", () => drop("socket closed before the line was finished"));
     ws.on("open", () => {
       ws.send(
         JSON.stringify({
@@ -267,20 +225,28 @@ function speakLine(params: {
   });
 }
 
-/** OpenAI TTS callable: `(text, voiceName) => PCM16/24kHz bytes`. */
-export const openaiTts: TTSCallable = async (text, voiceName) => {
+const speakOnce: TTSCallable = async (text, voiceName) => {
   const endpoint = resolveRealtimeMintEndpoint();
-  const realtimeKey = process.env.OPENAI_REALTIME_API_KEY;
+  const realtimeKey = process.env.OPENAI_REALTIME_API_KEY || undefined;
+  // OPENAI_API_KEY belongs to the server at OPENAI_BASE_URL.
+  const ownServer =
+    endpoint !== null && endpoint.baseUrl !== OPENAI_DEFAULT_BASE_URL;
   const credential = await acquireRealtimeSocketKey(
     endpoint,
     {
-      apiKey: realtimeKey ?? process.env.OPENAI_API_KEY ?? "",
+      apiKey:
+        realtimeKey ?? (ownServer ? "" : (process.env.OPENAI_API_KEY ?? "")),
       source:
         realtimeKey !== undefined ? "OPENAI_REALTIME_API_KEY" : "OPENAI_API_KEY",
     },
     {
       model: OPENAI_TTS_MODEL,
-      noCredentialMessage: "OpenAI TTS: no API key. Set OPENAI_API_KEY.",
+      noCredentialMessage: ownServer
+        ? `OpenAI TTS: ${endpoint.baseUrl}/realtime/client_secrets does not ` +
+          "exist, and OPENAI_API_KEY belongs to that server. Set " +
+          "OPENAI_REALTIME_API_KEY to an OpenAI key to speak at OpenAI " +
+          "directly, or use a voice of another provider."
+        : "OpenAI TTS: no API key. Set OPENAI_API_KEY.",
     },
   );
 
@@ -305,4 +271,32 @@ export const openaiTts: TTSCallable = async (text, voiceName) => {
       });
     }
   }
+};
+
+/** A dropped connection, a rate limit or a server error. */
+function isTemporary(error: unknown): boolean {
+  if (error instanceof RealtimeMintRefusedError) {
+    return error.status === 429 || error.status >= 500;
+  }
+  return (
+    error instanceof DroppedConnectionError ||
+    // What `fetch` throws when it cannot connect.
+    (error instanceof TypeError && error.message === "fetch failed")
+  );
+}
+
+/**
+ * OpenAI TTS callable: `(text, voiceName) => PCM16/24kHz bytes`.
+ *
+ * Tries once more after a temporary error.
+ */
+export const openaiTts: TTSCallable = async (text, voiceName) => {
+  try {
+    return await speakOnce(text, voiceName);
+  } catch (error) {
+    if (!isTemporary(error)) throw error;
+    logger.debug(`OpenAI TTS: trying once more after ${String(error)}`);
+  }
+  await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+  return speakOnce(text, voiceName);
 };

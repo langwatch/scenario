@@ -38,7 +38,7 @@ OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 #: The vendor's default, used when ``ELEVENLABS_BASE_URL`` is unset.
 ELEVENLABS_DEFAULT_BASE_URL = "https://api.elevenlabs.io"
 
-#: The Realtime socket, always dialled at the vendor.
+#: The Realtime socket, dialled at the vendor unless ``OPENAI_REALTIME_URL`` is set.
 REALTIME_URL_TEMPLATE = "wss://api.openai.com/v1/realtime?model={model}"
 
 REALTIME_MINT_PATH = "/realtime/client_secrets"
@@ -81,7 +81,14 @@ class VoiceGatewayMintError(RuntimeError):
     Distinct from an absent route on purpose. An absence may be dialled
     around; a refusal may not, because dialling the vendor with a direct
     provider key would run exactly the call the gateway declined to bill.
+
+    ``status`` is the HTTP status of the refusal, or ``None`` when the
+    endpoint answered with something that is not a session.
     """
+
+    def __init__(self, message: str, status: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -122,6 +129,15 @@ class MintResult:
     credential: str = ""
     session_id: str = ""
     status: int = 0
+
+
+def resolve_realtime_url(model: str) -> str:
+    """The Realtime WebSocket address, from ``OPENAI_REALTIME_URL`` or the vendor.
+
+    ``{model}`` in the variable is replaced with the model.
+    """
+    template = os.environ.get("OPENAI_REALTIME_URL") or REALTIME_URL_TEMPLATE
+    return template.replace("{model}", model)
 
 
 def resolve_realtime_mint_endpoint(
@@ -494,7 +510,8 @@ def _raise_if_refused(response: httpx.Response, base_url: str, what: str) -> Non
     raise VoiceGatewayMintError(
         f"{what} refused with HTTP {response.status_code}: the gateway at "
         f"{base_url} refused the mint, so this session must not fall back to "
-        f"a direct provider key. {detail}"
+        f"a direct provider key. {detail}",
+        status=response.status_code,
     )
 
 

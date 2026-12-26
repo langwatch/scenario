@@ -39,12 +39,12 @@ from ..adapter import VoiceAgentAdapter
 from ..audio_chunk import AudioChunk
 from ..broker import (
     REALTIME_MINT_PATH,
-    REALTIME_URL_TEMPLATE,
     RealtimeMintEndpoint,
     accumulate_realtime_usage,
     mint_openai_realtime_session,
     report_openai_realtime_usage,
     resolve_realtime_mint_endpoint,
+    resolve_realtime_url,
     warn_direct_dial_fallback,
     zero_realtime_usage,
 )
@@ -228,7 +228,7 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
 
     @property
     def url(self) -> str:
-        return REALTIME_URL_TEMPLATE.format(model=self.model)
+        return resolve_realtime_url(self.model)
 
     @property
     def brokered(self) -> bool:

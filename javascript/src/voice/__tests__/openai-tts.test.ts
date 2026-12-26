@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 
 import { clearTtsCache, synthesize } from "../tts";
-import { saidTheText } from "../tts/openai-tts";
 
 const TEXT = "What are your support hours?";
 const USAGE = { input_tokens: 12, output_tokens: 34 };
@@ -40,6 +39,10 @@ let answers: number;
 let received: Event[];
 let dials: { path?: string; auth?: string }[];
 let requests: { path?: string; body: unknown }[];
+/** Statuses the mint refuses with before it answers. */
+let refusals: number[];
+/** How many sockets close before the line is spoken. */
+let drops: number;
 
 const portOf = (server: { address(): unknown }) =>
   (server.address() as AddressInfo).port;
@@ -50,11 +53,15 @@ beforeEach(async () => {
   received = [];
   dials = [];
   requests = [];
+  refusals = [];
+  drops = 0;
   http = createServer((request, response) => {
     let body = "";
     request.on("data", (part) => (body += part));
     request.on("end", () => {
       requests.push({ path: request.url, body: JSON.parse(body) });
+      const minting = request.url?.endsWith("/client_secrets");
+      response.statusCode = (minting && refusals.shift()) || 200;
       response.setHeader("x-langwatch-session-id", "session-1");
       response.end(JSON.stringify({ value: "ek_test" }));
     });
@@ -66,6 +73,7 @@ beforeEach(async () => {
       const message = JSON.parse(raw.toString()) as Event;
       received.push(message);
       if (message.type !== "response.create") return;
+      if (drops-- > 0) return socket.close();
       const events =
         answers-- > 0 ? [audio(9, 9), said(ANSWER), done()] : script;
       for (const event of events) socket.send(JSON.stringify(event));
@@ -78,6 +86,7 @@ beforeEach(async () => {
     new Promise<void>((resolve) => sockets.once("listening", resolve)),
   ]);
   vi.stubEnv("OPENAI_API_KEY", "vk-test");
+  vi.stubEnv("OPENAI_REALTIME_API_KEY", undefined);
   vi.stubEnv("OPENAI_BASE_URL", `http://127.0.0.1:${portOf(http)}/v1`);
   vi.stubEnv(
     "OPENAI_REALTIME_URL",
@@ -186,7 +195,6 @@ describe("OpenAI TTS", () => {
       /incomplete.*content_filter/,
     ],
     ["no audio", [done()], /no audio/],
-    ["a closed socket", [audio(1, 2)], /socket closed/],
   ])("throws on %s, and closes the session", async (_case, events, message) => {
     script = events;
 
@@ -213,6 +221,56 @@ describe("OpenAI TTS", () => {
     });
   });
 
+  it.each<[string, () => void]>([
+    ["a dropped socket", () => (drops = 1)],
+    ["a rate limited mint", () => (refusals = [429])],
+    ["a mint that is down", () => (refusals = [503])],
+  ])("tries once more after %s", async (_case, breakOnce) => {
+    breakOnce();
+    script = [audio(1, 2), said(TEXT), done()];
+
+    const chunk = await synthesize(TEXT, "openai/marin");
+
+    expect([...chunk.data]).toEqual([1, 2]);
+  });
+
+  it.each<[string, () => void, RegExp]>([
+    ["the socket drops twice", () => (drops = 2), /socket closed/],
+    ["the key is refused", () => (refusals = [401]), /HTTP 401/],
+  ])("throws when %s", async (_case, breakIt, message) => {
+    breakIt();
+
+    await expect(synthesize(TEXT, "openai/marin")).rejects.toThrow(message);
+  });
+
+  it("does not send another server's key to OpenAI", async () => {
+    refusals = [404];
+
+    await expect(synthesize(TEXT, "openai/marin")).rejects.toThrow(
+      /client_secrets does not exist.*OPENAI_REALTIME_API_KEY/,
+    );
+
+    expect(dials).toEqual([]);
+  });
+
+  it("dials with OPENAI_REALTIME_API_KEY when the server has no mint", async () => {
+    refusals = [404];
+    vi.stubEnv("OPENAI_REALTIME_API_KEY", "sk-openai");
+    script = [audio(1, 2), said(TEXT), done()];
+
+    await synthesize(TEXT, "openai/marin");
+
+    expect(dials.map((dial) => dial.auth)).toEqual(["Bearer sk-openai"]);
+  });
+
+  it("names the missing key", async () => {
+    vi.stubEnv("OPENAI_API_KEY", undefined);
+
+    await expect(synthesize(TEXT, "openai/marin")).rejects.toThrow(
+      /Set OPENAI_API_KEY/,
+    );
+  });
+
   it("checks every part the model said", async () => {
     script = [audio(1, 2), said(ANSWER), said(TEXT), done()];
 
@@ -231,26 +289,5 @@ describe("OpenAI TTS", () => {
     expect(
       received.filter((event) => event.type === "response.create"),
     ).toHaveLength(3);
-  });
-});
-
-describe("saidTheText", () => {
-  it.each([
-    ["Hello, world!", "hello world", true],
-    ["OK, thanks.", "Okay, thanks.", true],
-    ["Qual é o horário?", "Qual é o horário", true],
-    ["営業時間は何時ですか", "営業時間は何時ですか。", true],
-    ["[laughs] No way.", "No way.", true],
-    ["My order is AC-42, please.", "My order is A C forty-two, please.", true],
-    ["48213", "four eight two one three", true],
-    ["...", "", true],
-    ["What are your hours?", "Sure, I can help with that.", false],
-    ["Can you help me reset it?", "Sure, I can help you reset it.", false],
-    ["What is 12 times 12?", "One hundred forty-four.", false],
-    ["48213", "Sorry, I cannot help", false],
-    ["48213", "Okay, let me share that. Four eight two one three.", false],
-    ["Hello", "", false],
-  ])("%s / %s", (text, spoken, read) => {
-    expect(saidTheText(text, spoken)).toBe(read);
   });
 });
