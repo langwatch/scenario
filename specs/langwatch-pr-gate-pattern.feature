@@ -75,12 +75,12 @@ Feature: Adopt langwatch/langwatch PR gate pattern
 
   @integration
   Scenario: A signed CVE Monitor dependency-only PR is approved without the LLM
-    Given a PR by laze-agents[bot] from the same repository
-    And its body has a `cve-monitor-signature:` line that verifies over "<owner/repo>#<pr>:<head sha>" with `.github/cve-monitor-pr-signing.pub.pem` from the base branch
-    And every changed line only moves the version of an existing dependency, within its major, with lockfile sources on the registries only
-    When the `cve-monitor-deps` job runs on base-branch code with the diff read through the API
+    Given a PR by laze-agents[bot] from the same repository into the default branch
+    And its body has a `cve-monitor-signature:` line that verifies over "<owner/repo>#<pr>:<head sha>" with `.github/cve-monitor-pr-signing.pub.pem` from the default branch
+    And every change only moves the version of an existing dependency or pins one the lockfile already has, within its major or out of 0.x, with lockfile sources on the registries only and every new version at least 7 days old
+    When the `cve-monitor-deps` job runs on default-branch code with the diff read through the API
     Then the bot APPROVEs the head sha and the LLM evaluation is skipped
-    But when any of those rules fails, it comments the failed rule, approves nothing, and the LLM evaluation runs as before
+    But when any of those rules fails, it comments the failed rule, approves nothing, and the LLM evaluation runs, which never approves a laze-agents[bot] PR
 
   @integration
   Scenario: Bot no-ops when it has already approved the current head_sha
@@ -104,10 +104,10 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     And the firefighting job has no `needs:` dependency on the `evaluate` job
 
   @unit
-  Scenario: Evaluate job checks out the base SHA, not the PR head
+  Scenario: Evaluate job checks out the default branch, not the PR head
     Given the `evaluate` job in `pr-auto-approve.yml`
     When the checkout step is inspected
-    Then it uses `ref: ${{ github.event.pull_request.base.sha }}`
+    Then it uses `ref: refs/heads/${{ github.event.repository.default_branch }}`
     And it does not check out the PR head SHA
 
   @unit
