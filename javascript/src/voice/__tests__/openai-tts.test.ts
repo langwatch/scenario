@@ -247,7 +247,7 @@ describe("OpenAI TTS", () => {
     refusals = [404];
 
     await expect(synthesize(TEXT, "openai/marin")).rejects.toThrow(
-      /client_secrets does not exist.*OPENAI_REALTIME_API_KEY/,
+      /client_secrets does not exist at [\w.]+, .*OPENAI_REALTIME_API_KEY/,
     );
 
     expect(dials).toEqual([]);

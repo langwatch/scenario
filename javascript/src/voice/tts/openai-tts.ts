@@ -29,6 +29,7 @@ import {
   RealtimeMintRefusedError,
   accumulateRealtimeUsage,
   acquireRealtimeSocketKey,
+  hostLabel,
   reportOpenAIRealtimeUsage,
   resolveRealtimeMintEndpoint,
   zeroRealtimeUsage,
@@ -240,8 +241,8 @@ const speakOnce: TTSCallable = async (text, voiceName) => {
     {
       model: OPENAI_TTS_MODEL,
       noCredentialMessage: ownServer
-        ? `OpenAI TTS: ${endpoint.baseUrl}/realtime/client_secrets does not ` +
-          "exist, and OPENAI_API_KEY belongs to that server. Set " +
+        ? `OpenAI TTS: /realtime/client_secrets does not exist at ` +
+          `${hostLabel(endpoint.baseUrl)}, and OPENAI_API_KEY belongs to that server. Set ` +
           "OPENAI_REALTIME_API_KEY to an OpenAI key to speak at OpenAI " +
           "directly, or use a voice of another provider."
         : "OpenAI TTS: no API key. Set OPENAI_API_KEY.",

@@ -35,6 +35,7 @@ from .broker import (
     REALTIME_MINT_PATH,
     VoiceGatewayMintError,
     accumulate_realtime_usage,
+    host_label,
     mint_openai_realtime_session,
     openai_host,
     report_openai_realtime_usage,
@@ -110,8 +111,9 @@ async def _speak_once(text: str, voice: str) -> bytes:
             session_id = minted.session_id
         elif openai_host(endpoint.base_url) is None and not realtime_key:
             raise RuntimeError(
-                f"OpenAI TTS: {endpoint.base_url}{REALTIME_MINT_PATH} does not "
-                "exist, and OPENAI_API_KEY belongs to that server. Set "
+                f"OpenAI TTS: {REALTIME_MINT_PATH} does not exist at "
+                f"{host_label(endpoint.base_url)}, and OPENAI_API_KEY belongs to that "
+                "server. Set "
                 "OPENAI_REALTIME_API_KEY to an OpenAI key to speak at OpenAI "
                 "directly, or use a voice of another provider."
             )

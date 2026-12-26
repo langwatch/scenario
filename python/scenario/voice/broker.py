@@ -140,6 +140,11 @@ def _host_name(base_url: str) -> str:
         return ""
 
 
+def host_label(base_url: str) -> str:
+    """How messages name a base URL. The rest of it may hold a password."""
+    return _host_name(base_url) or "the host of the configured base URL"
+
+
 def openai_host(base_url: str) -> Optional[str]:
     """The host of an OpenAI base URL, regional ones included, else ``None``."""
     host = _host_name(base_url)
@@ -495,10 +500,11 @@ def warn_direct_dial_fallback(
     an adapter reads several in order and naming a fixed one sends the reader
     to a variable that is not set.
     """
+    host = host_label(base_url)
     message = (
-        f"voice mint route not found at {base_url}{mint_path}; dialling the "
+        f"voice mint route {mint_path} not found at {host}; dialling the "
         f"vendor directly with {credential_source}. This session is not "
-        f"billed or budgeted by the gateway at {base_url}."
+        f"billed or budgeted by the gateway at {host}."
     )
     logger.warning(message)
     # stacklevel=2 puts the warning on the adapter's connect(), which is the
@@ -544,7 +550,7 @@ def _raise_if_refused(response: httpx.Response, base_url: str, what: str) -> Non
     detail = response.text[:500]
     raise VoiceGatewayMintError(
         f"{what} refused with HTTP {response.status_code}: the gateway at "
-        f"{base_url} refused the mint, so this session must not fall back to "
+        f"{host_label(base_url)} refused the mint, so this session must not fall back to "
         f"a direct provider key. {detail}",
         status=response.status_code,
     )

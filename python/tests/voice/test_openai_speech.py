@@ -314,7 +314,7 @@ async def test_names_the_cause_when_the_server_goes_silent(
 async def test_does_not_send_another_servers_key_to_openai(server: RealtimeServer):
     server.refusals = [404]
 
-    with pytest.raises(RuntimeError, match="does not exist.*OPENAI_REALTIME_API_KEY"):
+    with pytest.raises(RuntimeError, match=r"does not exist at [\w.]+, .*OPENAI_REALTIME_API_KEY"):
         await synthesize(TEXT, "openai/marin")
 
     assert server.dials == []

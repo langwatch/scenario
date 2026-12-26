@@ -9,7 +9,7 @@
  * the socket is not always dialled at OpenAI directly: a proxy in front of it,
  * or a loopback server in a test, both need a different address.
  */
-import { OPENAI_DEFAULT_BASE_URL } from "./broker";
+import { OPENAI_DEFAULT_BASE_URL, hostName } from "./broker";
 import { Logger } from "../utils/logger";
 
 const logger = Logger.create("OpenAIRealtime");
@@ -17,9 +17,6 @@ const logger = Logger.create("OpenAIRealtime");
 const VENDOR_HOST = "api.openai.com";
 
 const warnedBaseUrls = new Set<string>();
-
-const hostName = (baseUrl: string) =>
-  URL.canParse(baseUrl) ? new URL(baseUrl).hostname : "";
 
 /** The host of an OpenAI base URL, regional ones included, or null for any other server. */
 export function openAIHost(baseUrl: string): string | null {

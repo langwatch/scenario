@@ -581,6 +581,22 @@ class TestReportOpenAIRealtimeUsage:
         assert 0 < USAGE_REPORT_TIMEOUT_S <= 10
 
 
+class TestMessagesNameOnlyTheHost:
+    @pytest.mark.asyncio
+    async def test_a_refused_mint(self):
+        transport, _ = recording_transport(lambda _r: json_response(402, {}))
+        endpoint = RealtimeMintEndpoint(
+            base_url="https://user:secret@gateway.example/v1", api_key="vk-lw-test"
+        )
+
+        with pytest.raises(VoiceGatewayMintError, match="gateway at gateway.example") as error:
+            await mint_openai_realtime_session(
+                endpoint, "gpt-realtime", transport=transport
+            )
+
+        assert "user:" not in str(error.value)
+
+
 class TestWarnDirectDialFallback:
     def test_the_fallback_is_loud(self):
         # A silent fall back to a direct key looks exactly like a successful
@@ -588,12 +604,13 @@ class TestWarnDirectDialFallback:
         # proved nothing would read as a run that proved everything.
         with pytest.warns(VoiceGatewayFallbackWarning) as record:
             warn_direct_dial_fallback(
-                "https://gateway.example/v1",
+                "https://user:secret@gateway.example/v1",
                 REALTIME_MINT_PATH,
                 "OPENAI_API_KEY",
             )
 
         message = str(record[0].message)
-        assert "https://gateway.example/v1/realtime/client_secrets" in message
+        assert "/realtime/client_secrets not found at gateway.example;" in message
+        assert "secret@" not in message
         assert "OPENAI_API_KEY" in message
         assert "not billed" in message

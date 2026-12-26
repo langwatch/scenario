@@ -153,6 +153,14 @@ export function resolveRealtimeMintEndpoint(
   return { baseUrl: baseUrl.replace(/\/+$/, ""), apiKey };
 }
 
+/** The host of a base URL, or an empty string when it is not a URL. */
+export const hostName = (baseUrl: string) =>
+  URL.canParse(baseUrl) ? new URL(baseUrl).hostname : "";
+
+/** How messages name a base URL. The rest of it may hold a password. */
+export const hostLabel = (baseUrl: string) =>
+  hostName(baseUrl) || "the host of the configured base URL";
+
 /** The endpoint has a mint route and refused to mint. */
 export class RealtimeMintRefusedError extends Error {
   constructor(
@@ -213,7 +221,7 @@ export async function mintOpenAIRealtimeSession(
     // session cap or the missing provider far more precisely than a status.
     throw new RealtimeMintRefusedError(
       `realtime mint refused with HTTP ${response.status}: the gateway at ` +
-        `${endpoint.baseUrl} refused the mint, so this session must not fall ` +
+        `${hostLabel(endpoint.baseUrl)} refused the mint, so this session must not fall ` +
         `back to a direct provider key. ${text.slice(0, 500)}`,
       response.status,
     );
@@ -369,10 +377,11 @@ export function warnDirectDialFallback(
   baseUrl: string,
   credentialSource: string,
 ): void {
+  const host = hostLabel(baseUrl);
   logger.warn(
-    `realtime mint route not found at ${baseUrl}${MINT_PATH}; dialing the ` +
+    `realtime mint route ${MINT_PATH} not found at ${host}; dialing the ` +
       `vendor directly with ${credentialSource}. This session is not ` +
-      `billed or budgeted by the gateway at ${baseUrl}.`,
+      `billed or budgeted by the gateway at ${host}.`,
   );
 }
 
