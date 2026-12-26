@@ -33,13 +33,6 @@ type(scope): description
 - **Release Type**: `node`
 - **Tag Pattern**: `javascript/v{version}`
 
-### eve Add-on (`javascript/packages/eve/`)
-
-- **Package**: `@langwatch/eve`
-- **Release Type**: `node`
-- **Tag Pattern**: `eve/v{version}`
-- **Order**: when both have a release PR open, release `@langwatch/scenario` first. The add-on depends on the Scenario version in its commit, and `eve-publish` stops when that version is not released.
-
 ### Python Package (`python/`)
 
 - **Package**: `langwatch-scenario`
