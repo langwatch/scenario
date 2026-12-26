@@ -27,6 +27,7 @@ import scenario, {
 } from "@langwatch/scenario";
 import { expect } from "vitest";
 
+import { failWithFirstError } from "./helpers/fail-with-first-error";
 import { saveDemoRecording } from "./helpers/save-demo-recording";
 
 const { OPENAI_REALTIME_MODEL } = voice;
@@ -83,7 +84,8 @@ describeFeature(
 
     Bind(
       "Demo — same scenario.run() entrypoint for voice and text",
-      ({ Given, When, Then, And }) => {
+      (steps) => {
+        const { Given, When, Then, And } = failWithFirstError(steps);
         let textResult: ScenarioResult | null = null;
         let voiceResult: ScenarioResult | null = null;
 

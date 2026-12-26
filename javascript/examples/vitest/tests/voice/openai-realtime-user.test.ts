@@ -29,6 +29,7 @@ import { loadFeature, describeFeature } from "@amiceli/vitest-cucumber";
 import { AgentRole, voice } from "@langwatch/scenario";
 import { expect } from "vitest";
 
+import { failWithFirstError } from "./helpers/fail-with-first-error";
 import { saveDemoRecording } from "./helpers/save-demo-recording";
 
 const { AudioChunk, OPENAI_REALTIME_MODEL, OpenAIRealtimeAgentAdapter, VoiceRecordingRuntime } =
@@ -57,7 +58,8 @@ describeFeature(
 
     Bind(
       "Demo — OpenAI Realtime as the user simulator",
-      ({ Given, When, Then, And }) => {
+      (steps) => {
+        const { Given, When, Then, And } = failWithFirstError(steps);
         // Only the captured chunk crosses steps (When → Then).
         let firstChunk: voice.AudioChunk | null = null;
         let recordingDir: string | null = null;

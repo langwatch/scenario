@@ -33,6 +33,8 @@ import { loadFeature, describeFeature } from "@amiceli/vitest-cucumber";
 import { userSimulatorAgent, voice } from "@langwatch/scenario";
 import { expect } from "vitest";
 
+import { failWithFirstError } from "./helpers/fail-with-first-error";
+
 const { createAudioMessage, prepareJudgeInput, OpenAISTTProvider } = voice;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -84,7 +86,8 @@ describeFeature(
 
     Bind(
       "Round-trip audio fidelity gate — utterance survives TTS → bus → STT",
-      ({ Given, When, Then }) => {
+      (steps) => {
+        const { Given, When, Then } = failWithFirstError(steps);
         // Only the COMPUTED far-side transcript crosses steps (When → Then),
         // matching the working gemini-live demo pattern. The simulator + STT
         // provider are constructed inside `When` so the round-trip never

@@ -23,6 +23,7 @@ import { loadFeature, describeFeature } from "@amiceli/vitest-cucumber";
 import scenario, { AgentRole, voice, type ScenarioResult } from "@langwatch/scenario";
 import { expect } from "vitest";
 
+import { failWithFirstError } from "./helpers/fail-with-first-error";
 import { saveDemoRecording } from "./helpers/save-demo-recording";
 
 const { OPENAI_REALTIME_MODEL } = voice;
@@ -50,7 +51,8 @@ describeFeature(
 
     Bind(
       "Demo — recording and playback",
-      ({ Given, When, Then, And }) => {
+      (steps) => {
+        const { Given, When, Then, And } = failWithFirstError(steps);
         let result: ScenarioResult | null = null;
         let wavBytes = 0;
         let mp3Bytes = 0;
