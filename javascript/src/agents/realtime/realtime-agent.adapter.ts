@@ -376,7 +376,10 @@ export class RealtimeAgentAdapter extends AgentAdapter {
       this.mintModel(connectModel),
       mint ? mint.baseUrl : undefined,
     );
-    return url.startsWith("wss://api.openai.com/") ? {} : { url };
+    const isDefault =
+      !process.env.OPENAI_REALTIME_URL &&
+      url.startsWith("wss://api.openai.com/");
+    return isDefault ? {} : { url };
   }
 
   /**

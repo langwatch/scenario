@@ -133,12 +133,16 @@ class MintResult:
 _warned_base_urls: set[str] = set()
 
 
+def _host_name(base_url: str) -> str:
+    try:
+        return urlparse(base_url).hostname or ""
+    except ValueError:
+        return ""
+
+
 def openai_host(base_url: str) -> Optional[str]:
     """The host of an OpenAI base URL, regional ones included, else ``None``."""
-    try:
-        host = urlparse(base_url).hostname or ""
-    except ValueError:
-        return None
+    host = _host_name(base_url)
     return host if host == OPENAI_HOST or host.endswith(f".{OPENAI_HOST}") else None
 
 
@@ -163,10 +167,10 @@ def resolve_realtime_url(model: str, mint_base_url: Optional[str] = None) -> str
     if host is None and base_url not in _warned_base_urls:
         _warned_base_urls.add(base_url)
         logger.warning(
-            "Realtime text and audio go to %s, not through %s. "
+            "Realtime text and audio go to %s, not through %s in OPENAI_BASE_URL. "
             "Set OPENAI_REALTIME_URL to send them elsewhere.",
             OPENAI_HOST,
-            base_url,
+            _host_name(base_url) or "the host",
         )
     return f"wss://{host or OPENAI_HOST}/v1/realtime?model={model}"
 

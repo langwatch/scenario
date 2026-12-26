@@ -40,16 +40,18 @@ describe("resolveRealtimeUrl", () => {
   });
 
   it("warns once that audio does not go through a gateway", () => {
+    vi.stubEnv("LOG_LEVEL", "warn");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    vi.stubEnv("OPENAI_BASE_URL", "https://warned-once.example/v1");
+    vi.stubEnv("OPENAI_BASE_URL", "https://user:secret@warned-once.example/v1");
 
     resolveRealtimeUrl(null, "m");
     resolveRealtimeUrl(null, "m");
 
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(
-      expect.stringMatching(/api\.openai\.com.*OPENAI_REALTIME_URL/),
+      expect.stringMatching(/not through warned-once\.example.*OPENAI_REALTIME_URL/),
     );
+    expect(String(warn.mock.calls[0])).not.toContain("secret");
   });
 
   it("follows the adapter's own mint endpoint", () => {

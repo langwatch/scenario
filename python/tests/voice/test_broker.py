@@ -168,13 +168,14 @@ class TestResolveRealtimeUrl:
     def test_warns_once_that_audio_does_not_go_through_a_gateway(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ):
-        monkeypatch.setenv("OPENAI_BASE_URL", "https://warned-once.example/v1")
+        monkeypatch.setenv("OPENAI_BASE_URL", "https://user:secret@warned-once.example/v1")
 
         with caplog.at_level(logging.WARNING, "scenario.voice.broker"):
             resolve_realtime_url("m")
             resolve_realtime_url("m")
 
-        assert caplog.text.count("not through https://warned-once.example/v1") == 1
+        assert caplog.text.count("not through warned-once.example") == 1
+        assert "secret" not in caplog.text
 
 
 class TestNormalizeElevenLabsBaseUrl:

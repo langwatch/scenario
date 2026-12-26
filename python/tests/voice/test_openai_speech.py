@@ -59,6 +59,13 @@ class RealtimeServer:
         self.refusals: List[int] = []
         #: How many sockets close before the line is spoken.
         self.drops = 0
+        #: Statuses the socket upgrade refuses with before it answers.
+        self.upgrades: List[int] = []
+
+    def upgrade(self, connection: Any, _request: Any) -> Any:
+        if self.upgrades:
+            return connection.respond(self.upgrades.pop(0), "")
+        return None
 
     async def handle(self, ws: Any) -> None:
         self.dials.append(
@@ -112,7 +119,9 @@ async def server(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[RealtimeServe
     monkeypatch.setattr(_openai_speech, "_warned_voices", set())
     monkeypatch.setattr(_openai_speech, "RETRY_DELAY_S", 0)
     tts_module.clear_cache()
-    async with websockets.serve(realtime.handle, "127.0.0.1", 0) as listening:
+    async with websockets.serve(
+        realtime.handle, "127.0.0.1", 0, process_request=realtime.upgrade
+    ) as listening:
         port = listening.sockets[0].getsockname()[1]
         monkeypatch.setenv(
             "OPENAI_REALTIME_URL",
@@ -254,14 +263,14 @@ async def test_raises_when_the_model_keeps_answering_the_text(server: RealtimeSe
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("drops", "refusals"),
-    [(1, []), (0, [429]), (0, [503])],
-    ids=["dropped socket", "rate limited mint", "mint that is down"],
+    ("drops", "refusals", "upgrades"),
+    [(1, [], []), (0, [429], []), (0, [503], []), (0, [], [503])],
+    ids=["dropped socket", "rate limited mint", "mint that is down", "refused socket"],
 )
 async def test_tries_once_more_after_a_temporary_error(
-    server: RealtimeServer, drops: int, refusals: List[int]
+    server: RealtimeServer, drops: int, refusals: List[int], upgrades: List[int]
 ):
-    server.drops, server.refusals = drops, refusals
+    server.drops, server.refusals, server.upgrades = drops, refusals, upgrades
     server.script = [_audio(b"\x01\x02"), _said(TEXT), _done()]
 
     chunk = await synthesize(TEXT, "openai/marin")

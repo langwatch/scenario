@@ -18,10 +18,12 @@ const VENDOR_HOST = "api.openai.com";
 
 const warnedBaseUrls = new Set<string>();
 
+const hostName = (baseUrl: string) =>
+  URL.canParse(baseUrl) ? new URL(baseUrl).hostname : "";
+
 /** The host of an OpenAI base URL, regional ones included, or null for any other server. */
 export function openAIHost(baseUrl: string): string | null {
-  if (!URL.canParse(baseUrl)) return null;
-  const { hostname } = new URL(baseUrl);
+  const hostname = hostName(baseUrl);
   return hostname === VENDOR_HOST || hostname.endsWith(`.${VENDOR_HOST}`)
     ? hostname
     : null;
@@ -45,7 +47,8 @@ export function resolveRealtimeUrl(
   if (!host && !warnedBaseUrls.has(baseUrl)) {
     warnedBaseUrls.add(baseUrl);
     logger.warn(
-      `Realtime text and audio go to ${VENDOR_HOST}, not through ${baseUrl}. ` +
+      `Realtime text and audio go to ${VENDOR_HOST}, not through ` +
+        `${hostName(baseUrl) || "the host"} in OPENAI_BASE_URL. ` +
         "Set OPENAI_REALTIME_URL to send them elsewhere.",
     );
   }

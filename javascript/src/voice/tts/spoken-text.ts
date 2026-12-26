@@ -3,7 +3,7 @@
  *
  * Compares the text with the transcript word by word. Case, punctuation and
  * stage directions such as `[laughs]` do not count, numbers are equal as digits
- * and as English words, and a word equals its abbreviation.
+ * and as English words, and common abbreviations equal the full word.
  */
 
 /** One word in this many may differ. Shorter lines must match completely. */
@@ -13,15 +13,49 @@ const SMALL =
   "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(
     " ",
   );
+const ORDINALS =
+  "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split(
+    " ",
+  );
 const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
 const VALUES = new Map<string, number>([
   ...SMALL.map((word, value): [string, number] => [word, value]),
+  ...ORDINALS.map((word, index): [string, number] => [word, index + 1]),
   ...TENS.map((word, index): [string, number] => [word, 20 + 10 * index]),
+  ["thirtieth", 30],
 ]);
 const SCALES = new Map([
   ["hundred", 100],
   ["thousand", 1000],
   ["million", 1_000_000],
+]);
+const FULL_WORDS = new Map([
+  ["ok", "okay"],
+  ["pls", "please"],
+  ["plz", "please"],
+  ["thx", "thanks"],
+  ["u", "you"],
+  ["cannot", "cant"],
+  ["mr", "mister"],
+  ["mrs", "missus"],
+  ["dr", "doctor"],
+  ["st", "street"],
+  ["ave", "avenue"],
+  ["ext", "extension"],
+  ["etc", "etcetera"],
+  ["vs", "versus"],
+  ["km", "kilometers"],
+  ["kilometer", "kilometers"],
+  ["kms", "kilometers"],
+  ["cm", "centimeters"],
+  ["centimeter", "centimeters"],
+  ["kg", "kilograms"],
+  ["kilogram", "kilograms"],
+  ["kgs", "kilograms"],
+  ["lb", "pounds"],
+  ["lbs", "pounds"],
+  ["mins", "minutes"],
+  ["min", "minutes"],
 ]);
 /** Words that belong to the number before them. */
 const JOINERS = new Set(
@@ -70,7 +104,7 @@ class SpokenNumber {
     } else if (factor === 100) {
       this.rest *= factor;
     } else {
-      this.thousands = (this.thousands + this.rest) * factor;
+      this.thousands += this.rest * factor;
       this.rest = 0;
     }
   }
@@ -123,9 +157,9 @@ function toWords(text: string): string[] {
       spelling = false;
     }
     // "A C" and "AC" are the same word.
-    const letter = /^[a-z]$/.test(token);
+    const letter = /^[a-z]$/.test(token) && !FULL_WORDS.has(token);
     if (letter && spelling) words.push(`${words.pop()}${token}`);
-    else words.push(token);
+    else words.push(FULL_WORDS.get(token) ?? token);
     spelling = letter;
   }
   if (number) {
@@ -135,29 +169,8 @@ function toWords(text: string): string[] {
   return words;
 }
 
-function isSubsequence(short: string, long: string): boolean {
-  let from = 0;
-  for (const char of short) {
-    const at = long.indexOf(char, from);
-    if (at === -1) return false;
-    from = at + char.length;
-  }
-  return true;
-}
-
-function alike(a = "", b = ""): boolean {
-  if (a === b) return true;
-  if (isNumber(a) && isNumber(b)) return false;
-  // An ordinal, or a number in another language.
-  if (isNumber(a) || isNumber(b)) return true;
-  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  // "can" and "can't" mean the opposite.
-  if (long === `${short}t` || long === `${short}nt`) return false;
-  return short[0] === long[0] && isSubsequence(short, long);
-}
-
 const countNegations = (words: string[]) =>
-  words.filter((word) => /^(?:no|not|never|cannot|.+nt)$/.test(word)).length;
+  words.filter((word) => /^(?:no|not|never|.+nt)$/.test(word)).length;
 
 /** How many words must be added, dropped or changed to get the other list. */
 function countDifferences(wanted: string[], said: string[]): number {
@@ -169,7 +182,7 @@ function countDifferences(wanted: string[], said: string[]): number {
       left,
       ...said.map((other, j) => {
         const above = row[j + 1] ?? 0;
-        const changed = diagonal + (alike(word, other) ? 0 : 1);
+        const changed = diagonal + (word === other ? 0 : 1);
         diagonal = above;
         left = Math.min(changed, above + 1, left + 1);
         return left;
@@ -186,11 +199,11 @@ export function saidTheText(text: string, spoken: string): boolean {
   if (wanted.length === 0) return true;
   if (said.length === 0) return false;
   if (wanted.join("") === said.join("")) return true;
-  if (wanted.length === 1 && isNumber(wanted[0] ?? "")) return false;
   return (
+    wanted.filter(isNumber).join(" ") === said.filter(isNumber).join(" ") &&
     countNegations(wanted) === countNegations(said) &&
-    alike(wanted[0], said[0]) &&
-    alike(wanted.at(-1), said.at(-1)) &&
+    wanted[0] === said[0] &&
+    wanted.at(-1) === said.at(-1) &&
     countDifferences(wanted, said) <=
       Math.floor(wanted.length / WORDS_PER_DIFFERENCE)
   );

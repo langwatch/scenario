@@ -54,9 +54,14 @@ describe("RealtimeAgentAdapter socket address", () => {
   });
 
   it("follows OPENAI_REALTIME_URL first", async () => {
-    vi.stubEnv("OPENAI_REALTIME_URL", "wss://proxy.example/rt");
+    for (const url of [
+      "wss://proxy.example/rt",
+      "wss://api.openai.com/v1/realtime?call_id=call_1",
+    ]) {
+      vi.stubEnv("OPENAI_REALTIME_URL", url);
 
-    expect(await connectUrl()).toBe("wss://proxy.example/rt");
+      expect(await connectUrl()).toBe(url);
+    }
   });
 
   it("keeps the address the caller chose", async () => {

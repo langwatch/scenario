@@ -83,11 +83,19 @@ async def speak(text: str, voice: str) -> bytes:
 
 
 def _is_temporary(error: Exception) -> bool:
+    import websockets
+
     if isinstance(error, VoiceGatewayMintError):
         return error.status is not None and (
             error.status == 429 or error.status >= 500
         )
-    return isinstance(error, (ConnectionError, httpx.TransportError))
+    if isinstance(error, websockets.InvalidStatus):
+        status = error.response.status_code
+        return status == 429 or status >= 500
+    return isinstance(
+        error,
+        (ConnectionError, websockets.ConnectionClosed, httpx.TransportError),
+    )
 
 
 async def _speak_once(text: str, voice: str) -> bytes:

@@ -3,7 +3,7 @@ Whether a spoken line is a reading of its text.
 
 Compares the text with the transcript word by word. Case, punctuation and stage
 directions such as ``[laughs]`` do not count, numbers are equal as digits and as
-English words, and a word equals its abbreviation.
+English words, and common abbreviations equal the full word.
 
 Port of ``javascript/src/voice/tts/spoken-text.ts``; the two SDKs keep the same
 semantics on purpose.
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 #: One word in this many may differ. Shorter lines must match completely.
 WORDS_PER_DIFFERENCE = 10
@@ -22,19 +22,54 @@ _SMALL = (
     "zero one two three four five six seven eight nine ten eleven twelve thirteen "
     "fourteen fifteen sixteen seventeen eighteen nineteen"
 ).split()
+_ORDINALS = (
+    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh "
+    "twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth "
+    "nineteenth twentieth"
+).split()
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 _VALUES = {
     **{word: value for value, word in enumerate(_SMALL)},
+    **{word: value for value, word in enumerate(_ORDINALS, start=1)},
     **{word: 20 + 10 * index for index, word in enumerate(_TENS)},
+    "thirtieth": 30,
 }
 _SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000}
+_FULL_WORDS: Dict[str, str] = {
+    "ok": "okay",
+    "pls": "please",
+    "plz": "please",
+    "thx": "thanks",
+    "u": "you",
+    "cannot": "cant",
+    "mr": "mister",
+    "mrs": "missus",
+    "dr": "doctor",
+    "st": "street",
+    "ave": "avenue",
+    "ext": "extension",
+    "etc": "etcetera",
+    "vs": "versus",
+    "km": "kilometers",
+    "kilometer": "kilometers",
+    "kms": "kilometers",
+    "cm": "centimeters",
+    "centimeter": "centimeters",
+    "kg": "kilograms",
+    "kilogram": "kilograms",
+    "kgs": "kilograms",
+    "lb": "pounds",
+    "lbs": "pounds",
+    "mins": "minutes",
+    "min": "minutes",
+}
 #: Words that belong to the number before them.
 _JOINERS = frozenset(
     "and point percent dollar dollars cent cents euro euros".split()
 )
 #: Thai, Lao, Japanese and Chinese put no spaces between words.
 _UNSPACED = "\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff"
-_NEGATION = re.compile(r"no|not|never|cannot|\w+nt")
+_NEGATION = re.compile(r"no|not|never|\w+nt")
 _TOKEN = re.compile(rf"\d+|[{_UNSPACED}]|[^\W\d_{_UNSPACED}]+")
 
 
@@ -69,7 +104,7 @@ class _Number:
         elif factor == 100:
             self._rest *= factor
         else:
-            self._thousands = (self._thousands + self._rest) * factor
+            self._thousands += self._rest * factor
             self._rest = 0
 
     def flush(self) -> None:
@@ -88,6 +123,7 @@ def _words(text: str) -> List[str]:
     words: List[str] = []
     number: Optional[_Number] = None
     spelling = False
+    token: str
     for token in _TOKEN.findall(text):
         if token.isdecimal() or token in _VALUES:
             number = number or _Number()
@@ -111,11 +147,11 @@ def _words(text: str) -> List[str]:
             words.append(number.digits)
             number, spelling = None, False
         # "A C" and "AC" are the same word.
-        letter = len(token) == 1 and token.isascii()
+        letter = len(token) == 1 and token.isascii() and token not in _FULL_WORDS
         if letter and spelling:
             words[-1] += token
         else:
-            words.append(token)
+            words.append(_FULL_WORDS.get(token, token))
         spelling = letter
     if number is not None:
         number.flush()
@@ -123,24 +159,8 @@ def _words(text: str) -> List[str]:
     return words
 
 
-def _is_subsequence(short: str, long: str) -> bool:
-    rest = iter(long)
-    return all(char in rest for char in short)
-
-
-def _alike(a: str, b: str) -> bool:
-    if a == b:
-        return True
-    if a.isdecimal() and b.isdecimal():
-        return False
-    if a.isdecimal() or b.isdecimal():
-        # An ordinal, or a number in another language.
-        return True
-    short, long = sorted((a, b), key=len)
-    if long in (f"{short}t", f"{short}nt"):
-        # "can" and "can't" mean the opposite.
-        return False
-    return short[0] == long[0] and _is_subsequence(short, long)
+def _numbers(words: List[str]) -> List[str]:
+    return [word for word in words if word.isdecimal()]
 
 
 def _count_negations(words: List[str]) -> int:
@@ -153,7 +173,7 @@ def _differences(wanted: List[str], said: List[str]) -> int:
     for i, word in enumerate(wanted, start=1):
         diagonal, row[0] = row[0], i
         for j, other in enumerate(said, start=1):
-            changed = diagonal + (0 if _alike(word, other) else 1)
+            changed = diagonal + (word != other)
             diagonal = row[j]
             row[j] = min(changed, row[j] + 1, row[j - 1] + 1)
     return row[-1]
@@ -168,11 +188,10 @@ def said_the_text(text: str, spoken: str) -> bool:
         return False
     if "".join(wanted) == "".join(said):
         return True
-    if len(wanted) == 1 and wanted[0].isdecimal():
-        return False
     return (
-        _count_negations(wanted) == _count_negations(said)
-        and _alike(wanted[0], said[0])
-        and _alike(wanted[-1], said[-1])
+        _numbers(wanted) == _numbers(said)
+        and _count_negations(wanted) == _count_negations(said)
+        and wanted[0] == said[0]
+        and wanted[-1] == said[-1]
         and _differences(wanted, said) <= len(wanted) // WORDS_PER_DIFFERENCE
     )

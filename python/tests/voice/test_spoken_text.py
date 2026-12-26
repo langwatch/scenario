@@ -28,7 +28,7 @@ from scenario.voice._spoken_text import said_the_text
         ("We had 2,027 calls.", "We had two thousand twenty-seven calls."),
         ("In 2027.", "In twenty twenty-seven."),
         ("100%", "A hundred percent."),
-        ("Ik kom om 3 uur.", "Ik kom om drie uur."),
+        ("We sold 1200000 units on the 21st.", "We sold one million two hundred thousand units on the twenty-first."),
         ("...", ""),
     ],
 )
@@ -52,6 +52,9 @@ def test_accepts_a_reading(text: str, spoken: str):
         ("48213", "Sorry, I cannot help"),
         ("48213", "Okay, let me share that. Four eight two one three."),
         ("Hello", ""),
+        ("Pay now.", "Play now."),
+        ("Order 48213 is ready.", "Order hello is ready."),
+        ("Please check order 100 before you send the package today.", "Please check order 10 before you send the package today."),
         ("48213", "482013"),
         ("100", "10"),
         ("48213", "Sorry."),
