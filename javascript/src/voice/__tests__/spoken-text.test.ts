@@ -42,6 +42,11 @@ describe("saidTheText", () => {
     ["48213", "Sorry, I cannot help"],
     ["48213", "Okay, let me share that. Four eight two one three."],
     ["Hello", ""],
+    ["48213", "482013"],
+    ["100", "10"],
+    ["48213", "Sorry."],
+    ["What is 12 times 12?", "What is 102 times 102?"],
+    ["Please do not cancel my account before you contact support.", "Please do cancel my account before you contact support."],
   ])("refuses %s read as %s", (text, spoken) => {
     expect(saidTheText(text, spoken)).toBe(false);
   });

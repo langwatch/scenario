@@ -34,6 +34,7 @@ _JOINERS = frozenset(
 )
 #: Thai, Lao, Japanese and Chinese put no spaces between words.
 _UNSPACED = "\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff"
+_NEGATION = re.compile(r"no|not|never|cannot|\w+nt")
 _TOKEN = re.compile(rf"\d+|[{_UNSPACED}]|[^\W\d_{_UNSPACED}]+")
 
 
@@ -81,7 +82,7 @@ def _words(text: str) -> List[str]:
     """Split into words. A number becomes one word of digits."""
     text = unicodedata.normalize("NFKC", re.sub(r"\[[^\]]*\]", " ", text)).lower()
     text = re.sub(r"['\u2019]", "", text)
-    text = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b", "", text)
+    text = re.sub(r"(?<=\d)(?:st|nd|rd|th|[.:]00)\b", "", text)
     text = re.sub(r"\ba (?=(?:hundred|thousand|million)\b)", "one ", text)
 
     words: List[str] = []
@@ -131,8 +132,7 @@ def _alike(a: str, b: str) -> bool:
     if a == b:
         return True
     if a.isdecimal() and b.isdecimal():
-        # "5" is also "5.00", and "20.05" is also "twenty oh five".
-        return a.replace("0", "") == b.replace("0", "")
+        return False
     if a.isdecimal() or b.isdecimal():
         # An ordinal, or a number in another language.
         return True
@@ -141,6 +141,10 @@ def _alike(a: str, b: str) -> bool:
         # "can" and "can't" mean the opposite.
         return False
     return short[0] == long[0] and _is_subsequence(short, long)
+
+
+def _count_negations(words: List[str]) -> int:
+    return sum(1 for word in words if _NEGATION.fullmatch(word))
 
 
 def _differences(wanted: List[str], said: List[str]) -> int:
@@ -164,8 +168,11 @@ def said_the_text(text: str, spoken: str) -> bool:
         return False
     if "".join(wanted) == "".join(said):
         return True
+    if len(wanted) == 1 and wanted[0].isdecimal():
+        return False
     return (
-        _alike(wanted[0], said[0])
+        _count_negations(wanted) == _count_negations(said)
+        and _alike(wanted[0], said[0])
         and _alike(wanted[-1], said[-1])
         and _differences(wanted, said) <= len(wanted) // WORDS_PER_DIFFERENCE
     )

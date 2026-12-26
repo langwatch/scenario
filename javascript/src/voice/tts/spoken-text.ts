@@ -89,7 +89,7 @@ function toWords(text: string): string[] {
     .normalize("NFKC")
     .toLowerCase()
     .replace(/['\u2019]/g, "")
-    .replace(/(?<=\d)(?:st|nd|rd|th)\b/g, "")
+    .replace(/(?<=\d)(?:st|nd|rd|th|[.:]00)\b/g, "")
     .replace(/\ba (?=(?:hundred|thousand|million)\b)/g, "one ");
 
   const words: string[] = [];
@@ -147,10 +147,7 @@ function isSubsequence(short: string, long: string): boolean {
 
 function alike(a = "", b = ""): boolean {
   if (a === b) return true;
-  if (isNumber(a) && isNumber(b)) {
-    // "5" is also "5.00", and "20.05" is also "twenty oh five".
-    return a.replaceAll("0", "") === b.replaceAll("0", "");
-  }
+  if (isNumber(a) && isNumber(b)) return false;
   // An ordinal, or a number in another language.
   if (isNumber(a) || isNumber(b)) return true;
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
@@ -158,6 +155,9 @@ function alike(a = "", b = ""): boolean {
   if (long === `${short}t` || long === `${short}nt`) return false;
   return short[0] === long[0] && isSubsequence(short, long);
 }
+
+const countNegations = (words: string[]) =>
+  words.filter((word) => /^(?:no|not|never|cannot|.+nt)$/.test(word)).length;
 
 /** How many words must be added, dropped or changed to get the other list. */
 function countDifferences(wanted: string[], said: string[]): number {
@@ -186,7 +186,9 @@ export function saidTheText(text: string, spoken: string): boolean {
   if (wanted.length === 0) return true;
   if (said.length === 0) return false;
   if (wanted.join("") === said.join("")) return true;
+  if (wanted.length === 1 && isNumber(wanted[0] ?? "")) return false;
   return (
+    countNegations(wanted) === countNegations(said) &&
     alike(wanted[0], said[0]) &&
     alike(wanted.at(-1), said.at(-1)) &&
     countDifferences(wanted, said) <=

@@ -52,6 +52,11 @@ def test_accepts_a_reading(text: str, spoken: str):
         ("48213", "Sorry, I cannot help"),
         ("48213", "Okay, let me share that. Four eight two one three."),
         ("Hello", ""),
+        ("48213", "482013"),
+        ("100", "10"),
+        ("48213", "Sorry."),
+        ("What is 12 times 12?", "What is 102 times 102?"),
+        ("Please do not cancel my account before you contact support.", "Please do cancel my account before you contact support."),
     ],
 )
 def test_refuses_anything_else(text: str, spoken: str):
