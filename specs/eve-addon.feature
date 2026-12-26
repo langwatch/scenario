@@ -17,12 +17,6 @@ Feature: LangWatch add-on for eve
       And the link of the results page is printed
 
     @unit
-    Scenario: A row links to its conversation
-      Given an eval with a simulated user whose conversation was sent to LangWatch
-      When the run completes
-      Then the row has the link of that conversation
-
-    @unit
     Scenario: Runs are tagged as coming from eve
       When an eval run is sent
       Then the run's target carries source "eve" and the Scenario version

@@ -4,7 +4,6 @@ import type { EvalReporter } from "eve/evals/reporters";
 import {
   CRITERION_MARK,
   resolveConnection,
-  RUN_MARK,
   shareOptions,
   SOURCE,
   VERSION,
@@ -77,8 +76,7 @@ async function sendRun(
   })) as { path: string; slug: string };
 
   const redact = options.redact ?? false;
-  const runUrl = `${endpoint}/${experiment.path.split("/")[1]}/agent-testing/results?drawer.open=scenarioRunDetail&drawer.scenarioRunId=`;
-  const rows = summary.results.map((result, index) => rowOf(result, index, { redact, runUrl }));
+  const rows = summary.results.map((result, index) => rowOf(result, index, redact));
   const evaluations = summary.results.map((result, index) => evaluationsOf(result, index, redact));
   const runId = `eve-${randomUUID()}`;
   const batches = Math.max(1, Math.ceil(rows.length / ROWS_PER_REQUEST));
@@ -113,13 +111,8 @@ async function sendRun(
   return `${endpoint}${experiment.path}?runId=${runId}`;
 }
 
-function rowOf(
-  result: EveEvalResult,
-  index: number,
-  { redact, runUrl }: { redact: boolean; runUrl: string },
-) {
+function rowOf(result: EveEvalResult, index: number, redact: boolean) {
   const input = redact ? undefined : firstUserMessage(result);
-  const runId = result.assertions.find(({ metadata }) => metadata?.[RUN_MARK])?.metadata?.[RUN_MARK];
   return {
     index,
     target_id: TARGET_ID,
@@ -127,7 +120,6 @@ function rowOf(
       eval: result.id,
       ...(result.attempt === undefined ? {} : { attempt: result.attempt }),
       ...(input === undefined ? {} : { input }),
-      ...(typeof runId === "string" ? { conversation: runUrl + runId } : {}),
     },
     ...(redact ? {} : { predicted: { output: result.result.reply ?? "" } }),
     cost: result.result.derived.usage?.costUsd,
