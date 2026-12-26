@@ -38,7 +38,7 @@ from scenario.types import AgentInput
 from scenario.voice import AudioChunk
 
 # A valid non-None voice id (same value the existing voice plumbing tests use).
-VOICE_ID = "openai/nova"
+VOICE_ID = "openai/marin"
 MODEL = "openai/gpt-4.1-mini"
 
 

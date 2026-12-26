@@ -53,7 +53,7 @@ from _recording_helper import save_demo_recording  # noqa: E402
 from scenario.config.voice_models import OPENAI_REALTIME_MODEL  # noqa: E402
 from scenario.types import AgentRole  # noqa: E402
 
-scenario.configure(default_model="openai/gpt-5-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 
 async def main() -> scenario.ScenarioResult:
@@ -70,7 +70,7 @@ async def main() -> scenario.ScenarioResult:
                 instructions="You are a helpful assistant. Keep responses brief.",
                 role=AgentRole.AGENT,
             ),
-            scenario.UserSimulatorAgent(voice="openai/nova"),
+            scenario.UserSimulatorAgent(voice="openai/marin"),
             scenario.JudgeAgent(
                 criteria=[
                     "The agent responded naturally to the greeting",

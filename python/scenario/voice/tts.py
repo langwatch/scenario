@@ -2,7 +2,7 @@
 Text-to-speech router and cache.
 
 The TTS side uses litellm-style ``provider/voice_name`` routing (e.g.
-``openai/nova``, ``elevenlabs/rachel``). Per the TTS cache key locked decision
+``openai/marin``, ``elevenlabs/rachel``). Per the TTS cache key locked decision
 the cache key is ``(text, voice)`` only; audio effects are applied AFTER a
 cache hit and are never baked into the cached audio.
 
@@ -23,7 +23,6 @@ import hashlib
 from collections import OrderedDict
 from typing import Awaitable, Callable, Dict, Tuple
 
-from ..config.voice_models import OPENAI_TTS_MODEL
 from .audio_chunk import AudioChunk, PCM16_SAMPLE_RATE
 
 
@@ -54,7 +53,7 @@ def register_tts_provider(prefix: str, synth: TTSCallable) -> None:
 def _split_voice(voice: str) -> Tuple[str, str]:
     if "/" not in voice:
         raise ValueError(
-            f"Voice string {voice!r} must be in 'provider/name' format, e.g. 'openai/nova'"
+            f"Voice string {voice!r} must be in 'provider/name' format, e.g. 'openai/marin'"
         )
     provider, name = voice.split("/", 1)
     return provider.lower(), name
@@ -64,28 +63,10 @@ def _split_voice(voice: str) -> Tuple[str, str]:
 
 
 async def _openai_tts(text: str, voice: str) -> bytes:
-    """Default OpenAI TTS provider. Uses OPENAI_TTS_MODEL for short clips.
+    """Default OpenAI TTS provider. Uses OPENAI_TTS_MODEL over the Realtime API."""
+    from ._openai_speech import speak
 
-    OpenAI's ``response_format="pcm"`` is documented as raw PCM16 @ 24kHz mono
-    — matching our internal AudioChunk. We validate the byte-length-is-even
-    invariant via ``AudioChunk.__post_init__`` when the result flows through
-    an AudioChunk; we also trim a trailing odd byte here so a single framing
-    glitch from the HTTP stream does not poison the cache.
-    """
-    from openai import AsyncOpenAI
-
-    client = AsyncOpenAI()
-    response = await client.audio.speech.create(
-        model=OPENAI_TTS_MODEL,
-        voice=voice,
-        input=text,
-        response_format="pcm",
-    )
-    data = await response.aread()
-    if len(data) % 2 == 1:
-        # PCM16 is 2 bytes/sample; an odd trailing byte cannot be played.
-        data = data[:-1]
-    return data
+    return await speak(text, voice)
 
 
 async def _elevenlabs_tts(text: str, voice: str) -> bytes:

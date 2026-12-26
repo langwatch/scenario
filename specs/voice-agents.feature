@@ -224,7 +224,7 @@ Feature: Voice agent testing in Scenario SDK
   @unit @ts-openai-realtime
   Scenario: OpenAIRealtimeAgentAdapter with role=AgentRole.USER acts as the user simulator
     # Source §7.2, L1164-1171 (CHOSEN alternative — NOT rejected)
-    Given an OpenAIRealtimeAgentAdapter configured with role=AgentRole.USER, voice "nova", instructions "simulate a confused elderly customer"
+    Given an OpenAIRealtimeAgentAdapter configured with role=AgentRole.USER, voice "marin", instructions "simulate a confused elderly customer"
     When the scenario runs
     Then the realtime model drives the user side of the conversation with natural prosody
     And text TTS is bypassed for the user simulator
@@ -291,17 +291,70 @@ Feature: Voice agent testing in Scenario SDK
   @unit @ts-simulator
   Scenario: UserSimulatorAgent with voice produces audio messages
     # Source §4.2, L252-256
-    Given UserSimulatorAgent(voice="openai/nova")
+    Given UserSimulatorAgent(voice="openai/marin")
     When the simulator produces a user turn
     Then the LLM generates text, TTS synthesizes audio, and an audio message is returned
 
   @unit
   Scenario: TTS voice string follows provider/voice_name format
     # Source §4.2, L271-280 (litellm-style routing)
-    Given voice strings "openai/nova", "elevenlabs/rachel", "google/en-US-Neural2-F", "cartesia/sonic-english"
+    Given voice strings "openai/marin", "elevenlabs/rachel", "google/en-US-Neural2-F", "cartesia/sonic-english"
     When the simulator resolves the TTS backend
     Then the provider prefix selects the TTS client
     And the remainder is used as the voice id
+
+  @unit
+  Scenario: OpenAI voices are spoken over the Realtime API
+    # /v1/audio/speech has no model left after 2027-01-06
+    Given the voice "openai/marin" and the text "What are your support hours?"
+    When TTS is invoked
+    Then a Realtime session is minted for model "gpt-realtime-2.1-mini"
+    And the model is asked to say exactly that text, outside any conversation
+    And the audio frames are joined into one PCM16 24 kHz clip
+    And the session's usage is reported when a gateway minted it
+
+  @unit
+  Scenario: OpenAI voices missing from the Realtime API are replaced with a warning
+    Given the voice "openai/nova", "openai/onyx" or "openai/fable"
+    When TTS is invoked
+    Then the line is spoken with "marin", "cedar" or "ballad"
+    And a warning names the voice to set instead
+
+  @unit
+  Scenario: OpenAI TTS fails instead of returning a silent or partial line
+    Given the server answers with an error, an incomplete response, no audio, or closes the socket
+    When TTS is invoked
+    Then it raises an error that names the cause
+    And nothing is cached
+
+  @unit
+  Scenario: OpenAI TTS never returns a line the model answered instead of read
+    Given the spoken transcript is not a reading of the text
+    When TTS is invoked
+    Then the line is asked for again in the same session, three times at most
+    And if no attempt reads the text, it raises an error with the text and what was said
+
+  @unit
+  Scenario: OpenAI TTS tries once more after a temporary error
+    Given the socket drops, or the mint answers 429 or a server error
+    When TTS is invoked
+    Then the line is spoken over a new session
+    And a second failure is raised
+
+  @unit
+  Scenario: OpenAI TTS never sends another server's key to OpenAI
+    Given OPENAI_BASE_URL points at a server without a Realtime mint route
+    And OPENAI_REALTIME_API_KEY is not set
+    When TTS is invoked
+    Then it raises an error that names OPENAI_REALTIME_API_KEY
+    And no socket is opened
+
+  @unit
+  Scenario: Realtime text and audio stay on a regional OpenAI host
+    Given OPENAI_BASE_URL is a regional OpenAI host and OPENAI_REALTIME_URL is not set
+    When OpenAI TTS or a Realtime adapter opens its socket
+    Then the socket opens on that same host
+    And with any other base URL it opens on api.openai.com and a warning is logged once
 
   @unit @ts-tts
   Scenario: TTS cache key is (text, voice) only and effects apply after cache hit
@@ -595,7 +648,7 @@ Feature: Voice agent testing in Scenario SDK
   @e2e
   Scenario: Example 6.1 — basic greeting flow
     # Source §6.1, L874-899
-    Given a PipecatAgentAdapter, a voice UserSimulator (openai/nova), a JudgeAgent with greeting criteria
+    Given a PipecatAgentAdapter, a voice UserSimulator (openai/marin), a JudgeAgent with greeting criteria
     And a script: agent(), user("Hi, I need some help"), agent(), judge()
     When the scenario runs
     Then result.success is True
@@ -928,11 +981,11 @@ Feature: Voice agent testing in Scenario SDK
   # ======================================================================
 
   @unit @ts-stt
-  Scenario: Default STT provider is OpenAI gpt-4o-transcribe
+  Scenario: Default STT provider is OpenAI gpt-transcribe
     Given no per-run STT override is set on run({ voice: { stt } })
     And a conversation contains an audio turn
     When the audio is auto-transcribed and the judge receives text
-    Then the SDK uses openai.audio.transcriptions with model "gpt-4o-transcribe"
+    Then the SDK uses openai.audio.transcriptions with model "gpt-transcribe"
 
   @unit @ts-stt
   Scenario: Users swap STT providers via run({ voice: { stt } })
@@ -948,9 +1001,9 @@ Feature: Voice agent testing in Scenario SDK
     And no OpenAI-specific types leak into the interface
 
   @unit @ts-stt
-  Scenario: Transcription chunks audio longer than 25 minutes
-    # OpenAI gpt-4o-transcribe has a 25-minute per-request limit
-    Given an audio turn exceeding 25 minutes in the default STT provider
+  Scenario: Transcription chunks audio longer than 8 minutes
+    # OpenAI takes files up to 25 MB; 8 minutes of PCM16/24kHz WAV is 23 MB
+    Given an audio turn exceeding 8 minutes in the default STT provider
     When transcription is requested
     Then the audio is split into chunks under the limit and concatenated
 

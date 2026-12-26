@@ -1,13 +1,13 @@
 /**
  * OpenAI STT leaf — {@link OpenAISTTProvider} implements {@link STTProvider}
- * against OpenAI transcription (`gpt-4o-transcribe` by default). Owns the
+ * against OpenAI transcription (`gpt-transcribe` by default). Owns the
  * OpenAI-edge `AudioChunk` → WAV upload conversion. No routing, no other
  * vendors, no message/judge knowledge.
  *
  * Python parity: `python/scenario/voice/stt.py`.
  *
- * The OpenAI default chunks audio longer than 25 minutes per request (the
- * API hard limit). Transcription happens per turn, so chunking is rarely
+ * The OpenAI default chunks audio longer than 8 minutes per request, which
+ * keeps each upload under the API's 25 MB file limit. Transcription happens per turn, so chunking is rarely
  * triggered in practice.
  */
 import type OpenAI from "openai";
@@ -22,14 +22,14 @@ import type { STTProvider } from "./stt-provider";
 import { pcm16ToWav } from "./wav";
 
 /**
- * OpenAI's per-request audio length limit for transcription, in seconds.
- * `gpt-4o-transcribe` caps at 25 minutes; longer audio must be chunked.
+ * The longest audio sent per transcription request, in seconds.
+ * The API takes files up to 25 MB; 8 minutes of PCM16/24kHz WAV is 23 MB.
  */
-export const OPENAI_TRANSCRIBE_LIMIT_SECONDS = 25 * 60;
+export const OPENAI_TRANSCRIBE_LIMIT_SECONDS = 8 * 60;
 
 /** Construction options for {@link OpenAISTTProvider}. */
 export interface OpenAISTTProviderOptions {
-  /** Model id; defaults to {@link OPENAI_STT_MODEL} = `gpt-4o-transcribe`. */
+  /** Model id; defaults to {@link OPENAI_STT_MODEL} = `gpt-transcribe`. */
   model?: string;
   /** Inject a pre-built OpenAI client; default is `new OpenAI()` lazily. */
   openaiClient?: OpenAI;
@@ -38,7 +38,7 @@ export interface OpenAISTTProviderOptions {
 }
 
 /**
- * Default STT implementation using OpenAI's `gpt-4o-transcribe` model.
+ * Default STT implementation using OpenAI's `gpt-transcribe` model.
  *
  * Chunks audio exceeding the per-request limit; chunks are transcribed
  * independently and concatenated with single spaces.

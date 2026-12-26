@@ -375,7 +375,7 @@ async def _run_echo_test(
     # User simulator WITH voice so _generate_text runs (free-running, no script text).
     user_sim = UserSimulatorAgent(
         model="openai/gpt-4.1-mini",
-        voice="openai/nova",
+        voice="openai/marin",
     )
 
     # Neutralise real TTS — no live synth key needed.

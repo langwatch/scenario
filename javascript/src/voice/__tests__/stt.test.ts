@@ -43,9 +43,9 @@ function makeMockOpenAI(text = "transcribed"): OpenAILike {
 }
 
 describe("OpenAISTTProvider — default model", () => {
-  it("defaults to gpt-4o-transcribe", () => {
+  it("defaults to gpt-transcribe", () => {
     expect(new OpenAISTTProvider().model).toBe(OPENAI_STT_MODEL);
-    expect(OPENAI_STT_MODEL).toBe("gpt-4o-transcribe");
+    expect(OPENAI_STT_MODEL).toBe("gpt-transcribe");
   });
 
   it("calls openai.audio.transcriptions with the configured model", async () => {
@@ -56,7 +56,7 @@ describe("OpenAISTTProvider — default model", () => {
     });
     await provider.transcribe(silentChunk(0.5));
     const args = mock.audio.transcriptions.create.mock.calls[0][0];
-    expect(args.model).toBe("gpt-4o-transcribe");
+    expect(args.model).toBe("gpt-transcribe");
   });
 });
 
@@ -81,9 +81,12 @@ describe("STTProvider interface is minimal and provider-agnostic", () => {
   });
 });
 
-describe("OpenAISTTProvider — chunking over the 25-minute limit", () => {
-  it("documents the 25-minute API limit", () => {
-    expect(OPENAI_TRANSCRIBE_LIMIT_SECONDS).toBe(25 * 60);
+describe("OpenAISTTProvider — chunking over the 8-minute limit", () => {
+  it("keeps the longest chunk under the 25 MB upload limit", () => {
+    const wavHeaderBytes = 44;
+    expect(OPENAI_TRANSCRIBE_LIMIT_SECONDS * 24_000 * 2 + wavHeaderBytes).toBeLessThan(
+      25_000_000,
+    );
   });
 
   it("splits audio over the limit into sub-requests and concatenates", async () => {
@@ -133,7 +136,7 @@ describe("OpenAISTTProvider — chunking over the 25-minute limit", () => {
 
 describe("resolveSttProvider — the provider/model router", () => {
   it("resolves the built-in OpenAI provider", () => {
-    expect(resolveSttProvider("openai/gpt-4o-transcribe")).toBeInstanceOf(
+    expect(resolveSttProvider("openai/gpt-transcribe")).toBeInstanceOf(
       OpenAISTTProvider,
     );
   });

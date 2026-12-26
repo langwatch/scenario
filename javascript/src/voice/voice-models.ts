@@ -11,23 +11,21 @@
  */
 
 /** OpenAI Realtime — bidirectional streaming audio API. */
-export const OPENAI_REALTIME_MODEL = "gpt-realtime-mini";
+export const OPENAI_REALTIME_MODEL = "gpt-realtime-2.1-mini";
 
 /**
  * OpenAI STT — speech-to-text default for the judge / transcript path.
- * Deliberate: gpt-4o-transcribe is OpenAI's current-gen transcription model
- * as of 2026-06 (no gpt-5-transcribe exists on the public API). Revisit when
- * OpenAI ships a gpt-5-family transcription successor.
+ * `gpt-transcribe` takes audio files and committed Realtime turns, the two ways
+ * we use it. `gpt-live-transcribe` is for live partial transcripts only.
  */
-export const OPENAI_STT_MODEL = "gpt-4o-transcribe";
+export const OPENAI_STT_MODEL = "gpt-transcribe";
 
 /**
- * OpenAI TTS — text-to-speech endpoint default.
- * Deliberate: gpt-4o-mini-tts is OpenAI's current-gen TTS model as of 2026-06
- * (no gpt-5-tts exists on the public API). Revisit when OpenAI ships a
- * gpt-5-family speech successor.
+ * OpenAI TTS: text-to-speech over the Realtime API. OpenAI names this model as
+ * the replacement for every `/v1/audio/speech` model, all of which shut down on
+ * 2027-01-06. It does not run on `/v1/audio/speech`.
  */
-export const OPENAI_TTS_MODEL = "gpt-4o-mini-tts";
+export const OPENAI_TTS_MODEL = "gpt-realtime-2.1-mini";
 
 /** Gemini Live — bidirectional audio (Google's realtime model). */
 export const GEMINI_LIVE_MODEL = "gemini-2.5-flash-native-audio-latest";
@@ -62,5 +60,5 @@ export const ELEVENLABS_STT_MODEL = "scribe_v1";
  */
 export const ELEVENLABS_DEFAULT_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
 
-// Note: Python's voice_models.py also defines OPENAI_BOT_STT_MODEL ("gpt-4o-mini-transcribe")
+// Note: Python's voice_models.py also defines OPENAI_BOT_STT_MODEL
 // for the bot path. No TS bot path exists, so that constant is Python-only.

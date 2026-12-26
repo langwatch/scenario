@@ -41,7 +41,7 @@ function stubSynthesize(text: string): Promise<AudioChunk> {
 describe('executor user("text") voice routing (#372 parity)', () => {
   it("voiceifies a scripted user line into audio that reaches the agent", async () => {
     const fakeAgent = new FakeVoiceAdapter();
-    const sim = userSimulatorAgent({ voice: "openai/nova" });
+    const sim = userSimulatorAgent({ voice: "openai/marin" });
     // Stub the per-turn synthesizer so the test is offline + deterministic.
     (
       sim as unknown as {
@@ -70,7 +70,7 @@ describe('executor user("text") voice routing (#372 parity)', () => {
   it("voiceified user message carries the scripted transcript", async () => {
     // The audio message on the bus must round-trip back to a chunk whose
     // transcript is the scripted text (the producer half of the Gap #3 seam).
-    const sim = userSimulatorAgent({ voice: "openai/nova" });
+    const sim = userSimulatorAgent({ voice: "openai/marin" });
     (
       sim as unknown as {
         _synthesize: (t: string, v: string) => Promise<AudioChunk>;

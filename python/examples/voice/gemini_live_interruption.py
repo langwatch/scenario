@@ -75,7 +75,7 @@ async def main() -> scenario.ScenarioResult:
                     "You are a helpful assistant that gives long, detailed answers."
                 ),
             ),
-            scenario.UserSimulatorAgent(voice="openai/nova"),
+            scenario.UserSimulatorAgent(voice="openai/marin"),
             scenario.JudgeAgent(
                 criteria=[
                     # The mechanism we're proving: the user's new turn

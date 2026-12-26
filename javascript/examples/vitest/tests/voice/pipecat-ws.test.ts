@@ -75,7 +75,7 @@ describeFeature(
                 audioFormat: "mulaw",
                 sampleRate: 8000,
               }),
-              scenario.userSimulatorAgent({ voice: "openai/nova" }),
+              scenario.userSimulatorAgent({ voice: "openai/marin" }),
               scenario.judgeAgent({
                 criteria: [
                   // Criteria are scoped to what the bundled STUB bot delivers: a

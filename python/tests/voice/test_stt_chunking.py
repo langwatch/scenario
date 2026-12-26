@@ -1,9 +1,9 @@
 """
-Unit tests for OpenAISTTProvider 25-minute chunking (§4.3 L324).
+Unit tests for OpenAISTTProvider chunking (§4.3 L324).
 
-The OpenAI gpt-4o-transcribe API rejects audio longer than 25 minutes per
-request. The default STT provider must detect long turns and split them
-into sub-25-minute chunks, transcribing each independently and joining.
+OpenAI takes files up to 25 MB per transcription request. The default STT
+provider must detect long turns and split them into chunks under that size,
+transcribing each independently and joining.
 """
 
 import pytest
@@ -26,7 +26,7 @@ class _CountingOpenAISTT(OpenAISTTProvider):
 
 
 @pytest.mark.asyncio
-async def test_transcribe_audio_under_25_min_single_call():
+async def test_transcribe_audio_under_the_limit_single_call():
     provider = _CountingOpenAISTT()
     short = AudioChunk(data=b"\x00\x00" * 24000)  # 1 second
     out = await provider.transcribe(short)
@@ -35,16 +35,17 @@ async def test_transcribe_audio_under_25_min_single_call():
 
 
 @pytest.mark.asyncio
-async def test_transcribe_audio_over_25_min_chunks_and_concatenates():
+async def test_transcribe_audio_over_the_limit_chunks_and_concatenates():
     provider = _CountingOpenAISTT()
-    # 26 minutes of PCM16 @ 24kHz mono. 2 bytes/sample.
-    long_duration_s = 26 * 60
+    # 9 minutes of PCM16 @ 24kHz mono. 2 bytes/sample.
+    long_duration_s = 9 * 60
     long = AudioChunk(data=b"\x00\x00" * (24000 * long_duration_s))
     out = await provider.transcribe(long)
     # Must have called the single-chunk path more than once.
     assert len(provider.called_with) >= 2
-    # Each sub-chunk must be <= the 25 minute limit.
+    # Each sub-chunk must be under the upload size and duration limits.
     for byte_len in provider.called_with:
+        assert byte_len < 25_000_000
         sample_count = byte_len // 2
         assert sample_count <= 24000 * OPENAI_TRANSCRIBE_LIMIT_SECONDS
     # Transcripts are joined with single spaces.

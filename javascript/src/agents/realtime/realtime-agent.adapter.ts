@@ -33,7 +33,50 @@ import {
   type RealtimeMintEndpoint,
   type RealtimeUsage,
 } from "../../voice/broker";
-import { OPENAI_REALTIME_MODEL } from "../../voice/voice-models";
+import { resolveRealtimeUrl } from "../../voice/realtime-url";
+import {
+  OPENAI_REALTIME_MODEL,
+  OPENAI_STT_MODEL,
+} from "../../voice/voice-models";
+
+/** The session options `@openai/agents` reads as its older, flat config shape. */
+const FLAT_CONFIG_KEYS = [
+  "modalities",
+  "inputAudioFormat",
+  "outputAudioFormat",
+  "inputAudioTranscription",
+  "turnDetection",
+  "inputAudioNoiseReduction",
+  "speed",
+] as const;
+
+/**
+ * Makes {@link OPENAI_STT_MODEL} the session's transcription model when its
+ * creator named none. `@openai/agents` falls back to `gpt-4o-mini-transcribe`,
+ * which OpenAI shuts down on 26 February 2027. `null` keeps transcription off.
+ */
+function applyDefaultTranscription(session: RealtimeSession): void {
+  const options = session.options as
+    | { config?: Record<string, unknown> }
+    | undefined;
+  if (!options) return;
+  const config = options.config ?? {};
+  const transcription = { model: OPENAI_STT_MODEL };
+
+  if (FLAT_CONFIG_KEYS.some((key) => config[key] !== undefined)) {
+    if (config.inputAudioTranscription !== undefined) return;
+    options.config = { ...config, inputAudioTranscription: transcription };
+    return;
+  }
+  const audio = config.audio as
+    | { input?: { transcription?: unknown } }
+    | undefined;
+  if (audio?.input?.transcription !== undefined) return;
+  options.config = {
+    ...config,
+    audio: { ...audio, input: { ...audio?.input, transcription } },
+  };
+}
 
 /**
  * Configuration for RealtimeAgentAdapter
@@ -48,7 +91,8 @@ export interface RealtimeAgentAdapterConfig {
    * A RealtimeSession instance
    *
    * The session should be created using your agent's session creator function.
-   * Connect it through the adapter, which mints the session credential.
+   * Connect it through the adapter, which mints the session credential and
+   * transcribes with {@link OPENAI_STT_MODEL} unless the session names a model.
    *
    * @example
    * ```typescript
@@ -155,6 +199,7 @@ export class RealtimeAgentAdapter extends AgentAdapter {
     this.role = this.config.role;
     this.name = this.config.agentName;
     this.session = config.session;
+    applyDefaultTranscription(this.session);
     this.eventHandler = new RealtimeEventHandler(this.session);
   }
 
@@ -183,6 +228,9 @@ export class RealtimeAgentAdapter extends AgentAdapter {
    *
    * An explicit `params.apiKey` skips the mint: the caller has already said
    * which credential to dial with.
+   *
+   * The socket follows `OPENAI_REALTIME_URL`, or `OPENAI_BASE_URL` when that is
+   * a regional OpenAI host. `params.url` wins over both.
    */
   async connect(
     params?: Parameters<RealtimeSession["connect"]>[0] | undefined
@@ -192,7 +240,11 @@ export class RealtimeAgentAdapter extends AgentAdapter {
     this.mintEndpoint = null;
     this.sessionUsage = null;
     if (apiKey) {
-      await this.session.connect({ apiKey, ...rest });
+      await this.session.connect({
+        apiKey,
+        ...this.socketAddress(params?.model),
+        ...rest,
+      });
       return;
     }
 
@@ -236,6 +288,7 @@ export class RealtimeAgentAdapter extends AgentAdapter {
     try {
       await this.session.connect({
         apiKey: credential.socketKey,
+        ...this.socketAddress(params?.model),
         ...rest,
       });
     } catch (error) {
@@ -301,6 +354,32 @@ export class RealtimeAgentAdapter extends AgentAdapter {
       onError: (error) =>
         this.logger.debug("voice broker usage report failed", { error }),
     });
+  }
+
+  /**
+   * The `url` to connect with, when it is not the one `@openai/agents` uses.
+   *
+   * Only for the websocket transport the session makes itself. A transport
+   * object brings its own address, and WebRTC uses a different kind.
+   */
+  private socketAddress(connectModel?: string): { url?: string } {
+    const transport = (
+      this.session as RealtimeSession & { options?: { transport?: unknown } }
+    ).options?.transport;
+    const usesWebSocket =
+      transport === "websocket" ||
+      (transport === undefined && !("RTCPeerConnection" in globalThis));
+    if (!usesWebSocket) return {};
+    const { mint } = this.config;
+    const url = resolveRealtimeUrl(
+      null,
+      this.mintModel(connectModel),
+      mint ? mint.baseUrl : undefined,
+    );
+    const isDefault =
+      !process.env.OPENAI_REALTIME_URL &&
+      url.startsWith("wss://api.openai.com/");
+    return isDefault ? {} : { url };
   }
 
   /**

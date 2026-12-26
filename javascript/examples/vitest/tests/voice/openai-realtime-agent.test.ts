@@ -24,6 +24,7 @@ import { loadFeature, describeFeature } from "@amiceli/vitest-cucumber";
 import scenario, { AgentRole, voice, type ScenarioResult } from "@langwatch/scenario";
 import { expect } from "vitest";
 
+import { failWithFirstError } from "./helpers/fail-with-first-error";
 import { saveDemoRecording } from "./helpers/save-demo-recording";
 
 const { OPENAI_REALTIME_MODEL } = voice;
@@ -51,7 +52,8 @@ describeFeature(
 
     Bind(
       "Demo — OpenAI Realtime as the agent under test",
-      ({ Given, When, Then }) => {
+      (steps) => {
+        const { Given, When, Then } = failWithFirstError(steps);
         // Only the computed result crosses steps (When → Then).
         let result: ScenarioResult | null = null;
 
@@ -79,7 +81,7 @@ describeFeature(
               }),
               // Voice user simulator: scripted text is TTS'd to audio and sent
               // into the Realtime session as the user turn.
-              scenario.userSimulatorAgent({ voice: "openai/nova" }),
+              scenario.userSimulatorAgent({ voice: "openai/marin" }),
               scenario.judgeAgent({
                 criteria: [
                   "The agent responded naturally to the user's greeting",

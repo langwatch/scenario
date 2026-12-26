@@ -8,7 +8,7 @@
 // each other*. This criterion makes the judge grade that directly.
 //
 // WHY IT IS NOT THEATER — the judge runs an STT pre-pass (src/voice/judge-stt.ts,
-// gpt-4o-transcribe) over the actual audio and keeps the audio part so it can
+// gpt-transcribe) over the actual audio and keeps the audio part so it can
 // hear prosody. So it grades transcripts of what was really spoken, not the TTS
 // source text. An agent that mishears produces a reply that will not match the
 // user's turn, and this criterion fails the run.

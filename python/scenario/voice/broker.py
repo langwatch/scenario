@@ -38,6 +38,8 @@ OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 #: The vendor's default, used when ``ELEVENLABS_BASE_URL`` is unset.
 ELEVENLABS_DEFAULT_BASE_URL = "https://api.elevenlabs.io"
 
+OPENAI_HOST = "api.openai.com"
+
 REALTIME_MINT_PATH = "/realtime/client_secrets"
 ELEVENLABS_SIGNED_URL_PATH = "/v1/convai/conversation/get-signed-url"
 
@@ -78,7 +80,14 @@ class VoiceGatewayMintError(RuntimeError):
     Distinct from an absent route on purpose. An absence may be dialled
     around; a refusal may not, because dialling the vendor with a direct
     provider key would run exactly the call the gateway declined to bill.
+
+    ``status`` is the HTTP status of the refusal, or ``None`` when the
+    endpoint answered with something that is not a session.
     """
+
+    def __init__(self, message: str, status: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -119,6 +128,56 @@ class MintResult:
     credential: str = ""
     session_id: str = ""
     status: int = 0
+
+
+_warned_base_urls: set[str] = set()
+
+
+def _host_name(base_url: str) -> str:
+    try:
+        return urlparse(base_url).hostname or ""
+    except ValueError:
+        return ""
+
+
+def host_label(base_url: str) -> str:
+    """How messages name a base URL. The rest of it may hold a password."""
+    return _host_name(base_url) or "the host of the configured base URL"
+
+
+def openai_host(base_url: str) -> Optional[str]:
+    """The host of an OpenAI base URL, regional ones included, else ``None``."""
+    host = _host_name(base_url)
+    return host if host == OPENAI_HOST or host.endswith(f".{OPENAI_HOST}") else None
+
+
+def resolve_realtime_url(model: str, mint_base_url: Optional[str] = None) -> str:
+    """The Realtime WebSocket address.
+
+    ``OPENAI_REALTIME_URL`` wins, with ``{model}`` replaced by the model.
+    Otherwise the socket follows the base URL the session is minted at
+    (``OPENAI_BASE_URL`` when omitted) if that is an OpenAI host, so a regional
+    host such as ``eu.api.openai.com`` keeps text and audio in its region. A
+    gateway or proxy only starts the session, and the socket still goes to
+    api.openai.com.
+    """
+    configured = os.environ.get("OPENAI_REALTIME_URL")
+    if configured:
+        return configured.replace("{model}", model)
+
+    base_url = (
+        mint_base_url or os.environ.get("OPENAI_BASE_URL") or OPENAI_DEFAULT_BASE_URL
+    )
+    host = openai_host(base_url)
+    if host is None and base_url not in _warned_base_urls:
+        _warned_base_urls.add(base_url)
+        logger.warning(
+            "Realtime text and audio go to %s, not through %s in OPENAI_BASE_URL. "
+            "Set OPENAI_REALTIME_URL to send them elsewhere.",
+            OPENAI_HOST,
+            _host_name(base_url) or "the host",
+        )
+    return f"wss://{host or OPENAI_HOST}/v1/realtime?model={model}"
 
 
 def resolve_realtime_mint_endpoint(
@@ -441,10 +500,11 @@ def warn_direct_dial_fallback(
     an adapter reads several in order and naming a fixed one sends the reader
     to a variable that is not set.
     """
+    host = host_label(base_url)
     message = (
-        f"voice mint route not found at {base_url}{mint_path}; dialling the "
+        f"voice mint route {mint_path} not found at {host}; dialling the "
         f"vendor directly with {credential_source}. This session is not "
-        f"billed or budgeted by the gateway at {base_url}."
+        f"billed or budgeted by the gateway at {host}."
     )
     logger.warning(message)
     # stacklevel=2 puts the warning on the adapter's connect(), which is the
@@ -490,8 +550,9 @@ def _raise_if_refused(response: httpx.Response, base_url: str, what: str) -> Non
     detail = response.text[:500]
     raise VoiceGatewayMintError(
         f"{what} refused with HTTP {response.status_code}: the gateway at "
-        f"{base_url} refused the mint, so this session must not fall back to "
-        f"a direct provider key. {detail}"
+        f"{host_label(base_url)} refused the mint, so this session must not fall back to "
+        f"a direct provider key. {detail}",
+        status=response.status_code,
     )
 
 

@@ -9,7 +9,7 @@ const AGENT_CONFIG = {
   name: "Drew's Advocate",
   instructions: AGENT_INSTRUCTIONS,
   voice: "coral" as const,
-  model: "gpt-4o-realtime-preview-2024-12-17" as const,
+  model: "gpt-realtime-2.1-mini" as const,
 } as const;
 
 /**

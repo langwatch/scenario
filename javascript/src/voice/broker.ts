@@ -33,7 +33,7 @@ export interface RealtimeMintEndpoint {
 }
 
 /** The vendor's default, used when `OPENAI_BASE_URL` is unset. */
-const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
+export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
 
 const MINT_PATH = "/realtime/client_secrets";
 const usagePath = (sessionId: string) =>
@@ -153,6 +153,26 @@ export function resolveRealtimeMintEndpoint(
   return { baseUrl: baseUrl.replace(/\/+$/, ""), apiKey };
 }
 
+/** The host of a base URL, or an empty string when it is not a URL. */
+export const hostName = (baseUrl: string) =>
+  URL.canParse(baseUrl) ? new URL(baseUrl).hostname : "";
+
+/** How messages name a base URL. The rest of it may hold a password. */
+export const hostLabel = (baseUrl: string) =>
+  hostName(baseUrl) || "the host of the configured base URL";
+
+/** The endpoint has a mint route and refused to mint. */
+export class RealtimeMintRefusedError extends Error {
+  constructor(
+    message: string,
+    /** The HTTP status of the refusal. */
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "RealtimeMintRefusedError";
+  }
+}
+
 /**
  * Mints a realtime session, and reports whether the route existed.
  *
@@ -199,10 +219,11 @@ export async function mintOpenAIRealtimeSession(
   if (!response.ok) {
     // The endpoint's own message is the useful one: it names the budget, the
     // session cap or the missing provider far more precisely than a status.
-    throw new Error(
+    throw new RealtimeMintRefusedError(
       `realtime mint refused with HTTP ${response.status}: the gateway at ` +
-        `${endpoint.baseUrl} refused the mint, so this session must not fall ` +
+        `${hostLabel(endpoint.baseUrl)} refused the mint, so this session must not fall ` +
         `back to a direct provider key. ${text.slice(0, 500)}`,
+      response.status,
     );
   }
 
@@ -281,9 +302,9 @@ export async function acquireRealtimeSocketKey(
         minted: true,
       };
     }
-    warnDirectDialFallback(endpoint.baseUrl, fallback.source);
   }
   if (!fallback.apiKey) throw new Error(params.noCredentialMessage);
+  if (endpoint) warnDirectDialFallback(endpoint.baseUrl, fallback.source);
   return { socketKey: fallback.apiKey, sessionId: "", minted: false };
 }
 
@@ -356,10 +377,11 @@ export function warnDirectDialFallback(
   baseUrl: string,
   credentialSource: string,
 ): void {
+  const host = hostLabel(baseUrl);
   logger.warn(
-    `realtime mint route not found at ${baseUrl}${MINT_PATH}; dialing the ` +
+    `realtime mint route ${MINT_PATH} not found at ${host}; dialing the ` +
       `vendor directly with ${credentialSource}. This session is not ` +
-      `billed or budgeted by the gateway at ${baseUrl}.`,
+      `billed or budgeted by the gateway at ${host}.`,
   );
 }
 

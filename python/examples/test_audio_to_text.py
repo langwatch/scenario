@@ -54,7 +54,7 @@ class AudioToTextAgent(scenario.AgentAdapter):
     """
     Agent that accepts audio input and responds with text
 
-    Uses OpenAI's gpt-audio-mini model which can:
+    Uses OpenAI's gpt-audio-1.5 model which can:
     - Process audio input
     - Generate text transcripts
     - Respond with text-only messages
@@ -159,7 +159,7 @@ class AudioToTextAgent(scenario.AgentAdapter):
         Call OpenAI's audio model to process audio and generate text response
         """
         return await self.client.chat.completions.create(
-            model="gpt-audio-mini",
+            model="gpt-audio-1.5",
             modalities=["text", "audio"],
             audio={"voice": "alloy", "format": "wav"},
             messages=messages,

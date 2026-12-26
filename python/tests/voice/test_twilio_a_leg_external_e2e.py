@@ -81,7 +81,7 @@ async def test_a_leg_external_call_exchanges_audio_both_directions(
     assistant turns are the STT read of that same audio.
     """
     external_to = os.environ["SCENARIO_TWILIO_EXTERNAL_TO"]
-    voice = os.environ.get("SCENARIO_TWILIO_E2E_VOICE", "openai/nova")
+    voice = os.environ.get("SCENARIO_TWILIO_E2E_VOICE", "openai/marin")
     model = os.environ.get("SCENARIO_TWILIO_E2E_MODEL")
     frames_seen: list[int] = []
 

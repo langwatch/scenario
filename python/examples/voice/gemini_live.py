@@ -15,7 +15,7 @@ How to run:
 
 Required env vars:
     GEMINI_API_KEY      — Gemini Live agent + judge LLM
-    OPENAI_API_KEY      — user simulator TTS voice (OpenAI nova)
+    OPENAI_API_KEY      — user simulator TTS voice (OpenAI marin)
 """
 
 import asyncio
@@ -65,7 +65,7 @@ async def main() -> scenario.ScenarioResult:
                 voice="Algieba",
                 system_instruction="You are a helpful assistant. Keep responses brief.",
             ),
-            scenario.UserSimulatorAgent(voice="openai/nova"),
+            scenario.UserSimulatorAgent(voice="openai/marin"),
             scenario.JudgeAgent(
                 criteria=[
                     "The agent responded naturally to the greeting",

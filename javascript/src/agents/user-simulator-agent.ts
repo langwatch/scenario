@@ -23,7 +23,7 @@ import { synthesize } from "../voice/tts";
  */
 export interface UserSimulatorVoiceConfig {
   /**
-   * TTS voice identifier in `provider/voice_name` format, e.g. `"openai/nova"`.
+   * TTS voice identifier in `provider/voice_name` format, e.g. `"openai/marin"`.
    * When present, each simulator turn is synthesized to audio via this voice.
    */
   voice?: string;
@@ -346,7 +346,7 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
           "[scenario] UserSimulatorAgent.voiceifyText: no voice resolved — " +
             "sending a TEXT user turn to the agent under test. A voice agent " +
             "(e.g. ElevenLabs) will receive text, not audio. Set `voice` on the " +
-            "UserSimulatorAgent (e.g. { voice: 'openai/nova' }) or via run-level voice config.",
+            "UserSimulatorAgent (e.g. { voice: 'openai/marin' }) or via run-level voice config.",
         );
       }
       return textMessage;
@@ -543,7 +543,7 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
  * @param config.name The name of the agent.
  * @param config.systemPrompt Custom system prompt to override default user simulation behavior.
  *                           Use this to create specialized user personas or behaviors.
- * @param config.voice TTS voice identifier in `provider/voice_name` format (e.g. `"openai/nova"`).
+ * @param config.voice TTS voice identifier in `provider/voice_name` format (e.g. `"openai/marin"`).
  *                    When set, each simulator turn is synthesized to audio.
  * @param config.persona Optional persona description appended to the system prompt.
  * @param config.audioEffects Optional audio effect functions applied after TTS synthesis.
@@ -580,7 +580,7 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
  *     agents: [
  *       myAgent,
  *       userSimulatorAgent({
- *         voice: "openai/nova",
+ *         voice: "openai/marin",
  *         persona: "An elderly customer confused by technology",
  *         audioEffects: [],
  *       })

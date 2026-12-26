@@ -31,7 +31,7 @@ import { openai } from "@ai-sdk/openai";
 const agent = scenario.composableAgent({
   stt: new voice.OpenAISTTProvider(), // any STTProvider (e.g. voice.ElevenLabsSTTProvider)
   llm: openai("gpt-4.1-mini"),        // an AI-SDK LanguageModel
-  tts: "openai/nova",                 // "<provider>/<voiceId>"
+  tts: "openai/marin",                // "<provider>/<voiceId>"
   systemPrompt: "You are a helpful assistant.",
 });
 ```
@@ -41,6 +41,30 @@ const agent = scenario.composableAgent({
 `stt` accepts any `STTProvider` implementation (`voice.OpenAISTTProvider`,
 `voice.ElevenLabsSTTProvider`, or your own). Note `llm` differs by SDK: Python
 takes a model string; TypeScript takes an AI-SDK `LanguageModel`.
+
+## OpenAI voices
+
+`openai/<voice>` speaks with `gpt-realtime-2.1-mini` over the Realtime API.
+OpenAI switches off every `/v1/audio/speech` model on 6 January 2027.
+
+- Available voices: `alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `marin`,
+  `sage`, `shimmer` and `verse`.
+- `nova`, `onyx` and `fable` do not exist on the Realtime API. Scenario speaks
+  them as `marin`, `cedar` and `ballad`, and logs a warning.
+- Scenario checks that the model read the text. If it said something else,
+  Scenario asks again, and the turn fails after three attempts.
+- Scenario starts the session at `OPENAI_BASE_URL`, so a LangWatch AI Gateway
+  budget applies. The text and audio do not go through the gateway or proxy:
+  they go to `api.openai.com`, and Scenario logs a warning once.
+- With a regional OpenAI base URL, such as `https://eu.api.openai.com/v1`, the
+  text and audio go to that same host.
+- `OPENAI_REALTIME_URL` overrides both, for example
+  `wss://proxy.example/v1/realtime?model={model}`.
+- If the server at `OPENAI_BASE_URL` has no `/realtime/client_secrets` route,
+  set `OPENAI_REALTIME_API_KEY` to an OpenAI key, or use a voice of another
+  provider.
+- Numbers can be read in different ways, such as digit by digit. For a fixed
+  reading, write the number out in words.
 
 ## Capabilities
 

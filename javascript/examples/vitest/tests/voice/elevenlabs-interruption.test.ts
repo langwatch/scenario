@@ -96,7 +96,7 @@ describeFeature(
                     "products or features, give a long, detailed answer with " +
                     "several sentences.",
                 }),
-                scenario.userSimulatorAgent({ voice: "openai/nova" }),
+                scenario.userSimulatorAgent({ voice: "openai/marin" }),
                 scenario.judgeAgent({
                   // CONVERSATIONAL criteria (mirror the Python twin): the load-
                   // bearing PIVOT check — after the user interrupts to ask about

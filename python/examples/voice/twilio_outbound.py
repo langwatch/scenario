@@ -74,7 +74,7 @@ from _recording_helper import save_demo_recording  # noqa: E402
 from scenario.voice.testing import TwilioHarness  # noqa: E402
 
 
-scenario.configure(default_model="openai/gpt-5-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 
 async def main() -> scenario.ScenarioResult:
@@ -104,7 +104,7 @@ async def main() -> scenario.ScenarioResult:
             ),
             agents=[
                 agent_adapter,
-                scenario.UserSimulatorAgent(voice="openai/nova"),
+                scenario.UserSimulatorAgent(voice="openai/marin"),
                 scenario.JudgeAgent(
                     criteria=[
                         "The agent received audio from the user simulator",

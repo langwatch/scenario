@@ -80,7 +80,7 @@ async def test_greeting_is_warm():
                 api_key=os.environ["ELEVENLABS_API_KEY"],
             ),
             # The simulated caller — what your agent would hear.
-            scenario.UserSimulatorAgent(voice="openai/nova"),
+            scenario.UserSimulatorAgent(voice="openai/marin"),
             # The judge — LLM-evaluates whether criteria were met.
             scenario.JudgeAgent(
                 criteria=["The agent greeted warmly and offered to help"]
@@ -113,7 +113,7 @@ describe("greeting", () => {
           apiKey: process.env.ELEVENLABS_API_KEY!,
         }),
         // The simulated caller — what your agent would hear.
-        scenario.userSimulatorAgent({ voice: "openai/nova" }),
+        scenario.userSimulatorAgent({ voice: "openai/marin" }),
         // The judge — LLM-evaluates whether criteria were met.
         scenario.judgeAgent({
           criteria: ["The agent greeted warmly and offered to help"],
@@ -214,7 +214,7 @@ A noisier scenario:
 
 ```python [python]
 scenario.UserSimulatorAgent(
-    voice="openai/nova",
+    voice="openai/marin",
     persona="Frustrated customer calling from a busy cafe",
     audio_effects=[scenario.background_noise("cafe", 0.3)],
 )
@@ -224,7 +224,7 @@ scenario.UserSimulatorAgent(
 import scenario, { voice } from "@langwatch/scenario";
 
 scenario.userSimulatorAgent({
-  voice: "openai/nova",
+  voice: "openai/marin",
   persona: "Frustrated customer calling from a busy cafe",
   audioEffects: [voice.effects.backgroundNoise("cafe", 0.3)],
 });

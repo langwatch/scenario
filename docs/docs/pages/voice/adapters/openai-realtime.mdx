@@ -5,7 +5,9 @@ description: Use OpenAI Realtime as the agent under test (or as the voice user s
 
 # `OpenAIRealtimeAgentAdapter`
 
-Connects directly to `wss://api.openai.com/v1/realtime`. Use this when the
+Connects directly to `wss://api.openai.com/v1/realtime`, or to the same path on
+a regional OpenAI host when `OPENAI_BASE_URL` names one. `OPENAI_REALTIME_URL`
+overrides the address. Use this when the
 OpenAI Realtime model itself is the agent under test, or as a voice-enabled
 user simulator.
 

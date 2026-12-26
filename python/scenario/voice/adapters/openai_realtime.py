@@ -44,6 +44,7 @@ from ..broker import (
     mint_openai_realtime_session,
     report_openai_realtime_usage,
     resolve_realtime_mint_endpoint,
+    resolve_realtime_url,
     warn_direct_dial_fallback,
     zero_realtime_usage,
 )
@@ -51,8 +52,6 @@ from ..capabilities import AdapterCapabilities
 
 
 logger = logging.getLogger("scenario.voice.openai_realtime")
-
-REALTIME_URL_TEMPLATE = "wss://api.openai.com/v1/realtime?model={model}"
 
 
 class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
@@ -229,7 +228,9 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
 
     @property
     def url(self) -> str:
-        return REALTIME_URL_TEMPLATE.format(model=self.model)
+        return resolve_realtime_url(
+            self.model, self._mint.base_url if self._mint else None
+        )
 
     @property
     def brokered(self) -> bool:
@@ -765,7 +766,7 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
                     return AudioChunk(data=b"")
 
             elif etype == "conversation.item.input_audio_transcription.completed":
-                # User-side transcript from Whisper.
+                # User-side transcript of the committed turn.
                 self.last_user_transcript = event.get("transcript", "")
 
             elif etype == "response.function_call_arguments.delta":

@@ -49,7 +49,7 @@ import scenario  # noqa: E402
 from _bot_lifecycle import ensure_pipecat_bot  # noqa: E402
 from _recording_helper import save_demo_recording  # noqa: E402
 
-scenario.configure(default_model="openai/gpt-5-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 BOT_WS_URL = os.environ.get("PIPECAT_BOT_URL", "ws://localhost:8765/stream")
 
@@ -70,7 +70,7 @@ async def main() -> scenario.ScenarioResult:
                     sample_rate=8000,
                 ),
                 scenario.UserSimulatorAgent(
-                    voice="openai/nova",
+                    voice="openai/marin",
                     # 0.7 over 5 turns → P(zero interrupts) ≈ 0.24%, effectively
                     # reliable for the demo as a test. The original 0.4 was a
                     # better statistical illustration but flaked at ~7.8% per run.

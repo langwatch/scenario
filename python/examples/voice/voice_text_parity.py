@@ -50,7 +50,7 @@ _check_env()
 
 import scenario  # noqa: E402
 
-scenario.configure(default_model="openai/gpt-5-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 BOT_WS_URL = os.environ.get("PIPECAT_BOT_URL", "ws://localhost:8765/stream")
 
@@ -101,7 +101,7 @@ async def run_voice_scenario() -> scenario.ScenarioResult:
                 audio_format="mulaw",
                 sample_rate=8000,
             ),
-            scenario.UserSimulatorAgent(voice="openai/nova"),
+            scenario.UserSimulatorAgent(voice="openai/marin"),
             scenario.JudgeAgent(criteria=SHARED_CRITERIA),
         ],
         script=SHARED_SCRIPT,

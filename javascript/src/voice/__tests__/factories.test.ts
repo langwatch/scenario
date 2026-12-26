@@ -55,7 +55,7 @@ describe("voice adapter factories (PRD §9)", () => {
 
   it("scenario.openAIRealtimeAgent({...}) returns an OpenAIRealtimeAgentAdapter", () => {
     const a = scenario.openAIRealtimeAgent({
-      model: "gpt-realtime-mini",
+      model: "gpt-realtime-2.1-mini",
       apiKey: "sk-test",
     });
     expect(a).toBeInstanceOf(OpenAIRealtimeAgentAdapter);
@@ -87,7 +87,7 @@ describe("voice adapter factories (PRD §9)", () => {
     const a = scenario.composableAgent({
       stt: stubStt,
       llm: stubLlm,
-      tts: "openai/nova",
+      tts: "openai/marin",
     });
     expect(a).toBeInstanceOf(ComposableVoiceAgent);
     expect(a).toBeInstanceOf(VoiceAgentAdapter);

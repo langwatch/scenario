@@ -69,7 +69,7 @@ describe("connected-state gate (Gap #11)", () => {
 
   it("a real transport leaf (OpenAIRealtime) raises PendingTransportError via call() before connect", async () => {
     const adapter = new OpenAIRealtimeAgentAdapter({
-      model: "gpt-realtime-mini",
+      model: "gpt-realtime-2.1-mini",
       apiKey: "sk-test",
     });
     expect(adapter.isConnected()).toBe(false);

@@ -144,8 +144,8 @@ describeFeature(
         let sim: ReturnType<typeof userSimulatorAgent>;
         let result: unknown;
 
-        Given('UserSimulatorAgent(voice="openai/nova")', () => {
-          sim = userSimulatorAgent({ voice: "openai/nova" } as UserSimulatorAgentConfig);
+        Given('UserSimulatorAgent(voice="openai/marin")', () => {
+          sim = userSimulatorAgent({ voice: "openai/marin" } as UserSimulatorAgentConfig);
           stubLlm(sim, "I need help with my account");
           stubSynth(sim);
         });
@@ -189,7 +189,7 @@ describeFeature(
             const lowVolume = (_bytes: Uint8Array): Uint8Array =>
               new Uint8Array(4); // silenced — all zeros
 
-            sim = userSimulatorAgent({ voice: "openai/nova" } as UserSimulatorAgentConfig);
+            sim = userSimulatorAgent({ voice: "openai/marin" } as UserSimulatorAgentConfig);
             stubLlm(sim, "Hello?");
             // Stub synth returns recognizable non-zero bytes so we can detect if
             // low_volume ran: if bytes are all zero, the effect applied.
@@ -262,7 +262,7 @@ describeFeature(
             };
 
             const config: UserSimulatorAgentConfig = {
-              voice: "openai/nova",
+              voice: "openai/marin",
               persona: "An elderly confused customer who speaks slowly",
               audioEffects: [cafeNoise, phoneQuality],
             };
