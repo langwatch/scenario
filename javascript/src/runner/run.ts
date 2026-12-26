@@ -79,12 +79,16 @@ export interface RunOptions {
 
   /**
    * How long `run()` waits, once the scenario ended, for LangWatch to receive
-   * its events and traces, in milliseconds. Defaults to 300000.
+   * its events and traces, in milliseconds. Defaults to 300000. An aborted
+   * run waits at most 5000.
    */
   reportTimeoutMs?: number;
 }
 
 const DEFAULT_REPORT_TIMEOUT_MS = 300_000;
+const ABORTED_REPORT_TIMEOUT_MS = 5_000;
+/** `setTimeout` fires at once for a longer delay. */
+const MAX_TIMER_MS = 2_147_483_647;
 
 /**
  * High-level interface for running a scenario test.
@@ -164,6 +168,11 @@ export async function run(cfg: ScenarioConfig, options?: RunOptions): Promise<Sc
     }
   });
 
+  const reportTimeoutMs = options?.reportTimeoutMs ?? DEFAULT_REPORT_TIMEOUT_MS;
+  if (!(reportTimeoutMs >= 0)) {
+    throw new Error("reportTimeoutMs must be 0 or more");
+  }
+
   options?.abortSignal?.throwIfAborted();
 
   if (!cfg.threadId) {
@@ -184,7 +193,6 @@ export async function run(cfg: ScenarioConfig, options?: RunOptions): Promise<Sc
   const batchRunId = options?.batchRunId ?? getBatchRunId();
   const execution = new ScenarioExecution(cfg, steps, batchRunId, options?.runId);
 
-  const reportTimeoutMs = options?.reportTimeoutMs ?? DEFAULT_REPORT_TIMEOUT_MS;
   let privateTracing: RunTracing | undefined;
   let eventBus: EventBus | null = null;
   let subscription: Subscription | null = null;
@@ -252,10 +260,11 @@ export async function run(cfg: ScenarioConfig, options?: RunOptions): Promise<Sc
 
     return result;
   } finally {
-    await Promise.all([
-      eventBus?.drain(reportTimeoutMs),
-      privateTracing?.flush(reportTimeoutMs),
-    ]);
+    const waitMs = Math.min(
+      reportTimeoutMs,
+      options?.abortSignal?.aborted ? ABORTED_REPORT_TIMEOUT_MS : MAX_TIMER_MS
+    );
+    await Promise.all([eventBus?.drain(waitMs), privateTracing?.flush(waitMs)]);
     subscription?.unsubscribe();
     if (cfg.threadId) {
       judgeSpanCollector.clearSpansForThread(cfg.threadId);

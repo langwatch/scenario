@@ -10,9 +10,21 @@ import { simulateUser, type Interaction } from "../simulate-user";
 const LINES = ["where is my order", "it is A-1001", "cancel it then"];
 
 let models: Server;
+let modelsUrl: string;
 let langwatch: Server;
-let modelRequests: number;
-let events: { type: string; messages?: { role: string; trace_id?: string }[] }[];
+let modelRequests: { model: string; messages: unknown[]; tools?: unknown[] }[];
+let statuses: string[];
+let undecided: boolean;
+let events: {
+  type: string;
+  messages?: {
+    role: string;
+    content?: string;
+    trace_id?: string;
+    toolCallId?: string;
+    toolCalls?: { id: string }[];
+  }[];
+}[];
 let holdModel: boolean;
 let modelAborted: boolean;
 
@@ -21,7 +33,7 @@ const listen = async (server: Server) => {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 };
 
-/** Plays the user and the judge: the judge passes once the user asked to cancel. */
+/** Plays the user and the judge: the judge decides once the user asked to cancel. */
 function complete(body: { messages: { role: string }[]; tools?: any[] }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const tool = (name: string, args: unknown) => ({
     role: "assistant",
@@ -32,16 +44,17 @@ function complete(body: { messages: { role: string }[]; tools?: any[] }) { // es
   });
   const tools = new Map(body.tools?.map((entry) => [entry.function.name, entry.function]));
   if (tools.has("make_verdict"))
-    return JSON.stringify(body.messages).includes("cancel it then")
+    return !undecided && JSON.stringify(body.messages).includes("cancel it then")
       ? tool("make_verdict", {})
       : tool("continue_test", {});
   if (tools.has("finish_test")) {
+    if (undecided) return { role: "assistant", content: "I am not sure." };
     const { properties } = tools.get("finish_test").parameters.properties.criteria;
     return tool("finish_test", {
       criteria: Object.fromEntries(
-        Object.keys(properties).map((key) => [
+        Object.keys(properties).map((key, index) => [
           key,
-          { requirement: key, reasoning: "seen", status: "passed" },
+          { requirement: key, reasoning: "seen", status: statuses[index] ?? "passed" },
         ]),
       ),
       reasoning: "The order was cancelled.",
@@ -54,7 +67,9 @@ function complete(body: { messages: { role: string }[]; tools?: any[] }) { // es
 let model: ReturnType<ReturnType<typeof createOpenAI>["chat"]>;
 
 beforeEach(async () => {
-  modelRequests = 0;
+  modelRequests = [];
+  statuses = [];
+  undecided = false;
   events = [];
   holdModel = false;
   modelAborted = false;
@@ -62,7 +77,7 @@ beforeEach(async () => {
     let text = "";
     request.on("data", (chunk) => (text += chunk));
     request.on("end", () => {
-      modelRequests++;
+      modelRequests.push(JSON.parse(text));
       if (holdModel) {
         response.on("close", () => (modelAborted = true));
         return;
@@ -91,9 +106,11 @@ beforeEach(async () => {
       response.end("{}");
     });
   });
-  model = createOpenAI({ baseURL: await listen(models), apiKey: "none" }).chat("fake");
+  modelsUrl = await listen(models);
+  model = createOpenAI({ baseURL: modelsUrl, apiKey: "none" }).chat("fake");
   vi.stubEnv("LANGWATCH_ENDPOINT", await listen(langwatch));
   vi.stubEnv("LANGWATCH_API_KEY", "test-key");
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for("@langwatch/scenario/eve/options")];
   langwatchReporter();
 });
 
@@ -113,27 +130,36 @@ const approval = {
 } as unknown as Interaction;
 
 /** An eve eval context with an agent that answers every message. */
-function fakeEval({ askOn }: { askOn?: number } = {}) {
-  const sent: { via: "open" | "session" | "respond"; value: unknown }[] = [];
+function fakeEval({
+  askOn,
+  settled = { status: "completed", output: { id: "A-1001" } },
+  asksForever = false,
+}: { askOn?: number; settled?: object; asksForever?: boolean } = {}) {
+  const sent: { via: "open" | "session" | "respond"; value: unknown; options?: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
   const scores: { score: number; label?: string; gate?: boolean }[] = [];
   const controller = new AbortController();
-  const turn = (interactions: Interaction[] = []) => {
+  const turn = (interactions: Interaction[] = [], answered = false) => {
     const id = String(sent.length).padStart(32, "a");
+    const isOpen = interactions.length > 0;
+    const cancel = { callId: "c1", name: "cancel_order", input: {} };
     const made = {
-      events: [{ type: "turn.started", data: { trace: { traceId: id } } }],
+      // Like eve, which does not announce that a turn goes on after an answer.
+      events: answered ? [] : [{ type: "turn.started", data: { trace: { traceId: id } } }],
       interactions,
-      toolCalls: [
-        interactions.length > 0
-          ? { callId: "c1", name: "cancel_order", input: {}, status: "pending" }
-          : {
-              callId: `c${sent.length}`,
-              name: "lookup",
-              input: { q: 1 },
-              output: { ok: true },
-              status: "completed",
-            },
-      ],
-      reply: interactions.length > 0 ? undefined : `reply ${sent.length}`,
+      toolCalls: isOpen
+        ? [{ ...cancel, status: "pending" }]
+        : answered
+          ? [{ ...cancel, ...settled }]
+          : [
+              {
+                callId: `l${sent.length}`,
+                name: "lookup",
+                input: { q: 1 },
+                output: { ok: true },
+                status: "completed",
+              },
+            ],
+      reply: isOpen ? undefined : `reply ${sent.length}`,
       session,
       expectOk: () => made,
     };
@@ -144,9 +170,9 @@ function fakeEval({ askOn }: { askOn?: number } = {}) {
       sent.push({ via: "session", value });
       return turn(sent.length === askOn ? [approval] : []);
     },
-    async respond(value: unknown) {
-      sent.push({ via: "respond", value });
-      return turn();
+    async respond(value: unknown, options?: unknown) {
+      sent.push({ via: "respond", value, options });
+      return turn(asksForever ? [approval] : [], true);
     },
   };
   const t = {
@@ -203,6 +229,66 @@ describe("given a goal that needs more than one message", () => {
   });
 });
 
+describe("given the judge does not accept the conversation", () => {
+  /** @scenario A criterion that did not pass fails the eval */
+  it("gates each criterion with score 0", async () => {
+    statuses = ["failed", "inconclusive"];
+    const { t, scores } = fakeEval();
+    const result = await simulateUser(t, { goal, model, criteria: ["was cancelled", "was polite"] });
+
+    expect(result.success).toBe(false);
+    expect(scores).toEqual([
+      { score: 0, label: "was cancelled", gate: true },
+      { score: 0, label: "was polite", gate: true },
+    ]);
+  });
+});
+
+describe("given the judge does not decide", () => {
+  /** @scenario The conversation ends without a verdict */
+  it("fails the eval after the last message", async () => {
+    undecided = true;
+    const { t, sent, scores } = fakeEval();
+    const result = await simulateUser(t, { goal, model, maxTurns: 2 });
+
+    expect(sent).toHaveLength(2);
+    expect(result.success).toBe(false);
+    expect(scores).toEqual([{ score: 0, label: "conversation finished", gate: true }]);
+  });
+});
+
+describe("given a persona and a second model", () => {
+  /** @scenario The judge has its own model */
+  it("gives the persona to the user and the second model to the judge", async () => {
+    const judgeModel = createOpenAI({ baseURL: modelsUrl, apiKey: "none" }).chat("judge");
+    await simulateUser(fakeEval().t, { goal, model, judgeModel, persona: "in a hurry" });
+
+    const judged = modelRequests.filter((request) => request.model === "judge");
+    const said = modelRequests.filter((request) => request.model === "fake");
+    expect(judged.length).toBeGreaterThan(0);
+    expect(judged.every(({ tools }) => tools)).toBe(true);
+    expect(said).toHaveLength(3);
+    expect(said.every(({ tools }) => !tools)).toBe(true);
+    expect(JSON.stringify(said[0]!.messages)).toContain("in a hurry");
+  });
+});
+
+describe("given eve writes its report as JSON to stdout", () => {
+  /** @scenario stdout stays free for eve's own report */
+  it("prints nothing there", async () => {
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const log = vi.spyOn(console, "log").mockReturnValue(undefined);
+    try {
+      await simulateUser(fakeEval().t, { goal, model });
+      expect(stdout).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      stdout.mockRestore();
+      log.mockRestore();
+    }
+  });
+});
+
 describe("given the agent asks for an approval", () => {
   /** @scenario The agent asks for an approval and there is no handler */
   it("fails with the question and the options", async () => {
@@ -231,6 +317,42 @@ describe("given the agent asks for an approval", () => {
       ...["user", "assistant", "tool", "assistant"],
     ]);
   });
+
+  /** @scenario What happens after an answer stays in the same trace */
+  it("shows the approved call once, with the trace of its turn", async () => {
+    const { t, sent } = fakeEval({ askOn: 2 });
+    await simulateUser(t, { goal, model, onInteraction: () => ({ optionId: "approve" }) });
+
+    const messages = lastSnapshot() ?? [];
+    const second = messages.slice(5, 8);
+    expect(second[0]?.toolCalls?.map(({ id }) => id)).toEqual(["c1"]);
+    expect(second[1]?.toolCallId).toBe("c1");
+    expect(messages.filter(({ toolCallId }) => toolCallId === "c1")).toHaveLength(1);
+    expect(new Set(second.map(({ trace_id }) => trace_id))).toEqual(
+      new Set(["2".padStart(32, "a")]),
+    );
+    expect(sent[2]!.options).toEqual({ headers: expect.anything() });
+  });
+
+  /** @scenario The judge sees that a call failed */
+  it("sends the failure as the call's result", async () => {
+    const { t } = fakeEval({ askOn: 2, settled: { status: "failed", output: "card expired" } });
+    await simulateUser(t, { goal, model, onInteraction: () => ({ optionId: "approve" }) });
+
+    const result = lastSnapshot()?.find(({ toolCallId }) => toolCallId === "c1");
+    expect(result?.content).toContain("failed");
+    expect(result?.content).toContain("card expired");
+  });
+
+  /** @scenario The agent never stops asking */
+  it("gives up after 20 rounds of answers", async () => {
+    const { t, sent } = fakeEval({ askOn: 1, asksForever: true });
+
+    await expect(
+      simulateUser(t, { goal, model, onInteraction: () => ({ optionId: "approve" }) }),
+    ).rejects.toThrow("The agent still asks for answers after 20 rounds.");
+    expect(sent.filter(({ via }) => via === "respond")).toHaveLength(20);
+  });
 });
 
 describe("given eve's time limit fires", () => {
@@ -240,13 +362,13 @@ describe("given eve's time limit fires", () => {
     holdModel = true;
     const run = simulateUser(t, { goal, model });
     run.catch(() => undefined);
-    await vi.waitFor(() => expect(modelRequests).toBe(1));
+    await vi.waitFor(() => expect(modelRequests).toHaveLength(1));
     controller.abort(new Error("Eval timed out"));
 
     await expect(run).rejects.toThrow("Eval timed out");
     await vi.waitFor(() => expect(modelAborted).toBe(true));
     expect(sent).toEqual([]);
-    expect(modelRequests).toBe(1);
+    expect(modelRequests).toHaveLength(1);
   });
 });
 

@@ -4,6 +4,7 @@
  */
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { gunzipSync } from "node:zlib";
 import { createOpenAI } from "@ai-sdk/openai";
 import { context, propagation, trace, type Span } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
@@ -16,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { judgeSpanCollector } from "../../agents/judge/judge-span-collector";
 import { userSimulatorAgent } from "../../agents/user-simulator-agent";
 import { AgentRole, type AgentAdapter, type ScenarioConfig } from "../../domain";
+import { EventBus } from "../../events/event-bus";
 import * as setup from "../../tracing/setup";
 import { run } from "../run";
 
@@ -201,6 +203,63 @@ describe("given a run with private tracing", () => {
   });
 });
 
+describe("given a private run with a LangWatch API key", () => {
+  let server: Server;
+  let endpoint: string;
+  let traces: { token: string | undefined; body: string }[];
+  beforeEach(async () => {
+    disableGlobals();
+    traces = [];
+    server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        if (request.url === "/api/otel/v1/traces")
+          traces.push({
+            token: request.headers.authorization,
+            body: gunzipSync(Buffer.concat(chunks)).toString("hex"),
+          });
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const privateRun = (apiKey: string) =>
+    run(scenario([agent(), user()]), { tracing: "private", langwatch: { endpoint, apiKey } });
+
+  /** @scenario "A private run sends its spans to LangWatch" */
+  it("has sent them when it returns", async () => {
+    const { messages } = await privateRun("key-1");
+
+    expect(traces.map(({ token }) => token)).toEqual(["Bearer key-1"]);
+    expect(traces[0]!.body).toContain(traceIds(messages)[0]);
+  });
+
+  /** @scenario "Private runs at the same time stay apart" */
+  it("sends each run's spans with its own key only", async () => {
+    const results = await Promise.all([privateRun("key-1"), privateRun("key-2")]);
+    const [first, second] = results.map(({ messages }) => traceIds(messages)[0]!);
+
+    expect(first).not.toBe(second);
+    for (const [key, own, other] of [
+      ["key-1", first, second],
+      ["key-2", second, first],
+    ]) {
+      const sent = traces.filter(({ token }) => token === `Bearer ${key}`);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.body).toContain(own);
+      expect(sent[0]!.body).not.toContain(other);
+    }
+  });
+});
+
 describe("given a run without the tracing option", () => {
   /** @scenario "The default does not change" */
   it("initializes tracing as before", async () => {
@@ -262,6 +321,57 @@ describe("given a host that limits the run", () => {
     await expect(
       run(scenario([late, user()]), { tracing: "private", abortSignal: controller.signal })
     ).rejects.toMatchObject({ cause: { message: "eval timed out" } });
+  });
+
+  /** @scenario "A run aborted by a script step does not succeed" */
+  it("rejects when a step of the script succeeds after the abort", async () => {
+    const controller = new AbortController();
+    const config: ScenarioConfig = {
+      ...scenario([agent(), user()]),
+      script: [
+        async (_state, executor) => {
+          controller.abort(new Error("eval timed out"));
+          await executor.succeed();
+        },
+      ],
+    };
+
+    await expect(
+      run(config, { tracing: "private", abortSignal: controller.signal })
+    ).rejects.toThrow("eval timed out");
+  });
+
+  /** @scenario "A report timeout that is not a wait is refused" */
+  it.each([-1, Number.NaN])("refuses %s before it calls anything", async (reportTimeoutMs) => {
+    const called = vi.fn().mockResolvedValue("ok");
+
+    await expect(
+      run(scenario([agent(called), user()]), { tracing: "private", reportTimeoutMs })
+    ).rejects.toThrow("reportTimeoutMs must be 0 or more");
+    expect(called).not.toHaveBeenCalled();
+  });
+
+  /** @scenario "The wait for LangWatch has a limit that timers can hold" */
+  it.each([
+    { reportTimeoutMs: Infinity, aborted: false, waits: 2_147_483_647 },
+    { reportTimeoutMs: Infinity, aborted: true, waits: 5_000 },
+    { reportTimeoutMs: 100, aborted: true, waits: 100 },
+  ])("waits $waits ms at most", async ({ reportTimeoutMs, aborted, waits }) => {
+    const drain = vi.spyOn(EventBus.prototype, "drain");
+    const controller = new AbortController();
+    const answers = agent(async () => {
+      if (aborted) controller.abort(new Error("eval timed out"));
+      return "ok";
+    });
+    await run(scenario([answers, user()]), {
+      tracing: "private",
+      reportTimeoutMs,
+      abortSignal: controller.signal,
+      langwatch: { endpoint: "http://127.0.0.1:1", apiKey: "" },
+    }).catch(() => undefined);
+
+    expect(drain).toHaveBeenCalledExactlyOnceWith(waits);
+    drain.mockRestore();
   });
 
   /** @scenario "A signal that already fired starts nothing" */

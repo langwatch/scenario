@@ -788,6 +788,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           }
           throw error;
         }
+        runAbortSignal()?.throwIfAborted();
 
         if (this.result) {
           const cp = this.compiledCheckpoints;

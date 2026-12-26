@@ -1,6 +1,7 @@
-import { version } from "../../../package.json";
+import { name, version } from "../../../package.json";
 
 export const SOURCE = "eve";
+export const SDK_NAME = name;
 export const VERSION = version;
 
 /** Marks the assertions that hold a judge criterion, so a redacted report can leave its text out. */
@@ -27,8 +28,9 @@ export interface LangWatchOptions {
 const SHARED = Symbol.for("@langwatch/scenario/eve/options");
 const store = globalThis as { [SHARED]?: LangWatchOptions };
 
+/** `redact` stays on once any reporter of the process asked for it. */
 export function shareOptions(options: LangWatchOptions): void {
-  store[SHARED] = options;
+  store[SHARED] = { ...options, redact: options.redact || store[SHARED]?.redact };
 }
 
 export function sharedOptions(): LangWatchOptions {

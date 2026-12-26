@@ -4,6 +4,7 @@ import type { EvalReporter } from "eve/evals/reporters";
 import {
   CRITERION_MARK,
   resolveConnection,
+  SDK_NAME,
   shareOptions,
   SOURCE,
   VERSION,
@@ -56,13 +57,17 @@ async function sendRun(
       headers: {
         "content-type": "application/json",
         "x-auth-token": apiKey,
-        "x-langwatch-sdk-name": "langwatch-eve",
+        "x-langwatch-sdk-name": SDK_NAME,
         "x-langwatch-sdk-version": VERSION,
         "x-langwatch-sdk-language": "typescript",
         ...(projectId ? { "x-project-id": projectId } : {}),
       },
       body: JSON.stringify(body),
       signal,
+      // A followed redirect would take the API key along.
+      redirect: "error",
+    }).catch((error: unknown) => {
+      throw error instanceof TypeError ? new UnreachableError() : error;
     });
     if (!response.ok) throw new RefusedError(response.status, await messageOf(response));
     return response.json();
@@ -163,12 +168,13 @@ function evaluationsOf(result: EveEvalResult, index: number, redact: boolean) {
 
 /** LangWatch keeps one result per evaluator and row, so a repeated name gets a number. */
 function uniqueNames(assertions: readonly AssertionResult[], redact: boolean): string[] {
-  const seen = new Map<string, number>([["verdict", 1]]);
+  const taken = new Set(["verdict"]);
   return assertions.map((assertion) => {
     const name = redact ? redactedName(assertion) : (assertion.key ?? assertion.name);
-    const count = (seen.get(name) ?? 0) + 1;
-    seen.set(name, count);
-    return count === 1 ? name : `${name} (${count})`;
+    let unique = name;
+    for (let count = 2; taken.has(unique); count++) unique = `${name} (${count})`;
+    taken.add(unique);
+    return unique;
   });
 }
 
@@ -202,6 +208,8 @@ function slugOf(name: string): string {
   );
 }
 
+class UnreachableError extends Error {}
+
 class RefusedError extends Error {
   constructor(
     readonly status: number,
@@ -230,6 +238,6 @@ function reasonOf(error: unknown): string {
   }
   if (error instanceof Error && error.name === "TimeoutError")
     return `LangWatch did not answer within ${TIME_LIMIT_MS / 1000} seconds`;
-  if (error instanceof TypeError) return "LangWatch could not be reached";
+  if (error instanceof UnreachableError) return "LangWatch could not be reached";
   return error instanceof Error ? error.message : String(error);
 }

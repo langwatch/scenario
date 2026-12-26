@@ -428,6 +428,8 @@ import { langwatchReporter } from "@langwatch/scenario/eve";
 export default defineEvalConfig({ reporters: [langwatchReporter()] });
 ```
 
+A model id such as `"openai/gpt-6-luna"` goes through the Vercel AI Gateway and needs `AI_GATEWAY_API_KEY`. To use a provider directly, pass its model object, for example `openai("gpt-6-luna")`.
+
 The conversation needs no LangWatch account. The results page needs `LANGWATCH_API_KEY`. All options, approvals and what is sent: [eve in the LangWatch docs](https://langwatch.ai/docs/integration/typescript/integrations/eve).
 
 ## Development

@@ -3,9 +3,9 @@ import { createServer, type IncomingHttpHeaders, type Server, type ServerRespons
 import type { AddressInfo } from "node:net";
 import type { EveEvalResult, EveEvalRunSummary } from "eve/evals";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { version } from "../../../../package.json";
+import { name, version } from "../../../../package.json";
 import { langwatchReporter } from "../reporter";
-import { CRITERION_MARK } from "../settings";
+import { CRITERION_MARK, sharedOptions } from "../settings";
 
 interface Received {
   path: string;
@@ -25,6 +25,7 @@ const json = (response: ServerResponse, status: number, body: unknown) => {
 };
 
 beforeEach(async () => {
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for("@langwatch/scenario/eve/options")];
   received = [];
   printed = [];
   answer = (path, response) =>
@@ -138,7 +139,7 @@ describe("given a LangWatch API key", () => {
     });
 
     /** @scenario Runs are tagged as coming from eve */
-    it("names eve and the version of the add-on", async () => {
+    it("names eve and the Scenario version", async () => {
       await report([result()], { projectId: "project_1" });
 
       expect(received[1]!.body.targets).toEqual([
@@ -147,11 +148,29 @@ describe("given a LangWatch API key", () => {
       for (const { headers } of received) {
         expect(headers).toMatchObject({
           "x-auth-token": "test-key",
-          "x-langwatch-sdk-name": "langwatch-eve",
+          "x-langwatch-sdk-name": name,
           "x-langwatch-sdk-version": version,
           "x-project-id": "project_1",
         });
       }
+    });
+  });
+
+  describe("when a numbered name is already an assertion's own name", () => {
+    /** @scenario Assertions with the same name stay apart */
+    it("takes the next free number", async () => {
+      const assertions = ["score", "score", "score (2)"].map((key) => ({
+        key,
+        name: "score",
+        severity: "gate",
+        score: 1,
+        passed: true,
+        errored: false,
+      }));
+      await report([result({ assertions } as never)]);
+
+      const names = received[1]!.body.evaluations.map(({ evaluator }: any) => evaluator); // eslint-disable-line @typescript-eslint/no-explicit-any
+      expect(names).toEqual(["verdict", "score", "score (2)", "score (2) (2)"]);
     });
   });
 
@@ -223,6 +242,27 @@ describe("given something is wrong with LangWatch", () => {
     expect(printed).toEqual(["LangWatch: results not sent, LangWatch could not be reached"]);
   });
 
+  /** @scenario A redirect does not take the API key along */
+  it("does not follow a redirect", async () => {
+    answer = (_path, response) => {
+      response.writeHead(307, { location: `${endpoint}/elsewhere` });
+      response.end();
+    };
+    await report([result()]);
+
+    expect(received.map(({ path }) => path)).toEqual(["/api/experiment/init"]);
+    expect(printed).toEqual(["LangWatch: results not sent, LangWatch could not be reached"]);
+  });
+
+  /** @scenario A result the reporter cannot read */
+  it("does not blame the network", async () => {
+    await report([result({ result: undefined as never })]);
+
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatch(/^LangWatch: results not sent, /);
+    expect(printed[0]).not.toContain("could not be reached");
+  });
+
   /** @scenario LangWatch does not answer */
   it("gives up within its time limit", async () => {
     answer = () => undefined;
@@ -287,5 +327,13 @@ describe("given redact is on", () => {
       ["criterion", 0],
       ["messageIncludes", 1],
     ]);
+  });
+
+  /** @scenario Two reporters and one asks for redaction */
+  it("stays on for simulateUser when a later reporter does not set it", () => {
+    langwatchReporter({ redact: true });
+    langwatchReporter({ projectId: "project_1" });
+
+    expect(sharedOptions()).toMatchObject({ projectId: "project_1", redact: true });
   });
 });

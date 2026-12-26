@@ -69,8 +69,9 @@ export async function simulateUser(
   t: EveEvalContext,
   options: SimulateUserOptions,
 ): Promise<SimulateUserResult> {
-  // eve prints the link of the run; a browser tab per conversation is not wanted.
+  // No browser tab per conversation, and nothing on stdout, where `eve eval --json` writes.
   process.env.SCENARIO_BROWSER ??= "never";
+  process.env.SCENARIO_DISABLE_SIMULATION_REPORT_INFO ??= "1";
 
   // Here, so that a config with only the reporter does not load it.
   const scenario = await import("@langwatch/scenario");
@@ -169,14 +170,17 @@ class Conversation {
     let turn = this.#record(
       await (this.#session ? this.#session.send(text, request) : this.t.send(text, request)),
     );
-    messages.push(...messagesOf(turn));
+    // eve continues the same turn after an answer, without naming its trace again.
+    const traceId = traceIdOf(turn);
+    messages.push(...messagesOf(turn, traceId));
     for (let round = 0; ; round++) {
       const open = turn.interactions.filter(({ status }) => status === "open");
       if (open.length === 0) return messages;
       if (round === MAX_ANSWER_ROUNDS)
         throw new Error(`The agent still asks for answers after ${MAX_ANSWER_ROUNDS} rounds.`);
-      turn = this.#record(await turn.session.respond(await this.#answer(open, turn)));
-      messages.push(...messagesOf(turn));
+      const answers = await this.#answer(open, turn);
+      turn = this.#record(await turn.session.respond(answers, request));
+      messages.push(...messagesOf(turn, traceIdOf(turn) ?? traceId));
     }
   }
 
@@ -210,8 +214,7 @@ function unansweredMessage({ request, call }: Interaction): string {
 }
 
 /** A call that waits for an approval is left out: it comes back, settled, after the answer. */
-function messagesOf(turn: EveEvalTurn): AgentMessage[] {
-  const traceId = traceIdOf(turn);
+function messagesOf(turn: EveEvalTurn, traceId: string | undefined): AgentMessage[] {
   const settled = turn.toolCalls.filter(({ status }) => status !== "pending");
   const messages: AgentMessage[] = settled.flatMap((call) => [
     {
@@ -234,12 +237,22 @@ function messagesOf(turn: EveEvalTurn): AgentMessage[] {
           type: "tool-result" as const,
           toolCallId: call.callId,
           toolName: call.name,
-          output: { type: "json" as const, value: (call.output ?? null) as never },
+          output: outputOf(call),
         },
       ],
     },
   ]);
   return turn.reply ? [...messages, { role: "assistant", content: turn.reply, traceId }] : messages;
+}
+
+/** The judge has to see that a call failed or was denied. */
+function outputOf({ status, output }: EveEvalTurn["toolCalls"][number]) {
+  return status === "completed"
+    ? { type: "json" as const, value: (output ?? null) as never }
+    : {
+        type: "error-text" as const,
+        value: output === undefined ? status : `${status}: ${JSON.stringify(output)}`,
+      };
 }
 
 function traceIdOf(turn: EveEvalTurn): string | undefined {

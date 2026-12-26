@@ -70,6 +70,12 @@ Feature: Run a scenario inside a framework that owns OpenTelemetry
     Then the run rejects with the reason of the abort as its cause
 
   @unit
+  Scenario: A run aborted by a script step does not succeed
+    Given a script step that aborts the signal and then ends the run as passed
+    When the scenario runs
+    Then the run rejects with the reason of the abort
+
+  @unit
   Scenario: A signal that already fired starts nothing
     Given an abort signal that already fired
     When a scenario runs with it
@@ -84,8 +90,30 @@ Feature: Run a scenario inside a framework that owns OpenTelemetry
     Then the run returns its result without waiting for LangWatch any longer
 
   @unit
+  Scenario: A report timeout that is not a wait is refused
+    When a scenario runs with a report timeout that is negative or not a number
+    Then the run rejects before it calls an agent
+
+  @unit
+  Scenario: The wait for LangWatch has a limit that timers can hold
+    When a scenario runs with an endless report timeout
+    Then the run waits for LangWatch for 2147483647 milliseconds at most
+    And an aborted run waits for 5000 milliseconds at most
+
+  @unit
   Scenario: A reply of several messages arrives whole
     Given an agent that answers with a tool call, its result and a text at once
     When the scenario runs
     Then every event has a later timestamp than the one before it
-    And LangWatch, which keeps one snapshot per millisecond, shows the text
+    And the last message snapshot holds the text
+
+  @unit
+  Scenario: A private run sends its spans to LangWatch
+    Given LANGWATCH_API_KEY is set
+    When the run returns
+    Then LangWatch has received the spans of the run's trace
+
+  @unit
+  Scenario: Private runs at the same time stay apart
+    When two private runs with different API keys run in parallel
+    Then each key receives the spans of its own run only
