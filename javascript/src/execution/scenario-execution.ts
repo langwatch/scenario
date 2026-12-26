@@ -1,8 +1,11 @@
-import { context, type Span, SpanStatusCode } from "@opentelemetry/api";
+import { isValidTraceId, type Span, SpanStatusCode } from "@opentelemetry/api";
 import { trace } from "@opentelemetry/api";
 import { ModelMessage } from "ai";
 import { getLangWatchTracer } from "langwatch";
-import { attributes } from "langwatch/observability";
+import {
+  attributes,
+  getLangWatchTracerFromProvider,
+} from "langwatch/observability";
 import { filter, Observable, Subject } from "rxjs";
 import {
   ScenarioExecutionState,
@@ -21,6 +24,7 @@ import {
   type AgentInput,
   type JudgmentRequest,
   type ScriptStep,
+  type AgentMessage,
   type AgentReturnTypes,
   type ScenarioExecutionLike,
   type AgentAdapter,
@@ -60,6 +64,11 @@ import {
   collectMessageTraceIds,
   remoteTraceFetcher,
 } from "../tracing/remote-trace-fetcher";
+import {
+  privateProvider,
+  runAbortSignal,
+  runContext as context,
+} from "../tracing/run-context";
 import {
   ATTR_SCENARIO_SDK_NAME,
   ATTR_SCENARIO_SDK_VERSION,
@@ -258,6 +267,13 @@ interface CheckpointCriteria {
   criteria?: CriterionResult[];
 }
 
+/** The trace an agent says its reply came from, when it names a valid one. */
+function ownTraceId(message: AgentMessage): string | undefined {
+  return message.traceId && isValidTraceId(message.traceId)
+    ? message.traceId
+    : undefined;
+}
+
 export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorState {
   /**
    * LangWatch tracer for scenario execution, taken on first use: with
@@ -266,7 +282,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    */
   private _tracer?: ReturnType<typeof getLangWatchTracer>;
   private get tracer(): ReturnType<typeof getLangWatchTracer> {
-    return (this._tracer ??= getLangWatchTracer("@langwatch/scenario"));
+    const provider = privateProvider();
+    return (this._tracer ??= provider
+      ? getLangWatchTracerFromProvider(provider, "@langwatch/scenario")
+      : getLangWatchTracer("@langwatch/scenario"));
   }
 
   /** The current state of the scenario execution */
@@ -769,6 +788,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           }
           throw error;
         }
+        runAbortSignal()?.throwIfAborted();
 
         if (this.result) {
           const cp = this.compiledCheckpoints;
@@ -1187,6 +1207,9 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       pendingMessagesCount: this.pendingMessages.get(idx)?.length ?? 0,
     });
 
+    const abortSignal = runAbortSignal();
+    abortSignal?.throwIfAborted();
+
     const startTime = Date.now();
 
     // Create agent span as child of the turn span
@@ -1233,11 +1256,13 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
             requestedRole: role,
             judgmentRequest: judgmentRequest,
             propagationHeaders: buildPropagationHeaders(),
+            abortSignal,
             scenarioState: this.state,
             scenarioConfig: this.config,
           };
 
           const agentResponse = await agent.call(agentInput);
+          abortSignal?.throwIfAborted();
           const endTime = Date.now();
           const duration = endTime - startTime;
 
@@ -1326,7 +1351,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           for (const message of outgoing) {
             this.state.addMessage({
               ...message,
-              traceId,
+              traceId: ownTraceId(message) ?? traceId,
             });
             this.broadcastMessage(message, idx);
           }
@@ -2791,13 +2816,21 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     this.eventSubject.next(event);
   }
 
+  private lastEventAt = 0;
+
+  /** Never the same twice: LangWatch keeps one message snapshot per run and millisecond. */
+  private nextEventTimestamp(): number {
+    this.lastEventAt = Math.max(Date.now(), this.lastEventAt + 1);
+    return this.lastEventAt;
+  }
+
   /**
    * Creates base event properties shared across all scenario events.
    */
   private makeBaseEvent({ scenarioRunId }: { scenarioRunId: string }) {
     return {
       type: "placeholder", // This will be replaced by the specific event type
-      timestamp: Date.now(),
+      timestamp: this.nextEventTimestamp(),
       batchRunId: this.batchRunId,
       scenarioId: this.config.id,
       scenarioRunId,

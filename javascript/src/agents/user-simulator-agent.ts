@@ -1,5 +1,6 @@
 import { ModelMessage } from "ai";
 
+import { toLanguageModel } from "./ai-sdk-7-model";
 import { createLLMInvoker } from "./llm-invoker.factory";
 import { TestingAgentConfig, InvokeLLMParams, InvokeLLMResult } from "./types";
 import { messageRoleReversal } from "./utils";
@@ -488,7 +489,7 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
       attempt++
     ) {
       const completion = await this.invokeLLM({
-        model: mergedConfig.model,
+        model: toLanguageModel(mergedConfig.model),
         messages: reversedMessages,
         temperature: mergedConfig.temperature,
         maxOutputTokens: mergedConfig.maxTokens,

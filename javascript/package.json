@@ -15,7 +15,7 @@
     "clean": "rm -rf dist *.tgz",
     "build": "tsup",
     "buildpack": "pnpm run build && pnpm pack",
-    "smoke:dist": "node -e \"require('./dist/index.js'); console.log('CJS dist loads OK')\" && node -e \"import('./dist/index.mjs').then(() => console.log('ESM dist loads OK'), (e) => { console.error(e); process.exit(1); })\"",
+    "smoke:dist": "node -e \"require('./dist/index.js'); require('./dist/integrations/eve/index.js'); console.log('CJS dist loads OK')\" && node -e \"Promise.all([import('./dist/index.mjs'), import('./dist/integrations/eve/index.mjs')]).then(() => console.log('ESM dist loads OK'), (e) => { console.error(e); process.exit(1); })\"",
     "watch": "pnpm run build -- --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
@@ -87,11 +87,13 @@
     "@typescript-eslint/parser": "^8.48.0",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "@vitest/coverage-v8": "4.1.12",
+    "ai-sdk-7-openai": "npm:@ai-sdk/openai@^4.0.144",
     "dotenv": "^17.2.3",
     "eslint": "^9.39.1",
     "eslint-import-resolver-typescript": "^4.4.4",
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-unused-imports": "^4.3.0",
+    "eve": "1.28.0",
     "globals": "^17.11.0",
     "jest": "^30.2.0",
     "ts-jest": "^29.4.5",
@@ -126,12 +128,18 @@
       "types": "./dist/integrations/vitest/config.d.ts",
       "require": "./dist/integrations/vitest/config.js",
       "import": "./dist/integrations/vitest/config.mjs"
+    },
+    "./eve": {
+      "types": "./dist/integrations/eve/index.d.ts",
+      "require": "./dist/integrations/eve/index.js",
+      "import": "./dist/integrations/eve/index.mjs"
     }
   },
   "peerDependencies": {
     "@elevenlabs/elevenlabs-js": ">=2.51.0",
     "@google/genai": ">=2.0.0",
     "ai": ">=6.0.0",
+    "eve": "*",
     "vitest": ">=3.2.4"
   },
   "peerDependenciesMeta": {
@@ -139,6 +147,9 @@
       "optional": true
     },
     "@google/genai": {
+      "optional": true
+    },
+    "eve": {
       "optional": true
     }
   },
