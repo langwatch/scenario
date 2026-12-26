@@ -165,6 +165,7 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     When the base branch of the PR changes (`action == 'edited'` with `changes.base`)
     Then only the `dismiss-approvals-on-base-change` job runs, with write access to pull requests alone
     And that job dismisses every APPROVE review of the bot and leaves the reviews of people
+    And that job fails while an APPROVE review of the bot is left
     And a run that started on the earlier base submits no APPROVE review
 
   @unit
