@@ -34,7 +34,6 @@ const FULL_WORDS = new Map([
   ["pls", "please"],
   ["plz", "please"],
   ["thx", "thanks"],
-  ["u", "you"],
   ["cannot", "cant"],
   ["mr", "mister"],
   ["mrs", "missus"],
@@ -157,7 +156,7 @@ function toWords(text: string): string[] {
       spelling = false;
     }
     // "A C" and "AC" are the same word.
-    const letter = /^[a-z]$/.test(token) && !FULL_WORDS.has(token);
+    const letter = /^[a-z]$/.test(token);
     if (letter && spelling) words.push(`${words.pop()}${token}`);
     else words.push(FULL_WORDS.get(token) ?? token);
     spelling = letter;

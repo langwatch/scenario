@@ -40,7 +40,6 @@ _FULL_WORDS: Dict[str, str] = {
     "pls": "please",
     "plz": "please",
     "thx": "thanks",
-    "u": "you",
     "cannot": "cant",
     "mr": "mister",
     "mrs": "missus",
@@ -147,7 +146,7 @@ def _words(text: str) -> List[str]:
             words.append(number.digits)
             number, spelling = None, False
         # "A C" and "AC" are the same word.
-        letter = len(token) == 1 and token.isascii() and token not in _FULL_WORDS
+        letter = len(token) == 1 and token.isascii()
         if letter and spelling:
             words[-1] += token
         else:

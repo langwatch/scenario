@@ -28,6 +28,7 @@ from scenario.voice._spoken_text import said_the_text
         ("We had 2,027 calls.", "We had two thousand twenty-seven calls."),
         ("In 2027.", "In twenty twenty-seven."),
         ("100%", "A hundred percent."),
+        ("Is it USB?", "Is it U S B?"),
         ("We sold 1200000 units on the 21st.", "We sold one million two hundred thousand units on the twenty-first."),
         ("...", ""),
     ],
