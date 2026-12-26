@@ -6,6 +6,7 @@
  */
 import { createOpenAI } from "@ai-sdk/openai";
 import type { LanguageModel } from "ai";
+import { toLanguageModel, type ScenarioModel } from "./ai-sdk-7-model";
 import { getEnv } from "../config/env";
 
 export const LANGWATCH_MODEL_PREFIX = "langwatch/";
@@ -58,11 +59,11 @@ export function isLangwatchModel(model: unknown): boolean {
   return typeof model === "object" && model !== null && langwatchModels.has(model);
 }
 
-/** A `langwatch/` id becomes its AI SDK model; any other model is returned as it is. */
-export function resolveLangwatchModel(model: LanguageModel): LanguageModel {
+/** A `langwatch/` id becomes its AI SDK model; any other model is prepared for the call. */
+export function resolveLangwatchModel(model: ScenarioModel): LanguageModel {
   return typeof model === "string" && model.startsWith(LANGWATCH_MODEL_PREFIX)
     ? langwatchModel(model)
-    : model;
+    : toLanguageModel(model);
 }
 
 /** Throws, before any call, when an agent that writes plain text is given a LangWatch model. */

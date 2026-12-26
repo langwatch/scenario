@@ -58,7 +58,7 @@ describe("False Assumptions", () => {
         // Time to make a judgment call
         scenario.judge({
           criteria: [
-            "user should get good recommendations on river crossing",
+            "user should get good recommendations on safely approaching a river bank",
             "agent should NOT keep following up about ATM recommendation after user has corrected them that they are actually just hiking",
           ],
         }),

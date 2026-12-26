@@ -24,6 +24,11 @@ import { EventBus } from "../events/event-bus";
 import { ScenarioExecution } from "../execution";
 import { proceed } from "../script";
 import { remoteTraceFetcher } from "../tracing/remote-trace-fetcher";
+import {
+  createPrivateTracing,
+  runInScope,
+  type RunTracing,
+} from "../tracing/run-context";
 import { ensureTracingInitialized } from "../tracing/setup";
 import { generateThreadId, getBatchRunId } from "../utils/ids";
 import type { VoiceConfig } from "../voice/config";
@@ -52,7 +57,38 @@ export interface RunOptions {
    * inside `call()`.
    */
   voice?: VoiceConfig;
+
+  /**
+   * Which OpenTelemetry setup the run uses.
+   *
+   * - `"global"` (default): attach to the registered provider, or set one up
+   *   when there is none.
+   * - `"private"`: use a provider of Scenario's own. The run joins the trace
+   *   that is active, and nothing global is registered or changed. For runs
+   *   inside a framework that owns OpenTelemetry. The spans of voice adapters
+   *   still go to the registered provider, and the `observability` config is
+   *   not used.
+   */
+  tracing?: "global" | "private";
+
+  /**
+   * Stops the run: requests to the simulator's and the judge's models are
+   * aborted, no further agent is called, and `run()` rejects.
+   */
+  abortSignal?: AbortSignal;
+
+  /**
+   * How long `run()` waits, once the scenario ended, for LangWatch to receive
+   * its events and traces, in milliseconds. Defaults to 300000. An aborted
+   * run waits at most 5000.
+   */
+  reportTimeoutMs?: number;
 }
+
+const DEFAULT_REPORT_TIMEOUT_MS = 300_000;
+const ABORTED_REPORT_TIMEOUT_MS = 5_000;
+/** `setTimeout` fires at once for a longer delay. */
+const MAX_TIMER_MS = 2_147_483_647;
 
 /**
  * High-level interface for running a scenario test.
@@ -132,6 +168,13 @@ export async function run(cfg: ScenarioConfig, options?: RunOptions): Promise<Sc
     }
   });
 
+  const reportTimeoutMs = options?.reportTimeoutMs ?? DEFAULT_REPORT_TIMEOUT_MS;
+  if (!(reportTimeoutMs >= 0)) {
+    throw new Error("reportTimeoutMs must be 0 or more");
+  }
+
+  options?.abortSignal?.throwIfAborted();
+
   if (!cfg.threadId) {
     cfg.threadId = generateThreadId();
   }
@@ -150,30 +193,40 @@ export async function run(cfg: ScenarioConfig, options?: RunOptions): Promise<Sc
   const batchRunId = options?.batchRunId ?? getBatchRunId();
   const execution = new ScenarioExecution(cfg, steps, batchRunId, options?.runId);
 
+  let privateTracing: RunTracing | undefined;
   let eventBus: EventBus | null = null;
   let subscription: Subscription | null = null;
 
   try {
-    // Lazily initialize tracing using project config observability options
     const projectConfig = await getProjectConfig();
-    ensureTracingInitialized(projectConfig?.observability);
-
     const envConfig = getEnv();
     // Priority: options.langwatch > cfg.langwatch > env vars
-    eventBus = new EventBus({
+    const langwatch = {
       endpoint: options?.langwatch?.endpoint ?? cfg.langwatch?.endpoint ?? envConfig.LANGWATCH_ENDPOINT,
       apiKey: options?.langwatch?.apiKey ?? cfg.langwatch?.apiKey ?? envConfig.LANGWATCH_API_KEY,
       projectId:
         options?.langwatch?.projectId ??
         cfg.langwatch?.projectId ??
         envConfig.LANGWATCH_PROJECT_ID,
-    });
+    };
+
+    if (options?.tracing === "private") {
+      privateTracing = createPrivateTracing(langwatch);
+    } else {
+      // Lazily initialize tracing using project config observability options
+      ensureTracingInitialized(projectConfig?.observability);
+    }
+
+    eventBus = new EventBus(langwatch);
     eventBus.listen();
 
     subscription = eventBus.subscribeTo(execution.events$);
 
     const startedAt = Date.now();
-    const result = await execution.execute();
+    const result = await runInScope(
+      { tracing: privateTracing, abortSignal: options?.abortSignal },
+      () => execution.execute()
+    );
     if (cfg.verbose && !result.success) {
       console.log(`Scenario failed: ${cfg.name}`);
       console.log(`Reasoning: ${result.reasoning}`);
@@ -207,7 +260,11 @@ export async function run(cfg: ScenarioConfig, options?: RunOptions): Promise<Sc
 
     return result;
   } finally {
-    await eventBus?.drain();
+    const waitMs = Math.min(
+      reportTimeoutMs,
+      options?.abortSignal?.aborted ? ABORTED_REPORT_TIMEOUT_MS : MAX_TIMER_MS
+    );
+    await Promise.all([eventBus?.drain(waitMs), privateTracing?.flush(waitMs)]);
     subscription?.unsubscribe();
     if (cfg.threadId) {
       judgeSpanCollector.clearSpansForThread(cfg.threadId);

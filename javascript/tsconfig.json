@@ -5,6 +5,7 @@
     "module": "ESNext",
     "lib": ["ES2023"],
     "moduleResolution": "bundler",
+    "paths": { "@langwatch/scenario": ["./src/index.ts"] },
     "declaration": true,
     "declarationMap": true,
     "sourceMap": true,
