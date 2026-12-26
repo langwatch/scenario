@@ -3,7 +3,8 @@
  *
  * Compares the text with the transcript word by word. Case, punctuation and
  * stage directions such as `[laughs]` do not count, numbers are equal as digits
- * and as English words, and common abbreviations equal the full word.
+ * and as English words, and common abbreviations equal the full word. A number,
+ * currency or weekday that changed is never accepted.
  */
 
 /** One word in this many may differ. Shorter lines must match completely. */
@@ -30,6 +31,7 @@ const SCALES = new Map([
   ["million", 1_000_000],
 ]);
 const FULL_WORDS = new Map([
+  ["u", "you"],
   ["ok", "okay"],
   ["pls", "please"],
   ["plz", "please"],
@@ -55,11 +57,20 @@ const FULL_WORDS = new Map([
   ["lbs", "pounds"],
   ["mins", "minutes"],
   ["min", "minutes"],
+  ["negative", "minus"],
+  ["dollar", "dollars"],
+  ["euro", "euros"],
+  ["pound", "pounds"],
 ]);
+const SIGNS = new Map([
+  ["$", "dollars"],
+  ["\u20ac", "euros"],
+  ["\u00a3", "pounds"],
+]);
+const CURRENCY = /^(?:dollars|euros|pounds)$/;
+const WEEKDAY = /^(?:mon|tues|wednes|thurs|fri|satur|sun)day$/;
 /** Words that belong to the number before them. */
-const JOINERS = new Set(
-  "and point percent dollar dollars cent cents euro euros".split(" "),
-);
+const JOINERS = new Set("and percent cent cents pence".split(" "));
 /** Thai, Lao, Japanese and Chinese put no spaces between words. */
 const UNSPACED = "\\u0e00-\\u0eff\\u3040-\\u30ff\\u3400-\\u9fff";
 const TOKEN = new RegExp(
@@ -67,7 +78,7 @@ const TOKEN = new RegExp(
   "gu",
 );
 
-const isNumber = (word: string) => /^\p{Nd}+$/u.test(word);
+const isNumber = (word: string) => /^\p{Nd}+(?:\.\p{Nd})?$/u.test(word);
 
 /** Collects one number, spoken or written, as a string of digits. */
 class SpokenNumber {
@@ -113,6 +124,14 @@ class SpokenNumber {
     this.thousands = 0;
     this.rest = null;
   }
+
+  /** The digits. Only a single decimal keeps its point: 1.5 is not 15. */
+  toString(): string {
+    this.flush();
+    return isNumber(this.digits)
+      ? this.digits
+      : this.digits.replaceAll(".", "");
+  }
 }
 
 /** Splits into words. A number becomes one word of digits. */
@@ -122,11 +141,18 @@ function toWords(text: string): string[] {
     .normalize("NFKC")
     .toLowerCase()
     .replace(/['\u2019]/g, "")
+    .replace(
+      /([$\u20ac\u00a3])\s*(\d(?:[\d.,]*\d)?)/g,
+      (_, sign: string, amount: string) => `${amount} ${SIGNS.get(sign)} `,
+    )
+    .replace(/(?<!\S)[-\u2212](?=\d)/g, "minus ")
     .replace(/(?<=\d)(?:st|nd|rd|th|[.:]00)\b/g, "")
+    .replace(/(?<=\d)[.,](?=\d(?!\d))/g, " point ")
     .replace(/\ba (?=(?:hundred|thousand|million)\b)/g, "one ");
 
   const words: string[] = [];
   let number: SpokenNumber | null = null;
+  let currencies: string[] = [];
   let spelling = false;
   for (const token of clean.match(TOKEN) ?? []) {
     const value = VALUES.get(token);
@@ -146,30 +172,64 @@ function toWords(text: string): string[] {
         number.addDigits("0");
         continue;
       }
+      if (token === "point") {
+        number.addDigits(".");
+        continue;
+      }
+      const currency = FULL_WORDS.get(token) ?? token;
+      if (CURRENCY.test(currency)) {
+        number.flush();
+        currencies.push(currency);
+        continue;
+      }
       if (JOINERS.has(token)) {
         if (token !== "and") number.flush();
         continue;
       }
-      number.flush();
-      words.push(number.digits);
+      words.push(String(number), ...currencies);
       number = null;
+      currencies = [];
       spelling = false;
     }
     // "A C" and "AC" are the same word.
     const letter = /^[a-z]$/.test(token);
     if (letter && spelling) words.push(`${words.pop()}${token}`);
-    else words.push(FULL_WORDS.get(token) ?? token);
+    else words.push(token);
     spelling = letter;
   }
-  if (number) {
-    number.flush();
-    words.push(number.digits);
-  }
-  return words;
+  if (number) words.push(String(number), ...currencies);
+  return words.map((word) => FULL_WORDS.get(word) ?? word);
+}
+
+const dropCurrencies = (words: string[]) =>
+  words.filter(
+    (word, index) =>
+      !(CURRENCY.test(word) && isNumber(words[index - 1] ?? "")),
+  );
+
+/** Whether both lists hold as many words of this kind, but not the same ones. */
+function changed(kind: RegExp, wanted: string[], said: string[]): boolean {
+  const before = wanted.filter((word) => kind.test(word));
+  const after = said.filter((word) => kind.test(word));
+  return before.length === after.length && before.join(" ") !== after.join(" ");
+}
+
+/** Equal but for small numbers written as a word we cannot read: 3 and "drie". */
+function equalButForSmallNumbers(wanted: string[], said: string[]): boolean {
+  return (
+    wanted.length > 1 &&
+    wanted.length === said.length &&
+    wanted.every((word, index) => {
+      const other = said[index] ?? "";
+      if (word === other) return true;
+      const number = isNumber(word) ? word : other;
+      return isNumber(word) !== isNumber(other) && number.length <= 2;
+    })
+  );
 }
 
 const countNegations = (words: string[]) =>
-  words.filter((word) => /^(?:no|not|never|.+nt)$/.test(word)).length;
+  words.filter((word) => /^(?:no|not|never|minus|.+nt)$/.test(word)).length;
 
 /** How many words must be added, dropped or changed to get the other list. */
 function countDifferences(wanted: string[], said: string[]): number {
@@ -193,14 +253,24 @@ function countDifferences(wanted: string[], said: string[]): number {
 
 /** Whether `spoken` is a reading of `text`, from its first word to its last. */
 export function saidTheText(text: string, spoken: string): boolean {
-  const wanted = toWords(text);
-  const said = toWords(spoken);
+  let wanted = toWords(text);
+  let said = toWords(spoken);
   if (wanted.length === 0) return true;
   if (said.length === 0) return false;
+  // "$5" may be read as "five".
+  if (!said.some((word) => CURRENCY.test(word))) wanted = dropCurrencies(wanted);
+  if (!wanted.some((word) => CURRENCY.test(word))) said = dropCurrencies(said);
   if (wanted.join("") === said.join("")) return true;
+  if (
+    countNegations(wanted) !== countNegations(said) ||
+    changed(CURRENCY, wanted, said) ||
+    changed(WEEKDAY, wanted, said)
+  ) {
+    return false;
+  }
+  if (equalButForSmallNumbers(wanted, said)) return true;
   return (
     wanted.filter(isNumber).join(" ") === said.filter(isNumber).join(" ") &&
-    countNegations(wanted) === countNegations(said) &&
     wanted[0] === said[0] &&
     wanted.at(-1) === said.at(-1) &&
     countDifferences(wanted, said) <=
