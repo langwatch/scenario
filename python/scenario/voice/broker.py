@@ -38,8 +38,7 @@ OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 #: The vendor's default, used when ``ELEVENLABS_BASE_URL`` is unset.
 ELEVENLABS_DEFAULT_BASE_URL = "https://api.elevenlabs.io"
 
-#: The Realtime socket, dialled at the vendor unless ``OPENAI_REALTIME_URL`` is set.
-REALTIME_URL_TEMPLATE = "wss://api.openai.com/v1/realtime?model={model}"
+OPENAI_HOST = "api.openai.com"
 
 REALTIME_MINT_PATH = "/realtime/client_secrets"
 ELEVENLABS_SIGNED_URL_PATH = "/v1/convai/conversation/get-signed-url"
@@ -131,13 +130,45 @@ class MintResult:
     status: int = 0
 
 
-def resolve_realtime_url(model: str) -> str:
-    """The Realtime WebSocket address, from ``OPENAI_REALTIME_URL`` or the vendor.
+_warned_base_urls: set[str] = set()
 
-    ``{model}`` in the variable is replaced with the model.
+
+def openai_host(base_url: str) -> Optional[str]:
+    """The host of an OpenAI base URL, regional ones included, else ``None``."""
+    try:
+        host = urlparse(base_url).hostname or ""
+    except ValueError:
+        return None
+    return host if host == OPENAI_HOST or host.endswith(f".{OPENAI_HOST}") else None
+
+
+def resolve_realtime_url(model: str, mint_base_url: Optional[str] = None) -> str:
+    """The Realtime WebSocket address.
+
+    ``OPENAI_REALTIME_URL`` wins, with ``{model}`` replaced by the model.
+    Otherwise the socket follows the base URL the session is minted at
+    (``OPENAI_BASE_URL`` when omitted) if that is an OpenAI host, so a regional
+    host such as ``eu.api.openai.com`` keeps text and audio in its region. A
+    gateway or proxy only starts the session, and the socket still goes to
+    api.openai.com.
     """
-    template = os.environ.get("OPENAI_REALTIME_URL") or REALTIME_URL_TEMPLATE
-    return template.replace("{model}", model)
+    configured = os.environ.get("OPENAI_REALTIME_URL")
+    if configured:
+        return configured.replace("{model}", model)
+
+    base_url = (
+        mint_base_url or os.environ.get("OPENAI_BASE_URL") or OPENAI_DEFAULT_BASE_URL
+    )
+    host = openai_host(base_url)
+    if host is None and base_url not in _warned_base_urls:
+        _warned_base_urls.add(base_url)
+        logger.warning(
+            "Realtime text and audio go to %s, not through %s. "
+            "Set OPENAI_REALTIME_URL to send them elsewhere.",
+            OPENAI_HOST,
+            base_url,
+        )
+    return f"wss://{host or OPENAI_HOST}/v1/realtime?model={model}"
 
 
 def resolve_realtime_mint_endpoint(

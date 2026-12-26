@@ -228,7 +228,9 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
 
     @property
     def url(self) -> str:
-        return resolve_realtime_url(self.model)
+        return resolve_realtime_url(
+            self.model, self._mint.base_url if self._mint else None
+        )
 
     @property
     def brokered(self) -> bool:

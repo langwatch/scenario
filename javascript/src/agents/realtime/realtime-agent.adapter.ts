@@ -33,6 +33,7 @@ import {
   type RealtimeMintEndpoint,
   type RealtimeUsage,
 } from "../../voice/broker";
+import { resolveRealtimeUrl } from "../../voice/realtime-url";
 import {
   OPENAI_REALTIME_MODEL,
   OPENAI_STT_MODEL,
@@ -227,6 +228,9 @@ export class RealtimeAgentAdapter extends AgentAdapter {
    *
    * An explicit `params.apiKey` skips the mint: the caller has already said
    * which credential to dial with.
+   *
+   * The socket follows `OPENAI_REALTIME_URL`, or `OPENAI_BASE_URL` when that is
+   * a regional OpenAI host. `params.url` wins over both.
    */
   async connect(
     params?: Parameters<RealtimeSession["connect"]>[0] | undefined
@@ -236,7 +240,11 @@ export class RealtimeAgentAdapter extends AgentAdapter {
     this.mintEndpoint = null;
     this.sessionUsage = null;
     if (apiKey) {
-      await this.session.connect({ apiKey, ...rest });
+      await this.session.connect({
+        apiKey,
+        ...this.socketAddress(params?.model),
+        ...rest,
+      });
       return;
     }
 
@@ -280,6 +288,7 @@ export class RealtimeAgentAdapter extends AgentAdapter {
     try {
       await this.session.connect({
         apiKey: credential.socketKey,
+        ...this.socketAddress(params?.model),
         ...rest,
       });
     } catch (error) {
@@ -345,6 +354,29 @@ export class RealtimeAgentAdapter extends AgentAdapter {
       onError: (error) =>
         this.logger.debug("voice broker usage report failed", { error }),
     });
+  }
+
+  /**
+   * The `url` to connect with, when it is not the one `@openai/agents` uses.
+   *
+   * Only for the websocket transport the session makes itself. A transport
+   * object brings its own address, and WebRTC uses a different kind.
+   */
+  private socketAddress(connectModel?: string): { url?: string } {
+    const transport = (
+      this.session as RealtimeSession & { options?: { transport?: unknown } }
+    ).options?.transport;
+    const usesWebSocket =
+      transport === "websocket" ||
+      (transport === undefined && !("RTCPeerConnection" in globalThis));
+    if (!usesWebSocket) return {};
+    const { mint } = this.config;
+    const url = resolveRealtimeUrl(
+      null,
+      this.mintModel(connectModel),
+      mint ? mint.baseUrl : undefined,
+    );
+    return url.startsWith("wss://api.openai.com/") ? {} : { url };
   }
 
   /**

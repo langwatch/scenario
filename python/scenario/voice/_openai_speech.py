@@ -7,8 +7,8 @@ opens one short WebSocket session, asks the model to read the text out loud,
 and collects raw PCM16 @ 24kHz mono, matching our internal AudioChunk.
 
 The session is minted at ``OPENAI_BASE_URL``, as in
-``OpenAIRealtimeAgentAdapter``, so a gateway's budget applies to speech too. The
-audio itself runs at api.openai.com, or at ``OPENAI_REALTIME_URL`` when set.
+``OpenAIRealtimeAgentAdapter``, so a gateway's budget applies to speech too.
+``resolve_realtime_url`` says where the audio itself goes.
 
 A Realtime model is told to read the text, not forced to. When what it says is
 not the text, the line is asked for again, and after ``MAX_ATTEMPTS`` it fails:
@@ -32,11 +32,11 @@ import httpx
 from ..config.voice_models import OPENAI_TTS_MODEL
 from ._spoken_text import said_the_text
 from .broker import (
-    OPENAI_DEFAULT_BASE_URL,
     REALTIME_MINT_PATH,
     VoiceGatewayMintError,
     accumulate_realtime_usage,
     mint_openai_realtime_session,
+    openai_host,
     report_openai_realtime_usage,
     resolve_realtime_mint_endpoint,
     resolve_realtime_url,
@@ -100,7 +100,7 @@ async def _speak_once(text: str, voice: str) -> bytes:
         if minted.minted:
             socket_key = minted.credential
             session_id = minted.session_id
-        elif endpoint.base_url != OPENAI_DEFAULT_BASE_URL and not realtime_key:
+        elif openai_host(endpoint.base_url) is None and not realtime_key:
             raise RuntimeError(
                 f"OpenAI TTS: {endpoint.base_url}{REALTIME_MINT_PATH} does not "
                 "exist, and OPENAI_API_KEY belongs to that server. Set "

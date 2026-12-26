@@ -54,9 +54,12 @@ OpenAI switches off every `/v1/audio/speech` model on 6 January 2027.
 - Scenario checks that the model read the text. If it said something else,
   Scenario asks again, and the turn fails after three attempts.
 - Scenario starts the session at `OPENAI_BASE_URL`, so a LangWatch AI Gateway
-  budget applies. The text and audio go to `api.openai.com`. Set
-  `OPENAI_REALTIME_URL` to send them elsewhere, for example
-  `wss://eu.api.openai.com/v1/realtime?model={model}`.
+  budget applies. The text and audio do not go through the gateway or proxy:
+  they go to `api.openai.com`, and Scenario logs a warning once.
+- With a regional OpenAI base URL, such as `https://eu.api.openai.com/v1`, the
+  text and audio go to that same host.
+- `OPENAI_REALTIME_URL` overrides both, for example
+  `wss://proxy.example/v1/realtime?model={model}`.
 - If the server at `OPENAI_BASE_URL` has no `/realtime/client_secrets` route,
   set `OPENAI_REALTIME_API_KEY` to an OpenAI key, or use a voice of another
   provider.

@@ -13,11 +13,13 @@ Mirrors ``javascript/src/voice/__tests__/broker.test.ts``.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Callable, Dict, Optional
 
 import httpx
 import pytest
 
+from scenario.voice.adapters.openai_realtime import OpenAIRealtimeAgentAdapter
 from scenario.voice.broker import (
     ELEVENLABS_SIGNED_URL_PATH,
     MINT_TIMEOUT_S,
@@ -34,6 +36,7 @@ from scenario.voice.broker import (
     report_openai_realtime_usage,
     resolve_elevenlabs_mint_endpoint,
     resolve_realtime_mint_endpoint,
+    resolve_realtime_url,
     warn_direct_dial_fallback,
 )
 
@@ -42,6 +45,7 @@ ENV_KEYS = (
     "OPENAI_BASE_URL",
     "OPENAI_API_KEY",
     "OPENAI_REALTIME_API_KEY",
+    "OPENAI_REALTIME_URL",
     "ELEVENLABS_BASE_URL",
     "ELEVENLABS_API_KEY",
 )
@@ -120,6 +124,57 @@ class TestResolveRealtimeMintEndpoint:
         monkeypatch.setenv("OPENAI_REALTIME_API_KEY", "sk-real-provider-key")
 
         assert resolve_realtime_mint_endpoint() is None
+
+
+class TestResolveRealtimeUrl:
+    @pytest.mark.parametrize(
+        ("base_url", "host"),
+        [
+            (None, "api.openai.com"),
+            ("https://api.openai.com/v1", "api.openai.com"),
+            ("https://eu.api.openai.com/v1", "eu.api.openai.com"),
+            ("https://us.api.openai.com/v1/", "us.api.openai.com"),
+            ("https://gateway.example/v1", "api.openai.com"),
+            ("https://api.openai.com.evil.example/v1", "api.openai.com"),
+            ("https://notapi.openai.com/v1", "api.openai.com"),
+        ],
+    )
+    def test_follows_an_openai_base_url(
+        self, monkeypatch: pytest.MonkeyPatch, base_url: Optional[str], host: str
+    ):
+        if base_url is not None:
+            monkeypatch.setenv("OPENAI_BASE_URL", base_url)
+
+        assert resolve_realtime_url("m") == f"wss://{host}/v1/realtime?model=m"
+
+    def test_the_adapter_follows_its_own_mint_endpoint(self):
+        adapter = OpenAIRealtimeAgentAdapter(
+            model="m",
+            mint=RealtimeMintEndpoint(
+                base_url="https://eu.api.openai.com/v1", api_key="sk-test"
+            ),
+        )
+
+        assert adapter.url == "wss://eu.api.openai.com/v1/realtime?model=m"
+
+    def test_openai_realtime_url_wins(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("OPENAI_BASE_URL", "https://eu.api.openai.com/v1")
+        monkeypatch.setenv(
+            "OPENAI_REALTIME_URL", "wss://proxy.example/rt?model={model}"
+        )
+
+        assert resolve_realtime_url("m") == "wss://proxy.example/rt?model=m"
+
+    def test_warns_once_that_audio_does_not_go_through_a_gateway(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ):
+        monkeypatch.setenv("OPENAI_BASE_URL", "https://warned-once.example/v1")
+
+        with caplog.at_level(logging.WARNING, "scenario.voice.broker"):
+            resolve_realtime_url("m")
+            resolve_realtime_url("m")
+
+        assert caplog.text.count("not through https://warned-once.example/v1") == 1
 
 
 class TestNormalizeElevenLabsBaseUrl:

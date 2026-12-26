@@ -9,8 +9,7 @@
  *
  * The session is minted at `OPENAI_BASE_URL`, by the same rule as the realtime
  * adapter ({@link acquireRealtimeSocketKey}), so a gateway's budget applies to
- * speech too. The audio itself runs at api.openai.com, or at
- * `OPENAI_REALTIME_URL` when set.
+ * speech too. {@link resolveRealtimeUrl} says where the audio itself goes.
  *
  * A Realtime model is told to read the text, not forced to. When what it says
  * is not the text, the line is asked for again, and after {@link MAX_ATTEMPTS}
@@ -27,7 +26,6 @@ import WebSocket from "ws";
 
 import { Logger } from "../../utils/logger";
 import {
-  OPENAI_DEFAULT_BASE_URL,
   RealtimeMintRefusedError,
   accumulateRealtimeUsage,
   acquireRealtimeSocketKey,
@@ -36,7 +34,7 @@ import {
   zeroRealtimeUsage,
   type RealtimeUsage,
 } from "../broker";
-import { resolveRealtimeUrl } from "../realtime-url";
+import { openAIHost, resolveRealtimeUrl } from "../realtime-url";
 import { OPENAI_TTS_MODEL } from "../voice-models";
 import { saidTheText } from "./spoken-text";
 import type { TTSCallable } from "./tts";
@@ -230,7 +228,7 @@ const speakOnce: TTSCallable = async (text, voiceName) => {
   const realtimeKey = process.env.OPENAI_REALTIME_API_KEY || undefined;
   // OPENAI_API_KEY belongs to the server at OPENAI_BASE_URL.
   const ownServer =
-    endpoint !== null && endpoint.baseUrl !== OPENAI_DEFAULT_BASE_URL;
+    endpoint !== null && openAIHost(endpoint.baseUrl) === null;
   const credential = await acquireRealtimeSocketKey(
     endpoint,
     {

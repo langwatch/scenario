@@ -264,7 +264,11 @@ export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
   }
 
   get url(): string {
-    return resolveRealtimeUrl(this._urlOverride, this.model);
+    return resolveRealtimeUrl(
+      this._urlOverride,
+      this.model,
+      this._mint?.baseUrl,
+    );
   }
 
   /**

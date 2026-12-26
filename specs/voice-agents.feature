@@ -349,6 +349,13 @@ Feature: Voice agent testing in Scenario SDK
     Then it raises an error that names OPENAI_REALTIME_API_KEY
     And no socket is opened
 
+  @unit
+  Scenario: Realtime text and audio stay on a regional OpenAI host
+    Given OPENAI_BASE_URL is a regional OpenAI host and OPENAI_REALTIME_URL is not set
+    When OpenAI TTS or a Realtime adapter opens its socket
+    Then the socket opens on that same host
+    And with any other base URL it opens on api.openai.com and a warning is logged once
+
   @unit @ts-tts
   Scenario: TTS cache key is (text, voice) only and effects apply after cache hit
     # Locked decision: TTS cache key; Source §7.2 L1158 deterministic caching claim
