@@ -10,6 +10,7 @@ import type {
 import {
   CRITERION_MARK,
   resolveConnection,
+  RUN_MARK,
   sharedOptions,
   SOURCE,
   VERSION,
@@ -77,6 +78,7 @@ export async function simulateUser(
   const conversation = new Conversation(t, options.onInteraction);
   const settings = { ...sharedOptions(), ...definedOf(options) };
   const { apiKey, endpoint, projectId } = resolveConnection(settings);
+  const isSent = Boolean(apiKey) && !settings.redact;
 
   let result: ScenarioResult;
   try {
@@ -101,7 +103,7 @@ export async function simulateUser(
         abortSignal: t.abortSignal,
         reportTimeoutMs: REPORT_TIMEOUT_MS,
         // An empty key keeps the conversation in this process.
-        langwatch: { endpoint, projectId, apiKey: settings.redact ? "" : apiKey },
+        langwatch: { endpoint, projectId, apiKey: isSent ? apiKey : "" },
       },
     );
   } catch (error) {
@@ -111,17 +113,18 @@ export async function simulateUser(
   if (conversation.error) throw conversation.error;
 
   const criteria = result.criteria ?? [];
+  const run = isSent ? { [RUN_MARK]: result.runId } : {};
   for (const { criterion, status, reasoning } of criteria) {
     t.score({
       score: status === "passed" ? 1 : 0,
       message: reasoning,
-      metadata: { [CRITERION_MARK]: criterion, status },
+      metadata: { [CRITERION_MARK]: criterion, status, ...run },
     })
       .label(criterion)
       .gate();
   }
   if (!result.success && criteria.every(({ status }) => status === "passed")) {
-    t.score({ score: 0, message: result.reasoning }).label("conversation finished").gate();
+    t.score({ score: 0, message: result.reasoning, metadata: run }).label("conversation finished").gate();
   }
 
   return {

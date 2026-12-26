@@ -6,6 +6,9 @@ export const VERSION = version;
 /** Marks the assertions that hold a judge criterion, so a redacted report can leave its text out. */
 export const CRITERION_MARK = "langwatch.criterion";
 
+/** Marks the assertions of a conversation that LangWatch has, with its run id. */
+export const RUN_MARK = "langwatch.scenario_run_id";
+
 export interface LangWatchOptions {
   /** Defaults to LANGWATCH_API_KEY. */
   apiKey?: string;

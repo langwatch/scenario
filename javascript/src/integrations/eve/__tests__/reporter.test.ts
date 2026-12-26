@@ -5,7 +5,7 @@ import type { EveEvalResult, EveEvalRunSummary } from "eve/evals";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { version } from "../../../../package.json";
 import { langwatchReporter } from "../reporter";
-import { CRITERION_MARK } from "../settings";
+import { CRITERION_MARK, RUN_MARK } from "../settings";
 
 interface Received {
   path: string;
@@ -118,7 +118,7 @@ describe("given a LangWatch API key", () => {
       expect(body.dataset[0]).toMatchObject({
         index: 0,
         entry: { eval: "orders/cancel", input: "cancel my order" },
-        predicted: { verdict: "passed", output: "Order A-1001 is cancelled." },
+        predicted: { output: "Order A-1001 is cancelled." },
         cost: 0.01,
         duration: 2500,
         trace_id: "a".repeat(32),
@@ -135,6 +135,21 @@ describe("given a LangWatch API key", () => {
       expect(printed).toEqual([
         `LangWatch: ${endpoint}/acme/experiments/eve-evals?runId=${body.run_id}`,
       ]);
+    });
+
+    /** @scenario A row links to its conversation */
+    it("puts the link of the simulated conversation in the row", async () => {
+      const passed = result().assertions[0]!;
+      await report([
+        result({ assertions: [passed, { ...passed, metadata: { [RUN_MARK]: "run_1" } }] }),
+        result(),
+      ]);
+
+      const [simulated, scripted] = received[1]!.body.dataset;
+      expect(simulated.entry.conversation).toBe(
+        `${endpoint}/acme/agent-testing/results?drawer.open=scenarioRunDetail&drawer.scenarioRunId=run_1`,
+      );
+      expect(scripted.entry).not.toHaveProperty("conversation");
     });
 
     /** @scenario Runs are tagged as coming from eve */
@@ -279,7 +294,6 @@ describe("given redact is on", () => {
     expect(JSON.stringify(body)).not.toContain("SECRET");
     expect(body.dataset[0]).toMatchObject({
       entry: { eval: "orders/cancel" },
-      predicted: { verdict: "failed" },
       duration: 2500,
       trace_id: "a".repeat(32),
     });

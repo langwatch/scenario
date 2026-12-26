@@ -4,6 +4,7 @@ import type { EvalReporter } from "eve/evals/reporters";
 import {
   CRITERION_MARK,
   resolveConnection,
+  RUN_MARK,
   shareOptions,
   SOURCE,
   VERSION,
@@ -76,7 +77,8 @@ async function sendRun(
   })) as { path: string; slug: string };
 
   const redact = options.redact ?? false;
-  const rows = summary.results.map((result, index) => rowOf(result, index, redact));
+  const runUrl = `${endpoint}/${experiment.path.split("/")[1]}/agent-testing/results?drawer.open=scenarioRunDetail&drawer.scenarioRunId=`;
+  const rows = summary.results.map((result, index) => rowOf(result, index, { redact, runUrl }));
   const evaluations = summary.results.map((result, index) => evaluationsOf(result, index, redact));
   const runId = `eve-${randomUUID()}`;
   const batches = Math.max(1, Math.ceil(rows.length / ROWS_PER_REQUEST));
@@ -111,8 +113,13 @@ async function sendRun(
   return `${endpoint}${experiment.path}?runId=${runId}`;
 }
 
-function rowOf(result: EveEvalResult, index: number, redact: boolean) {
+function rowOf(
+  result: EveEvalResult,
+  index: number,
+  { redact, runUrl }: { redact: boolean; runUrl: string },
+) {
   const input = redact ? undefined : firstUserMessage(result);
+  const runId = result.assertions.find(({ metadata }) => metadata?.[RUN_MARK])?.metadata?.[RUN_MARK];
   return {
     index,
     target_id: TARGET_ID,
@@ -120,11 +127,9 @@ function rowOf(result: EveEvalResult, index: number, redact: boolean) {
       eval: result.id,
       ...(result.attempt === undefined ? {} : { attempt: result.attempt }),
       ...(input === undefined ? {} : { input }),
+      ...(typeof runId === "string" ? { conversation: runUrl + runId } : {}),
     },
-    predicted: {
-      verdict: result.verdict,
-      ...(redact ? {} : { output: result.result.reply ?? "" }),
-    },
+    ...(redact ? {} : { predicted: { output: result.result.reply ?? "" } }),
     cost: result.result.derived.usage?.costUsd,
     duration: Date.parse(result.completedAt) - Date.parse(result.startedAt),
     error: result.error && redact ? "The eval failed with an error" : result.error,

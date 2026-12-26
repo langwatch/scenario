@@ -139,7 +139,7 @@
     "@elevenlabs/elevenlabs-js": ">=2.51.0",
     "@google/genai": ">=2.0.0",
     "ai": ">=6.0.0",
-    "eve": ">=1.28.0",
+    "eve": "*",
     "vitest": ">=3.2.4"
   },
   "peerDependenciesMeta": {
