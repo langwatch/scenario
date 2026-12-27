@@ -87,12 +87,13 @@ function digitValue(digit: string): string {
   return String(before % 10);
 }
 
-const isNumber = (word: string) => /^\d[\d.;|]*$/.test(word);
+const isNumber = (word: string) => /^\d[\d.;|&,]*$/.test(word);
 
 /**
  * Collects numbers that follow each other, spoken or written, as one string of
- * digits. "." marks a decimal point, ";" a currency, and "|" where another part
- * ends: "5 dollars 20" is "5;20", and "9:30" and "nine thirty" are "9|30".
+ * digits. "." marks a decimal point, ";" a currency, "&" or "," another end of
+ * an amount, and "|" the end of a group of digits: "5 dollars 20" is "5;20",
+ * "5 and 20" is "5&20", and "9:30" and "nine thirty" are "9|30".
  */
 class SpokenNumber {
   private ended = "";
@@ -112,16 +113,16 @@ class SpokenNumber {
   }
 
   /** Ends an amount, so "million" and "cents" apply only to what follows it. */
-  endAmount(mark: ";" | "|"): void {
+  endAmount(mark: ";" | "&" | ","): void {
     this.flush();
     if (this.digits) this.ended += this.digits.replace(/\.$/, "") + mark;
     this.digits = "";
   }
 
   /** For "and" or a comma, which only continues "one hundred and five". */
-  endUnlessRound(): void {
+  endUnlessRound(mark: "&" | ","): void {
     const round = this.rest !== null && this.rest % 100 === 0;
-    if (!round || this.digits.includes(".")) this.endAmount("|");
+    if (!round || this.digits.includes(".")) this.endAmount(mark);
   }
 
   /** Reads "one dollar and five cents" as 1.05 and "fifty cents" as 0.50. */
@@ -131,7 +132,9 @@ class SpokenNumber {
       this.ended = `${this.ended.slice(0, -1)}.`;
       this.digits = this.digits.padStart(2, "0");
     } else {
-      this.digits = this.digits.replace(
+      // "one oh five cents" is 105 cents.
+      const digits = this.digits.replace(/\|0\|(\d)$/, "0$1");
+      this.digits = digits.replace(
         /(\d+)(?:\.([\d|]+))?$/,
         (_, cents: string, decimals = "") => {
           const padded = cents.padStart(3, "0");
@@ -139,7 +142,7 @@ class SpokenNumber {
         },
       );
     }
-    this.endAmount("|");
+    this.endAmount("&");
   }
 
   addValue(value: number): void {
@@ -191,7 +194,7 @@ class SpokenNumber {
 
   toString(): string {
     this.flush();
-    return (this.ended + this.digits).replace(/[.;|]$/, "");
+    return (this.ended + this.digits).replace(/[.;|&,]$/, "");
   }
 }
 
@@ -225,7 +228,7 @@ function toWords(text: string): string[] {
   let spelling = false;
   for (const token of clean.match(TOKEN) ?? []) {
     if (token === ",") {
-      number?.endUnlessRound();
+      number?.endUnlessRound(",");
       continue;
     }
     const value = VALUES.get(token);
@@ -257,7 +260,7 @@ function toWords(text: string): string[] {
       }
       if (JOINERS.has(token)) {
         if (/^(?:cents?|pence)$/.test(token)) number.endCents();
-        else if (token === "and") number.endUnlessRound();
+        else if (token === "and") number.endUnlessRound("&");
         else number.flush();
         continue;
       }
@@ -276,37 +279,57 @@ function toWords(text: string): string[] {
   return words.map((word) => FULL_WORDS.get(word) ?? word);
 }
 
-/** How many digits come before each mark, and before each point or currency. */
-function markPositions(number: string): { marks: number[]; points: number[] } {
-  const marks: number[] = [];
-  const points: number[] = [];
+/** The mark that follows each count of digits: "9.30" is 1 => "." and 3 => "". */
+function marksOf(number: string): Map<number, string> {
+  const marks = new Map<number, string>();
   let digits = 0;
-  for (const part of number.split(/(?<=;)|\|/)) {
-    const pieces = part.replace(";", "").split(".");
-    for (const piece of pieces) {
-      digits += piece.length;
-      marks.push(digits);
-    }
-    // 1.2.3 is a version, not a decimal.
-    if (pieces.length === 2) points.push(digits - (pieces[1] ?? "").length);
-    if (part.endsWith(";")) points.push(digits);
+  for (const [, group = "", mark = ""] of number.matchAll(/(\d*)([.;|&,]|$)/g)) {
+    digits += group.length;
+    if (!marks.has(digits)) marks.set(digits, mark);
   }
-  return { marks, points };
+  return marks;
+}
+
+/**
+ * Whether every decimal point and amount of `one` has its place in `other`.
+ * 9.30 may be read as "nine thirty", but 1.2 not as "one two" or "one and two".
+ * A comma may also group the digits of a code, so "48, 21" may be read as "4821".
+ */
+function keepsPoints(one: string, other: string): boolean {
+  const marks = marksOf(other).set(0, "");
+  let end = 0;
+  for (const amount of one.match(/[^;&,]+[;&,]?/g) ?? []) {
+    const [whole = "", ...decimals] = amount.replace(/[|;&,]/g, "").split(".");
+    const start = end;
+    const point = start + whole.length;
+    end = point + decimals.join("").length;
+    // 1.2.3 is a version, not a decimal.
+    const decimal = decimals.length === 1;
+    if ((decimal || amount.endsWith(";")) && !marks.has(start)) return false;
+    if (/[;&]$/.test(amount) && !marks.has(end)) return false;
+    const allowed = end - point > 1 ? [".", "|", ";"] : ["."];
+    if (
+      decimal &&
+      (marks.get(end) === "." ||
+        !allowed.includes(marks.get(point) ?? ""))
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Whether two numbers have the same digits and neither lost a decimal point. */
 function sameDigits(one: string, other: string): boolean {
-  const left = markPositions(one);
-  const right = markPositions(other);
   return (
     one.replace(/\D/g, "") === other.replace(/\D/g, "") &&
-    left.points.every((point) => right.marks.includes(point)) &&
-    right.points.every((point) => left.marks.includes(point))
+    keepsPoints(one, other) &&
+    keepsPoints(other, one)
   );
 }
 
 const dropTrailingZeros = (number: string) =>
-  number.replace(/(\.\d*?)0+(?!\d)/g, "$1").replace(/\.(?!\d)/g, "");
+  number.replace(/(\.\d*?)0+(?!\|?\d)/g, "$1").replace(/\.(?!\d)/g, "");
 const decimalsOf = (number: string) => (number.match(/\.\d+/g) ?? []).join();
 
 /** Whether two numbers are the same: 1.25 is not 125, and 1.50 is 1.5. */

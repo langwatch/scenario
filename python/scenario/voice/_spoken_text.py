@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 #: One word in this many may differ. Shorter lines must match completely.
 WORDS_PER_DIFFERENCE = 10
@@ -81,15 +81,16 @@ _JOINERS = frozenset("and percent cent cents pence".split())
 #: Thai, Lao, Japanese and Chinese put no spaces between words.
 _UNSPACED = "\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff"
 _NEGATION = re.compile(r"no|not|never|minus|\w+nt")
-_NUMBER = re.compile(r"\d[\d.;|]*")
+_NUMBER = re.compile(r"\d[\d.;|&,]*")
 _TOKEN = re.compile(rf"\d+|[{_UNSPACED}]|[^\W\d_{_UNSPACED}]+|,(?=\s)")
 
 
 class _Number:
     """
     Collects numbers that follow each other, spoken or written, as one string of
-    digits. "." marks a decimal point, ";" a currency, and "|" where another part
-    ends: "5 dollars 20" is "5;20", and "9:30" and "nine thirty" are "9|30".
+    digits. "." marks a decimal point, ";" a currency, "&" or "," another end of
+    an amount, and "|" the end of a group of digits: "5 dollars 20" is "5;20",
+    "5 and 20" is "5&20", and "9:30" and "nine thirty" are "9|30".
     """
 
     def __init__(self) -> None:
@@ -116,11 +117,11 @@ class _Number:
             self._ended += re.sub(r"\.$", "", self._digits) + mark
         self._digits = ""
 
-    def end_unless_round(self) -> None:
+    def end_unless_round(self, mark: str) -> None:
         """For "and" or a comma, which only continues "one hundred and five"."""
         is_round = self._rest is not None and self._rest % 100 == 0
         if not is_round or "." in self._digits:
-            self.end_amount("|")
+            self.end_amount(mark)
 
     def end_cents(self) -> None:
         """Read "one dollar and five cents" as 1.05 and "fifty cents" as 0.50."""
@@ -134,8 +135,10 @@ class _Number:
             self._ended = f"{self._ended[:-1]}."
             self._digits = self._digits.zfill(2)
         else:
-            self._digits = re.sub(r"(\d+)(?:\.([\d|]+))?$", divide, self._digits)
-        self.end_amount("|")
+            # "one oh five cents" is 105 cents.
+            digits = re.sub(r"\|0\|(\d)$", r"0\1", self._digits)
+            self._digits = re.sub(r"(\d+)(?:\.([\d|]+))?$", divide, digits)
+        self.end_amount("&")
 
     def add_value(self, value: int) -> None:
         rest = self._rest
@@ -175,7 +178,7 @@ class _Number:
 
     def __str__(self) -> str:
         self.flush()
-        return re.sub(r"[.;|]$", "", self._ended + self._digits)
+        return re.sub(r"[.;|&,]$", "", self._ended + self._digits)
 
 
 def _words(text: str) -> List[str]:
@@ -214,7 +217,7 @@ def _words(text: str) -> List[str]:
     for token in _TOKEN.findall(text):
         if token == ",":
             if number is not None:
-                number.end_unless_round()
+                number.end_unless_round(",")
             continue
         if token.isdecimal() or token in _VALUES:
             number = number or _Number()
@@ -242,7 +245,7 @@ def _words(text: str) -> List[str]:
                 if token in ("cent", "cents", "pence"):
                     number.end_cents()
                 elif token == "and":
-                    number.end_unless_round()
+                    number.end_unless_round("&")
                 else:
                     number.flush()
                 continue
@@ -264,32 +267,48 @@ def _pick(kind: "re.Pattern[str]", words: List[str]) -> List[str]:
     return [word for word in words if kind.fullmatch(word)]
 
 
-def _mark_positions(number: str) -> Tuple[List[int], List[int]]:
-    """How many digits come before each mark, and before each point or currency."""
-    marks: List[int] = []
-    points: List[int] = []
+def _marks(number: str) -> Dict[int, str]:
+    """The mark that follows each count of digits: "9.30" is {1: ".", 3: ""}."""
+    marks: Dict[int, str] = {}
     digits = 0
-    for part in re.split(r"(?<=;)|\|", number):
-        pieces = part.replace(";", "").split(".")
-        for piece in pieces:
-            digits += len(piece)
-            marks.append(digits)
+    for group, mark in re.findall(r"(\d*)([.;|&,]|$)", number):
+        digits += len(group)
+        marks.setdefault(digits, mark)
+    return marks
+
+
+def _keeps_points(one: str, other: str) -> bool:
+    """
+    Whether every decimal point and amount of ``one`` has its place in ``other``.
+    9.30 may be read as "nine thirty", but 1.2 not as "one two" or "one and two".
+    A comma may also group the digits of a code, so "48, 21" may be read as "4821".
+    """
+    marks = {0: "", **_marks(other)}
+    end = 0
+    for amount in re.findall(r"[^;&,]+[;&,]?", one):
+        whole, *decimals = re.sub(r"[|;&,]", "", amount).split(".")
+        start, point = end, end + len(whole)
+        end = point + sum(map(len, decimals))
         # 1.2.3 is a version, not a decimal.
-        if len(pieces) == 2:
-            points.append(digits - len(pieces[1]))
-        if part.endswith(";"):
-            points.append(digits)
-    return marks, points
+        decimal = len(decimals) == 1
+        if (decimal or amount.endswith(";")) and start not in marks:
+            return False
+        if amount.endswith((";", "&")) and end not in marks:
+            return False
+        if decimal and (
+            marks.get(end) == "."
+            or marks.get(point) not in ([".", "|", ";"] if end - point > 1 else ["."])
+        ):
+            return False
+    return True
 
 
 def _same_digits(one: str, other: str) -> bool:
     """Whether two numbers have the same digits and neither lost a decimal point."""
-    marks, points = _mark_positions(one)
-    other_marks, other_points = _mark_positions(other)
     return (
         re.sub(r"\D", "", one) == re.sub(r"\D", "", other)
-        and set(points) <= set(other_marks)
-        and set(other_points) <= set(marks)
+        and _keeps_points(one, other)
+        and _keeps_points(other, one)
     )
 
 
@@ -299,7 +318,7 @@ def _same_number(one: str, other: str) -> bool:
         return True
 
     def drop_trailing_zeros(number: str) -> str:
-        number = re.sub(r"(\.\d*?)0+(?!\d)", r"\1", number)
+        number = re.sub(r"(\.\d*?)0+(?!\|?\d)", r"\1", number)
         return re.sub(r"\.(?!\d)", "", number)
 
     one, other = drop_trailing_zeros(one), drop_trailing_zeros(other)
