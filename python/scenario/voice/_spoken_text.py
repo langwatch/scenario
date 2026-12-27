@@ -177,7 +177,7 @@ class _Amount(NamedTuple):
     values: Set[_Value]
     unit: str
     has_decimals: bool
-    #: The line with 7 in place of the number.
+    #: The line with 777 in place of the number.
     line: str
 
 
@@ -253,11 +253,12 @@ def _find_amount(line: str) -> Optional[_Amount]:
             unit = currency
     else:
         read = _read_number(number)
-    if read is None:
+    start, end = parts[first].start(), parts[last].end()
+    if read is None or re.search(r"(?<!\w)[-\u2212]\d", line[start:end]):
         return None
     said_unit = {"cents": "", "pence": "pounds"}.get(unit, unit)
-    before, after = line[: parts[first].start()], line[parts[last].end() :]
-    return _Amount(read[0], unit, read[1], f"{before}7 {said_unit} {after}")
+    line = f"{line[:start]}777 {said_unit} {line[end:]}"
+    return _Amount(read[0], unit, read[1], line)
 
 
 def _same_amount(one: _Amount, other: _Amount) -> bool:

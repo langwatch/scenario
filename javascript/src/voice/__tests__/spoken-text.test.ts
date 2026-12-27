@@ -118,6 +118,8 @@ describe("saidTheText", () => {
     ["1.2 3.4", "one hundred twenty-three point four"],
     ["1.5 million and 3", "fifteen million and three"],
     ["57.1 million and $3", "five hundred seventy-one million and three dollars"],
+    ["Charge 1.25", "1.25 refunded"],
+    ["$ -1.25", "$1.25"],
     ["20 euros", "twenty dollars"],
     ["It costs £5.", "It costs five euros."],
     ["1.5 dollars", "fifteen dollars"],

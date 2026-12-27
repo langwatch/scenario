@@ -212,7 +212,7 @@ interface NumberRead {
 
 interface Amount extends NumberRead {
   unit: string;
-  /** The line with 7 in place of the number. */
+  /** The line with 777 in place of the number. */
   line: string;
 }
 
@@ -291,10 +291,12 @@ function findAmount(line: string): Amount | null {
   const start = parts[first];
   const end = parts[last];
   if (!read || !start || !end) return null;
+  const stop = end.index + end[0].length;
+  if (/(?<!\w)[-\u2212]\d/.test(line.slice(start.index, stop))) return null;
   const saidUnit = unit === "cents" ? "" : unit === "pence" ? "pounds" : unit;
   const before = line.slice(0, start.index);
-  const after = line.slice(end.index + end[0].length);
-  return { ...read, unit, line: `${before}7 ${saidUnit} ${after}` };
+  const after = line.slice(stop);
+  return { ...read, unit, line: `${before}777 ${saidUnit} ${after}` };
 }
 
 function isSameAmount(one: Amount, other: Amount): boolean {
