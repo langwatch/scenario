@@ -35,6 +35,7 @@ import {
   VoiceAgentAdapter,
 } from "../voice";
 import { resolveFfmpegPath } from "../voice/ffmpeg";
+import { createAudioMessage } from "../voice/messages";
 import { sleep as sleepMs } from "../voice/utils";
 import type { VoiceExecutorState } from "../voice/voice-executor-state";
 
@@ -138,6 +139,16 @@ export interface InterruptOptions {
   afterWords?: number;
   /** Bounded wait for the agent to start speaking before firing the interrupt. */
   waitForSpeechTimeout?: number;
+  /**
+   * `true` (default): Scenario cancels the reply through the provider, where the
+   * adapter supports it, and sends the caller's sound.
+   *
+   * `false`: only the caller's sound goes out and the agent decides whether to
+   * stop. Use it to test how the agent reacts to a stop, a question, a "yes,
+   * yes" or a cough, and read `timeToSilence` and `keptTalking` from the
+   * `user_interrupt` event in `result.timeline`. Needs `content`.
+   */
+  cancel?: boolean;
 }
 
 /**
@@ -167,6 +178,7 @@ export interface InterruptOptions {
  */
 export const interrupt = (options: InterruptOptions = {}): ScriptStep => {
   const { content, after, afterWords, waitForSpeechTimeout = 8.0 } = options;
+  if (options.cancel === false) return talkOver(options);
   return async (state, executor) => {
     // Start the agent turn in the background, registering it as the pending
     // non-blocking turn so the user() below fires a mid-stream barge-in. Falls
@@ -218,6 +230,60 @@ export const interrupt = (options: InterruptOptions = {}): ScriptStep => {
     }
   };
 };
+
+/**
+ * `interrupt({ cancel: false })`: speak over the agent and let it decide.
+ *
+ * The caller's line is voiced before the agent starts, so `after` counts from
+ * the agent's first sound and not from when the voice was ready.
+ */
+function talkOver({
+  content,
+  after,
+  afterWords,
+  waitForSpeechTimeout = 8.0,
+}: InterruptOptions): ScriptStep {
+  if (content === undefined || content.length === 0) {
+    throw new Error("interrupt({ cancel: false }) needs `content`");
+  }
+  return async (_state, executor) => {
+    const adapter = voiceAdapter(executor);
+    if (!adapter?.hearsWhileTalking) {
+      throw new UnsupportedCapabilityError(
+        adapter?.constructor.name ?? "<no voice adapter>",
+        "hears_while_talking",
+        "interrupt({ cancel: false }) tests whether the agent stops by itself, " +
+          "but here Scenario opens and closes the turns, so the agent never " +
+          "hears the cut-in while it talks.",
+      );
+    }
+    const ex = executor as ScenarioExecutionLike & TalkOverExecutor;
+    const cutIn = isAudioContent(content)
+      ? createAudioMessage(await loadAudioToChunk(content), "user")
+      : await ex.voiceScriptedLine(content as string);
+    if (!cutIn) {
+      throw new Error(
+        "interrupt({ cancel: false }) needs a user simulator with a `voice`, " +
+          "or an audio file as `content`",
+      );
+    }
+    ex.agentHeldOpen();
+    if (afterWords !== undefined) {
+      await waitForStreamingWords(executor, afterWords, waitForSpeechTimeout);
+    } else {
+      await waitForAgentSpeaking(executor, waitForSpeechTimeout);
+      await sleepMs((after ?? 0) * 1000);
+    }
+    await ex.talkOverAgent(cutIn);
+  };
+}
+
+/** The part of the executor {@link talkOver} drives. */
+interface TalkOverExecutor {
+  voiceScriptedLine(content: string): Promise<ModelMessage | null>;
+  agentHeldOpen(): void;
+  talkOverAgent(cutIn: ModelMessage): Promise<void>;
+}
 
 /** Per-step voice overrides for {@link user} (PRD §4.2). */
 export interface VoiceUserOptions {

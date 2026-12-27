@@ -102,7 +102,7 @@ in Python and `camelCase` in TypeScript:
 | `avg_response_time` | `avgResponseTime` | Mean agent response time across all turns. |
 | `p50_response_time` | `p50ResponseTime` | Median agent response time across all turns. |
 | `p95_response_time` | `p95ResponseTime` | 95th-percentile agent response time across all turns. |
-| `interrupt_response_time` | `interruptResponseTime` | Time from interrupt signal to agent resume (populated only when `interrupt` was used). |
+| `interrupt_response_time` | `interruptResponseTime` | TypeScript only: the shortest time in which the agent fell silent after a cut-in, in seconds. See [Test how the agent reacts](/voice/recipes/interrupt#test-how-the-agent-reacts). Undefined when no cut-in stopped the agent. |
 
 :::code-group
 

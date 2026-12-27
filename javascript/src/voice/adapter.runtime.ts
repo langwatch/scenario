@@ -25,6 +25,7 @@ import { context } from "@opentelemetry/api";
 import type { Span } from "@opentelemetry/api";
 import type { VoiceAgentAdapter } from "./adapter";
 import { PendingTransportError } from "./adapters/pending-transport-error";
+import { agentPlayback } from "./agent-playback";
 import { AudioChunk, silentChunk } from "./audio-chunk";
 import { createAudioMessage, extractAudio } from "./messages";
 import { VoiceRecordingRuntime } from "./recording.runtime";
@@ -36,6 +37,7 @@ import type {
   VoiceRecording,
 } from "./recording.types";
 import { voiceSpan, setSpanAttributes } from "./telemetry";
+import { sleep } from "./utils";
 import { WebRTCVadFallback } from "./vad";
 import type { VoiceExecutorState } from "./voice-executor-state";
 import type { AgentInput, AgentReturnTypes } from "../domain/agents";
@@ -140,6 +142,8 @@ const MAX_DURATION_CEILING_FACTOR = 2;
 const SAFE_DEFAULT_TRANSCRIPT_GRACE_WAIT_S = 2.0;
 /** Poll interval for the transcript grace-wait — fine enough to add no felt latency. */
 const TRANSCRIPT_GRACE_POLL_MS = 10;
+/** Pause between reads while a held turn plays sound that already arrived. */
+const HELD_TURN_POLL_MS = 20;
 
 /**
  * Per-scenario VAD fallback registry. Keyed by adapter instance so the
@@ -415,9 +419,25 @@ async function runVoiceTurn(
     resetAgentTurnTranscript(adapter);
   }
 
-  const merged = await drainAgentResponse(adapter, speakingEvent, () => {
-    recorder.markAgentStart();
-  });
+  const playback = agentPlayback(adapter);
+  const rest = playback.takeRest();
+  let merged: AudioChunk;
+  if (rest) {
+    merged = rest;
+  } else {
+    playback.startTurn();
+    merged = await drainAgentResponse(adapter, speakingEvent, () => {
+      recorder.markAgentStart();
+    });
+    if (playback.holdTurnOpen) {
+      merged = playback.splitAtCutIn(adapter.responseTailSilence) ?? merged;
+    }
+  }
+  // The provider's transcript covers the whole reply. When this turn holds a
+  // part of it, the text is left out and speech-to-text writes that part down.
+  const partOfReply =
+    rest !== undefined ||
+    (playback.holdTurnOpen && (playback.cutShort || playback.hasRest));
   // #734 — bounded grace-wait for the pending transcript BEFORE the back-fill
   // reads it. Audio silence closed the turn above (`responseTailSilence`), but a
   // live voice agent (hosted ElevenLabs) sends the turn's text on a SEPARATE
@@ -431,7 +451,7 @@ async function runVoiceTurn(
   // transcript is already present AND when the adapter does not expose the
   // `lastAgentTranscript` convention at all (Twilio/Pipecat/Composable) — so a
   // transcript-less adapter pays ZERO added latency here.
-  if (merged.data.length > 0 && !merged.transcript) {
+  if (!partOfReply && merged.data.length > 0 && !merged.transcript) {
     await awaitAgentTranscript(adapter);
   }
   // Carry the agent turn's NATIVE transcript onto the chunk when the merged
@@ -451,7 +471,7 @@ async function runVoiceTurn(
     "voice.turn.agent_audio_bytes":
       merged.data.length > 0 ? merged.data.length : undefined,
   });
-  const spoken = attachAgentTurnTranscript(adapter, merged);
+  const spoken = partOfReply ? merged : attachAgentTurnTranscript(adapter, merged);
   recorder.recordAgent(spoken);
   // Single shared encoder (messages.ts) — the canonical AI-SDK `file` audio
   // part (EDR §4.2). createAudioMessage returns AudioMessage (= ModelMessage),
@@ -738,6 +758,8 @@ async function drainInner(
   if (first.data.length > 0) {
     onFirstChunk();
   }
+  const playback = agentPlayback(adapter);
+  playback.push(first);
   speakingEvent.set();
 
   const chunks: AudioChunk[] = [first];
@@ -765,18 +787,26 @@ async function drainInner(
   // runaway backstop. A break overwrites it with the real turn-end signal. (TS
   // ends on hardCeiling, not responseMaxDuration — the py-only 'max_duration'.)
   let terminatedReason = "hard_ceiling";
+  const stillPlaying = async (): Promise<boolean> => {
+    if (!playback.holdTurnOpen || !playback.isPlaying()) return false;
+    await sleep(HELD_TURN_POLL_MS);
+    return true;
+  };
   while (accumulated < hardCeiling) {
     let next: AudioChunk;
     try {
       next = await adapter.receiveAudio(tailSilence);
     } catch {
+      if (await stillPlaying()) continue;
       terminatedReason = "tail_silence";
       break;
     }
     if (next.data.length === 0) {
+      if (await stillPlaying()) continue;
       terminatedReason = "terminal_chunk";
       break;
     }
+    playback.push(next);
     chunks.push(next);
     accumulated += next.durationSeconds;
     maybeWarnSoftCap();

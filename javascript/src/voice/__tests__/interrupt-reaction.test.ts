@@ -1,0 +1,223 @@
+/**
+ * Integration tests for `interrupt({ cancel: false })` and the time an agent
+ * takes to fall silent, through the real executor and an in-memory agent.
+ * Spec: specs/voice-interruption-reaction.feature
+ */
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { PassingJudge } from "./fixtures/passing-judge";
+import { TalkingAgent, tone, type TalkingAgentOptions } from "./fixtures/talking-agent";
+import { AgentRole, type ScriptStep, UserSimulatorAgentAdapter } from "../../domain";
+import { ScenarioExecution } from "../../execution/scenario-execution";
+import { agent as agentTurn, interrupt, judge, user } from "../../script";
+import type { InterruptOptions } from "../../script/voice-steps";
+import { UnsupportedCapabilityError } from "../capabilities";
+import { createAudioMessage } from "../messages";
+import { VoiceRecordingRuntime } from "../recording.runtime";
+
+const CUT_IN_SECONDS = 0.3;
+
+class VoicedUser extends UserSimulatorAgentAdapter {
+  override role = AgentRole.USER;
+  readonly voice = "openai/marin";
+  async call() {
+    return createAudioMessage(tone(CUT_IN_SECONDS, "a question"), "user");
+  }
+  async voiceifyText(text: string) {
+    return createAudioMessage(tone(CUT_IN_SECONDS, text), "user");
+  }
+}
+
+async function run(
+  agentOptions: TalkingAgentOptions,
+  options: InterruptOptions,
+  afterwards: ScriptStep[] = [],
+) {
+  const agent = new TalkingAgent(agentOptions);
+  const script: ScriptStep[] = [
+    user("Read me the list"),
+    interrupt(options),
+    ...afterwards,
+    judge(),
+  ];
+  const result = await new ScenarioExecution(
+    {
+      name: "speak over the agent",
+      description: "The caller speaks while the agent reads a list",
+      agents: [agent, new VoicedUser(), new PassingJudge()],
+    },
+    script,
+    "test-batch-id",
+  ).execute();
+  const cutIn = result.timeline?.find((event) => event.type === "user_interrupt");
+  const reply = result.audio?.segments.find((segment) => segment.speaker === "agent");
+  return { agent, result, cutIn, reply };
+}
+
+describe("interrupt({ cancel: false })", () => {
+  it("sends only the caller's sound and reports when the agent fell silent", async () => {
+    const { agent, cutIn, reply } = await run(
+      { replySeconds: 4, stopsAfter: 0.4, nativeCancel: true },
+      { cancel: false, after: 0.5, content: "Stop, please" },
+    );
+
+    expect(agent.cancels).toBe(0);
+    expect(agent.sent).toHaveLength(2);
+    expect(cutIn?.metadata).toMatchObject({
+      native: false,
+      outcome: "fired_after_speech",
+    });
+    expect(cutIn?.timeToSilence).toBeGreaterThan(0.2);
+    expect(cutIn?.timeToSilence).toBeLessThan(0.8);
+    expect(cutIn?.keptTalking).toBe(false);
+    expect(reply?.transcriptTruncated).toBe(true);
+  });
+
+  it("plays the cut-in to the agent once and records the answer to it", async () => {
+    const { agent, result } = await run(
+      { replySeconds: 1.5, stopsAfter: 0.3, answersAfter: 0.8 },
+      { cancel: false, after: 0.3, content: "Which one is in Ghent?" },
+      [agentTurn()],
+    );
+
+    expect(agent.sent).toHaveLength(2);
+    expect(result.audio?.segments.map((segment) => segment.speaker)).toEqual([
+      "user",
+      "agent",
+      "user",
+      "agent",
+    ]);
+  });
+
+  it("makes an immediate answer its own turn after the cut-in", async () => {
+    const { result, cutIn, agent } = await run(
+      { replySeconds: 1.5, stopsAfter: 0.2, answersAfter: 0.5, tailSilence: 0.8 },
+      { cancel: false, after: 0.3, content: "Which one is in Ghent?" },
+      [agentTurn()],
+    );
+
+    expect(cutIn?.timeToSilence).toBeLessThan(0.5);
+    expect(agent.sent).toHaveLength(2);
+    const segments = result.audio!.segments;
+    expect(segments.map((segment) => segment.speaker)).toEqual([
+      "user",
+      "agent",
+      "user",
+      "agent",
+    ]);
+    const answer = segments[3]!;
+    expect(answer.endTime - answer.startTime).toBeGreaterThan(1.3);
+    expect(result.messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+  });
+
+  it("reports an agent that talks on through a short word", async () => {
+    const { result, cutIn, reply } = await run(
+      { replySeconds: 3, transcript: "the whole list" },
+      { cancel: false, after: 0.3, content: "Yes, yes" },
+    );
+
+    expect(cutIn?.keptTalking).toBe(true);
+    expect(cutIn?.timeToSilence).toBeGreaterThan(2);
+    expect(reply?.transcriptTruncated).toBeUndefined();
+    expect(reply?.transcript).toBe("the whole list");
+    expect(reply!.endTime - reply!.startTime).toBeCloseTo(3, 1);
+    expect(result.latency?.interruptResponseTime).toBeUndefined();
+  });
+
+  it("cuts in at the right moment when the reply arrived all at once", async () => {
+    const { cutIn, reply, result } = await run(
+      {
+        replySeconds: 10,
+        stopsAfter: 0.3,
+        sendsAllAtOnce: true,
+        transcript: "the whole list",
+      },
+      { cancel: false, after: 1, content: "Which one is in Ghent?" },
+    );
+
+    expect(cutIn?.timeToSilence).toBeGreaterThan(0.1);
+    expect(cutIn?.timeToSilence).toBeLessThan(0.7);
+    const heard = reply!.endTime - reply!.startTime;
+    expect(heard).toBeGreaterThan(1.2);
+    expect(heard).toBeLessThan(2);
+    expect(reply?.transcript).toBeUndefined();
+    expect(JSON.stringify(result.messages)).not.toContain("the whole list");
+  });
+
+  it("takes a sound file as the cut-in", async () => {
+    const cough = tone(CUT_IN_SECONDS);
+    const file = join(mkdtempSync(join(tmpdir(), "cut-in-")), "cough.wav");
+    new VoiceRecordingRuntime({
+      segments: [
+        { speaker: "user", startTime: 0, endTime: CUT_IN_SECONDS, audio: cough.data },
+      ],
+    }).save(file);
+
+    const { cutIn, result } = await run(
+      { replySeconds: 2.5 },
+      { cancel: false, content: file },
+    );
+
+    expect(cutIn?.keptTalking).toBe(true);
+    const callerSegments = result.audio?.segments.filter((s) => s.speaker === "user");
+    expect(callerSegments).toHaveLength(2);
+  });
+
+  it("fails the run when the agent finished before the cut-in", async () => {
+    await expect(
+      run({ replySeconds: 0.2 }, { cancel: false, after: 1.5, content: "Wait" }),
+    ).rejects.toThrow("finished its reply before the cut-in");
+  });
+
+  it("fails the run when the cut-in could not be sent", async () => {
+    await expect(
+      run({ replySeconds: 2, dropsOnCutIn: true }, { cancel: false, content: "Wait" }),
+    ).rejects.toThrow("connection dropped");
+  });
+
+  it("refuses an adapter where Scenario opens and closes the turns", async () => {
+    await expect(
+      run(
+        { replySeconds: 2, hearsWhileTalking: false },
+        { cancel: false, content: "Wait" },
+      ),
+    ).rejects.toThrow(UnsupportedCapabilityError);
+  });
+
+  it("needs content", () => {
+    expect(() => interrupt({ cancel: false })).toThrow("needs `content`");
+  });
+});
+
+describe("latency.interruptResponseTime", () => {
+  it("is the time the agent took to stop and not its place in the recording", async () => {
+    const { result, reply } = await run(
+      { replySeconds: 4, stopsAfter: 0.4 },
+      { after: 1, content: "Stop, please" },
+    );
+
+    const replyLength = reply!.endTime - reply!.startTime;
+    expect(replyLength).toBeGreaterThan(1.2);
+    expect(result.latency?.interruptResponseTime).toBeGreaterThan(0.2);
+    expect(result.latency?.interruptResponseTime).toBeLessThan(0.8);
+  });
+
+  it("still cancels through the provider by default", async () => {
+    const { agent, cutIn } = await run(
+      { replySeconds: 4, nativeCancel: true },
+      { content: "Stop, please" },
+    );
+
+    expect(agent.cancels).toBe(1);
+    expect(cutIn?.metadata).toMatchObject({ native: true });
+  });
+});

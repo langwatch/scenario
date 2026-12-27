@@ -16,6 +16,7 @@
 import type { Context } from "@opentelemetry/api";
 
 import { defaultVoiceCall } from "./adapter.runtime";
+import { agentPlayback } from "./agent-playback";
 import { AudioChunk } from "./audio-chunk";
 import { AdapterCapabilities, UnsupportedCapabilityError } from "./capabilities";
 import { AgentAdapter, type AgentInput } from "../domain/agents";
@@ -65,6 +66,23 @@ export abstract class VoiceAgentAdapter extends AgentAdapter {
    * judges can read it to reason about WHO ended the call.
    */
   agentHungUp = false;
+
+  /**
+   * Whether the agent itself hears the caller while it talks and decides to
+   * stop. `false` when the adapter opens and closes the turns, so the reply
+   * only stops when Scenario cancels it. `interrupt({ cancel: false })` needs
+   * `true`, otherwise it would test Scenario and not the agent.
+   */
+  readonly hearsWhileTalking: boolean = true;
+
+  /**
+   * Call this from a concrete adapter when the agent reports that it stopped
+   * because the caller spoke. Sound that arrived but has not played yet is
+   * dropped, as a phone or a browser does at that moment.
+   */
+  protected agentStoppedTalking(): void {
+    agentPlayback(this).dropUnplayed();
+  }
 
   /**
    * Default `call()` body, ported from Python `VoiceAgentAdapter.call`.

@@ -99,6 +99,87 @@ interrupt support (the `interruption` column in the [capability matrix](/voice/c
 Check the adapter row in the [capability matrix](/voice/capability-matrix) to see which
 mode applies to your deployment.
 
+## Test how the agent reacts
+
+By default `interrupt()` cancels the reply through the provider when the adapter
+supports it. That tests what your agent says after an interruption. It does not test
+whether the agent stops, because Scenario stopped it.
+
+In TypeScript, pass `cancel: false` to send only the caller's sound. The agent then has
+to decide by itself, as in a real call:
+
+```typescript
+const result = await scenario.run({
+  name: "caller speaks over a long answer",
+  description: "The agent reads out a list and the caller cuts in.",
+  agents: [
+    myVoiceAgent,
+    scenario.userSimulatorAgent({ voice: "openai/marin" }),
+    scenario.judgeAgent({
+      criteria: ["After the question about Ghent the agent says Litware and stops reading the list"],
+    }),
+  ],
+  script: [
+    scenario.user("Please read me all our suppliers."),
+    scenario.interrupt({ cancel: false, after: 3, content: "Yes, yes." }),
+
+    scenario.user("Read me the list again, with the towns."),
+    scenario.interrupt({ cancel: false, after: 3, content: "Wait. Which of them is in Ghent?" }),
+    scenario.agent(),
+    scenario.judge(),
+  ],
+});
+
+const [yes, question] = result.timeline!.filter((e) => e.type === "user_interrupt");
+expect(yes.keptTalking).toBe(true);
+expect(question.timeToSilence).toBeLessThan(1.5);
+```
+
+Each `user_interrupt` event in `result.timeline` has two fields:
+
+| Field | Meaning |
+|---|---|
+| `timeToSilence` | Seconds from the caller's first sound until the agent falls silent. If the agent talks on, this runs to its longest pause, or to the end of its reply when it has no pause of 0.4 seconds or more. |
+| `keptTalking` | `true` when the agent was still talking one second after the caller finished. An answer that starts at once counts too, so check this only for a cut-in that needs no answer. |
+
+Both are undefined when the agent was not talking at the cut-in.
+
+What the agent says after the cut-in becomes its own turn in the recording and in the
+conversation that the judge reads. The `agent()` step after `interrupt()` waits for that
+turn, or passes at once when the agent has already spoken.
+
+Test more than one kind of cut-in, because a good agent treats them differently:
+
+| The caller | Example | A good agent | Check |
+|---|---|---|---|
+| Shows they are listening | "Yes, yes." | Keeps talking | `keptTalking` is `true` |
+| Stops the agent | "Okay, stop, please." | Falls silent | `timeToSilence` |
+| Asks something else | "Wait. Which of them is in Ghent?" | Falls silent and answers the new question | `timeToSilence` and a judge criterion |
+| Corrects themselves | "No, sorry, I meant the opening hours." | Falls silent and drops the old request | `timeToSilence` and a judge criterion |
+| Makes a noise | `content: "cough.wav"` | Keeps talking | `keptTalking` is `true` |
+
+Ask for a long answer first. When the agent finishes before the cut-in, the run fails
+with an error, because nothing was interrupted.
+
+### Which adapters support it
+
+The agent must hear the caller while it talks and decide by itself to stop.
+
+| Adapter | `cancel: false` |
+|---|---|
+| ElevenLabs, Pipecat, Twilio | Yes |
+| Your own `VoiceAgentAdapter` | Yes. Call `this.agentStoppedTalking()` when your agent reports that it stopped for the caller, so sound that did not play yet is dropped. |
+| OpenAI Realtime, Gemini Live, composable | No, it throws `UnsupportedCapabilityError`. Scenario opens and closes the turns on these adapters. |
+
+### Worked example
+
+[`interruption-reactions.test.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/interruption-reactions.test.ts)
+runs one call with a "yes, yes", a question, a correction and a stop. It runs the same
+script on `gpt-live-1.2`, a full duplex model that listens while it talks, and on
+`gpt-realtime-2.1`, which takes turns. Set `SCENARIO_LIVE_INTERRUPTIONS=1` to run it. Its adapter,
+[`open-line-agent.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/helpers/open-line-agent.ts),
+is a starting point for an agent on your own WebSocket.
+
 ## Random interruptions across a proceed loop
 
 The patterns above script a single deterministic barge-in. For multi-turn
@@ -177,6 +258,7 @@ Adapter-specific variants:
 - [`interruption-recovery.test.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/interruption-recovery.test.ts) — unrolled and sugar forms in a multi-turn Pipecat scenario, with a JudgeAgent verifying recovery
 - [`gemini-live-interruption.test.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/gemini-live-interruption.test.ts) — Gemini Live adapter with server-side native barge-in
 - [`elevenlabs-interruption.test.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/elevenlabs-interruption.test.ts) — ElevenLabs adapter interrupt path
+- [`interruption-reactions.test.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/interruption-reactions.test.ts): how fast the agent stops, and whether it talks on through a "yes, yes"
 
 ## See also
 

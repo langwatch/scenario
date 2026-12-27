@@ -743,12 +743,11 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
   }
 
   /**
-   * EL signalled a barge-in. Swallowed: the SDK already drops post-interrupt agent
-   * audio by `event_id`, so there is nothing extra to do here (parity with the
-   * prior adapter, which also swallowed `interruption`).
+   * EL signalled a barge-in. The SDK already drops post-interrupt agent audio by
+   * `event_id`; what arrived before has to stop playing too.
    */
   private onAgentInterrupt(): void {
-    // no-op
+    this.agentStoppedTalking();
   }
 
   /** Called when the SDK re-emits a WS `error` on the Conversation. */

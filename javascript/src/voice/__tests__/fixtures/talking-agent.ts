@@ -1,0 +1,139 @@
+/**
+ * In-memory agent that talks in real time and reacts when it is spoken over.
+ *
+ * The first `sendAudio` of a turn starts a reply; one that arrives while the
+ * reply is still being heard is a cut-in and goes to `stopsAfter`.
+ */
+import { AgentRole } from "../../../domain/agents";
+import { VoiceAgentAdapter } from "../../adapter";
+import { AudioChunk, PCM16_SAMPLE_RATE } from "../../audio-chunk";
+import { AdapterCapabilities } from "../../capabilities";
+
+const PIECE_SECONDS = 0.1;
+
+export interface TalkingAgentOptions {
+  /** Length of every reply in seconds. */
+  replySeconds: number;
+  /** Seconds between the cut-in and the last sound. Unset: the agent talks on. */
+  stopsAfter?: number;
+  /** Seconds between the last sound and the answer to the cut-in. */
+  answersAfter?: number;
+  /** Silence that ends a turn, in seconds. Default: 0.25. */
+  tailSilence?: number;
+  /** Send the whole reply at once, as many providers do. */
+  sendsAllAtOnce?: boolean;
+  nativeCancel?: boolean;
+  hearsWhileTalking?: boolean;
+  /** Text the provider reports for the whole reply. */
+  transcript?: string;
+  /** Rejects the cut-in as a dropped connection would. */
+  dropsOnCutIn?: boolean;
+}
+
+export function tone(seconds: number, transcript?: string): AudioChunk {
+  const samples = new Int16Array(Math.round(seconds * PCM16_SAMPLE_RATE));
+  for (let i = 0; i < samples.length; i++) {
+    samples[i] = Math.round(4000 * Math.sin((i / PCM16_SAMPLE_RATE) * 440 * 2 * Math.PI));
+  }
+  return new AudioChunk({ data: new Uint8Array(samples.buffer), transcript });
+}
+
+export class TalkingAgent extends VoiceAgentAdapter {
+  override role = AgentRole.AGENT;
+  readonly capabilities: AdapterCapabilities;
+  override readonly hearsWhileTalking: boolean;
+  override transcriptGraceWait = 0;
+  lastAgentTranscript: string | null = null;
+
+  readonly sent: AudioChunk[] = [];
+  cancels = 0;
+
+  private queue: AudioChunk[] = [];
+  private waiter: ((chunk: AudioChunk) => void) | null = null;
+  private pacer: ReturnType<typeof setInterval> | undefined;
+  private talkingUntil = 0;
+
+  constructor(private readonly options: TalkingAgentOptions) {
+    super();
+    this.responseTailSilence = options.tailSilence ?? 0.25;
+    this.hearsWhileTalking = options.hearsWhileTalking ?? true;
+    this.capabilities = new AdapterCapabilities({
+      interruption: options.nativeCancel ?? false,
+      nativeVad: true,
+      inputFormats: ["pcm16/24000"],
+      outputFormats: ["pcm16/24000"],
+    });
+  }
+
+  async connect(): Promise<void> {}
+
+  async disconnect(): Promise<void> {
+    clearInterval(this.pacer);
+  }
+
+  async sendAudio(chunk: AudioChunk): Promise<void> {
+    const cutIn = performance.now() < this.talkingUntil;
+    if (cutIn && this.options.dropsOnCutIn) throw new Error("connection dropped");
+    this.sent.push(chunk);
+    if (!cutIn) return this.startReply();
+    const { stopsAfter, answersAfter } = this.options;
+    if (stopsAfter === undefined) return;
+    setTimeout(() => {
+      this.stop();
+      if (answersAfter !== undefined) {
+        setTimeout(() => this.startReply(), answersAfter * 1000);
+      }
+    }, stopsAfter * 1000);
+  }
+
+  override async interrupt(): Promise<void> {
+    this.cancels += 1;
+    this.stop();
+  }
+
+  receiveAudio(timeout: number): Promise<AudioChunk> {
+    const next = this.queue.shift();
+    if (next) return Promise.resolve(next);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiter = null;
+        reject(new Error("receiveAudio timed out"));
+      }, timeout * 1000);
+      this.waiter = (chunk) => {
+        clearTimeout(timer);
+        this.waiter = null;
+        resolve(chunk);
+      };
+    });
+  }
+
+  private startReply(): void {
+    const { replySeconds, sendsAllAtOnce, transcript } = this.options;
+    // Providers send the text on its own event, after the first sound.
+    setTimeout(() => (this.lastAgentTranscript = transcript ?? null), 50);
+    this.talkingUntil = performance.now() + replySeconds * 1000;
+    let left = Math.round(replySeconds / PIECE_SECONDS);
+    const sendPiece = () => {
+      if (left-- > 0) this.deliver(tone(PIECE_SECONDS));
+      else clearInterval(this.pacer);
+    };
+    if (sendsAllAtOnce) {
+      while (left > 0) sendPiece();
+      return;
+    }
+    sendPiece();
+    this.pacer = setInterval(sendPiece, PIECE_SECONDS * 1000);
+  }
+
+  private stop(): void {
+    clearInterval(this.pacer);
+    this.queue = [];
+    this.talkingUntil = 0;
+    this.agentStoppedTalking();
+  }
+
+  private deliver(chunk: AudioChunk): void {
+    if (this.waiter) this.waiter(chunk);
+    else this.queue.push(chunk);
+  }
+}

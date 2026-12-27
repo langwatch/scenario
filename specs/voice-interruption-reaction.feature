@@ -1,0 +1,98 @@
+Feature: Test how a voice agent reacts when the caller speaks over it
+  As a developer testing a voice agent
+  I want to speak over the agent without Scenario cancelling the reply
+  So that I can assert how fast it stops, that it does not stop for a "yes, yes",
+  and that its next answer fits what the caller said
+
+  Background:
+    Given a voice agent that is reading a long answer
+    And a user simulator with a voice
+
+  # interrupt() without options keeps cancelling through the provider.
+
+  @integration
+  Scenario: Only the caller's sound goes out with cancel: false
+    Given an adapter with a native cancel
+    When interrupt({ cancel: false, content: "Wait" }) runs
+    Then the caller's sound is sent
+    And the native cancel is not sent
+
+  @integration
+  Scenario: The agent hears the cut-in once
+    Given an agent that stops and answers the cut-in
+    When interrupt({ cancel: false, content: "Which one is in Ghent?" }) and agent() run
+    Then the cut-in is sent to the agent once
+    And the recording holds the answer after the cut-in
+
+  @integration
+  Scenario: An immediate answer is its own turn
+    Given an agent that breaks off its reply and answers half a second later
+    When interrupt({ cancel: false, content: "Which one is in Ghent?" }) and agent() run
+    Then the conversation holds the cut reply, the cut-in and the answer in that order
+    And agent() does not wait for a second answer
+
+  @integration
+  Scenario: The time until the agent falls silent is reported
+    Given an agent that stops 0.4 seconds after it hears the caller
+    When interrupt({ cancel: false, content: "Stop" }) runs
+    Then the user_interrupt event has a timeToSilence of about 0.4 seconds
+    And keptTalking is false
+
+  @integration
+  Scenario: An agent that talks on through a "yes, yes" is reported as such
+    Given an agent that ignores short words
+    When interrupt({ cancel: false, content: "Yes, yes" }) runs
+    Then keptTalking is true
+    And the reply is not marked as cut off
+    And interruptResponseTime does not count this cut-in
+
+  @integration
+  Scenario: interruptResponseTime is a time and not a place in the recording
+    Given an agent that stops 0.4 seconds after it hears the caller
+    When interrupt() runs with its defaults
+    Then latency.interruptResponseTime is about 0.4 seconds
+
+  @integration
+  Scenario: A reply that arrives faster than it plays can still be interrupted
+    Given a provider that sends the whole reply at once
+    When interrupt({ cancel: false, after: 1 }) runs
+    Then the cut-in lands one second into the reply
+    And the recording holds only the part the caller heard
+    And the provider's transcript of the whole reply is not used
+
+  @integration
+  Scenario: A recorded sound can be the cut-in
+    Given a WAV file with a cough
+    When interrupt({ cancel: false, content: "cough.wav" }) runs
+    Then the timeline has a user_interrupt event and a user segment
+
+  @integration
+  Scenario: A cut-in after the reply ended is an error
+    Given an agent with a very short reply
+    When interrupt({ cancel: false, after: 2 }) runs
+    Then the run fails and says that the agent finished before the cut-in
+
+  @integration
+  Scenario: A cut-in that could not be sent is an error
+    Given a connection that drops during the reply
+    When interrupt({ cancel: false }) runs
+    Then the run fails with the connection's error
+
+  @unit
+  Scenario: An adapter that opens and closes the turns is refused
+    Given an adapter with hearsWhileTalking false
+    When interrupt({ cancel: false }) runs
+    Then an UnsupportedCapabilityError names the adapter
+
+  @unit
+  Scenario: Silence starts after the last sound the listener hears
+    Given sound that arrived faster than it plays
+    When the agent stops halfway
+    Then the time to silence ends where the sound was dropped
+    And a pause shorter than the gap does not count as silence
+
+  @unit
+  Scenario: A Pipecat bot's clear event ends the sound
+    Given a Pipecat bot that sends sound ahead of time
+    When it sends a clear event
+    Then the sound that did not play yet is dropped

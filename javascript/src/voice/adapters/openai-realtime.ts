@@ -155,6 +155,7 @@ export interface OpenAIRealtimeAgentAdapterInit {
  *   `response.audio_transcript.delta` / reset on done
  */
 export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
+  override readonly hearsWhileTalking = false;
   readonly capabilities: AdapterCapabilities = new AdapterCapabilities({
     streamingTranscripts: true,
     nativeVad: true,

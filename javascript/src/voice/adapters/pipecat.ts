@@ -479,6 +479,10 @@ export class PipecatAgentAdapter extends VoiceAgentAdapter {
       this.bufferMulaw(frame.payloadMulaw);
     } else if (frame.event === "stop") {
       this.flushBufferedMulaw();
+    } else if (frame.event === "clear") {
+      // The bot heard the caller and asks its peer to stop playing.
+      this.flushBufferedMulaw();
+      this.agentStoppedTalking();
     }
   }
 
