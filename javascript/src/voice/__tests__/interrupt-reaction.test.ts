@@ -245,6 +245,16 @@ describe("interrupt({ cancel: false })", () => {
     expect(cutIn?.timeToSilence).toBeLessThan(0.7);
   });
 
+  it("lets a queued clip finish when the agent stops early", async () => {
+    const { agent, cutIn } = await run(
+      { replySeconds: 4, stopsAfter: 0.3, queuesCallerSound: true },
+      { cancel: false, content: wavFile(tone(2).data) },
+    );
+
+    expect(performance.now() - agent.sentAt[1]!).toBeGreaterThan(1990);
+    expect(cutIn?.timeToSilence).toBeLessThan(0.7);
+  });
+
   it("refuses afterWords before the agent starts when there is no transcript", async () => {
     const { agent, execution } = prepare(
       { replySeconds: 2 },

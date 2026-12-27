@@ -98,6 +98,7 @@ Feature: Test how a voice agent reacts when the caller speaks over it
     And a clip that starts with half a second of silence
     When interrupt({ cancel: false, content: "clip.wav" }) runs
     Then timeToSilence does not include the silence at the start
+    And the next step waits until the whole clip has played
 
   @unit
   Scenario: afterWords without a transcript is refused before the agent starts

@@ -354,11 +354,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
   private pendingAgentTask: AgentTaskEntry | null = null;
 
   /**
-   * How many messages there were when the agent had answered a `cancel: false`
-   * cut-in. With no message since, the next {@link agent} step has nothing to
-   * wait for.
+   * The agent's answer to a `cancel: false` cut-in. While it is the last
+   * message, the next {@link agent} step has nothing to wait for.
    */
-  private cutInAnsweredAt?: number;
+  private cutInAnswer?: ModelMessage;
 
   /**
    * Snapshot of voice adapters for the in-flight execution. Captured at
@@ -1556,7 +1555,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     this.clearAdapterPendingMessages(adapter);
     if (agentPlayback(adapter).hasRest) {
       await this.scriptCallAgent(AgentRole.AGENT);
-      this.cutInAnsweredAt = this.state.messages.length;
+      this.cutInAnswer = this.state.messages.at(-1);
     }
   }
 
@@ -1737,8 +1736,9 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * ```
    */
   async agent(content?: string | ModelMessage): Promise<void> {
-    const answered = this.cutInAnsweredAt === this.state.messages.length;
-    this.cutInAnsweredAt = undefined;
+    const { cutInAnswer } = this;
+    this.cutInAnswer = undefined;
+    const answered = cutInAnswer && cutInAnswer === this.state.messages.at(-1);
     if (answered && content === undefined) return;
     await this.scriptCallAgent(AgentRole.AGENT, content);
   }
@@ -2390,8 +2390,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       //    transport) lands on the cursor BEFORE the barge-in user segment.
       const chunk = extractAudio(voicedMessage);
       let audioSent = false;
+      const sendStart = playbackNow();
       if (chunk) {
-        const sendStart = playbackNow();
         const cutInFrom = (start: number) => ({
           start,
           end: cutInAt + chunk.durationSeconds,
@@ -2433,6 +2433,13 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       await pending.promise;
       this.pendingAgentTask = null;
       if (pending.error) throw pending.error;
+
+      // The agent can stop before the caller has finished. The rest of the clip
+      // still has to go out before the next step or the end of the run.
+      if (!cancel && chunk && adapter.queuesCallerSound) {
+        const left = sendStart + chunk.durationSeconds - playbackNow();
+        if (left > 0) await sleep(left * 1000);
+      }
 
       reaction = playback.reaction(adapter.responseTailSilence) ?? {};
 
