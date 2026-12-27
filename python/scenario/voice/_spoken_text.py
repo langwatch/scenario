@@ -130,6 +130,8 @@ class _Number:
 def _words(text: str) -> List[str]:
     """Split into words. A number becomes one word of digits."""
     text = unicodedata.normalize("NFKC", re.sub(r"\[[^\]]*\]", " ", text)).lower()
+    # Digits of every script count the same.
+    text = re.sub(r"\d", lambda digit: str(int(digit[0])), text)
     text = re.sub(r"['\u2019]", "", text)
     text = re.sub(
         r"([$\u20ac\u00a3])\s*(\d(?:[\d.,]*\d)?)",

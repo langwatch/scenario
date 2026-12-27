@@ -35,6 +35,8 @@ describe("saidTheText", () => {
     ["We raised $1.5 million.", "We raised one point five million dollars."],
     ["That is $5.", "That is five."],
     ["It is $149.95.", "It is one forty-nine ninety-five."],
+    ["Total ٤٢", "Total forty two"],
+    ["४८२१३", "four eight two one three"],
     ["...", ""],
   ])("accepts %s read as %s", (text, spoken) => {
     expect(saidTheText(text, spoken)).toBe(true);
@@ -62,6 +64,7 @@ describe("saidTheText", () => {
     ["48213", "Sorry."],
     ["What is 12 times 12?", "What is 102 times 102?"],
     ["Please do not cancel my account before you contact support.", "Please do cancel my account before you contact support."],
+    ["Total ٤٢", "Total forty three"],
     ["20 euros", "twenty dollars"],
     ["It costs £5.", "It costs five euros."],
     ["1.5 dollars", "fifteen dollars"],

@@ -78,6 +78,14 @@ const TOKEN = new RegExp(
   "gu",
 );
 
+/** The value of a digit of any script. Each script has its ten digits in a row. */
+function digitValue(digit: string): string {
+  const code = digit.codePointAt(0) ?? 0;
+  let before = 0;
+  while (/\p{Nd}/u.test(String.fromCodePoint(code - before - 1))) before += 1;
+  return String(before % 10);
+}
+
 const isNumber = (word: string) => /^\p{Nd}+(?:\.\p{Nd})?$/u.test(word);
 
 /** Collects one number, spoken or written, as a string of digits. */
@@ -140,6 +148,7 @@ function toWords(text: string): string[] {
     .replace(/\[[^\]]*\]/g, " ")
     .normalize("NFKC")
     .toLowerCase()
+    .replace(/\p{Nd}/gu, digitValue)
     .replace(/['\u2019]/g, "")
     .replace(
       /([$\u20ac\u00a3])\s*(\d(?:[\d.,]*\d)?)/g,
