@@ -225,6 +225,11 @@ function isAudible(frame: Uint8Array): boolean {
 
 const playbacks = new WeakMap<VoiceAgentAdapter, AgentPlayback>();
 
+/** Drop what an earlier run on this adapter left behind. */
+export function forgetAgentPlayback(adapter: VoiceAgentAdapter): void {
+  playbacks.delete(adapter);
+}
+
 /** The playback of an adapter's current turn, created on first use. */
 export function agentPlayback(adapter: VoiceAgentAdapter): AgentPlayback {
   let playback = playbacks.get(adapter);

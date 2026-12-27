@@ -4,9 +4,14 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { AgentPlayback, leadingSilence } from "../agent-playback";
+import {
+  AgentPlayback,
+  agentPlayback,
+  forgetAgentPlayback,
+  leadingSilence,
+} from "../agent-playback";
 import { AudioChunk, silentChunk } from "../audio-chunk";
-import { tone } from "./fixtures/talking-agent";
+import { TalkingAgent, tone } from "./fixtures/talking-agent";
 
 const GAP = 0.6;
 
@@ -111,6 +116,22 @@ describe("AgentPlayback", () => {
     expect(playback.cutIn).toBeUndefined();
     expect(playback.isPlaying(11)).toBe(false);
     expect(playback.heard().data).toHaveLength(0);
+  });
+});
+
+describe("forgetAgentPlayback", () => {
+  it("leaves nothing of an earlier run to the next one", () => {
+    const agent = new TalkingAgent({ replySeconds: 1 });
+    const playback = agentPlayback(agent);
+    playback.cutIn = { start: 10.5, end: 11.2 };
+    playback.push(tone(1), 10);
+    playback.push(tone(2), 11.5);
+    playback.splitAtCutIn(GAP);
+    expect(playback.hasRest).toBe(true);
+
+    forgetAgentPlayback(agent);
+
+    expect(agentPlayback(agent).hasRest).toBe(false);
   });
 });
 

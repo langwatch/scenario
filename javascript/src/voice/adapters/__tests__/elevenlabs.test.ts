@@ -734,12 +734,14 @@ describe("ElevenLabsAgentAdapter — continuous mic pump (B′)", () => {
     Buffer.from(f.user_audio_chunk as string, "base64");
 
   it("callerSoundPlayed resolves once every queued frame has gone out", async () => {
-    const { adapter } = await makeConnected();
+    const { adapter, socket } = await makeConnected();
     const started = performance.now();
     await adapter.sendAudio(new AudioChunk({ data: new Uint8Array(20 * 960).fill(1) }));
     expect(performance.now() - started).toBeLessThan(200);
 
     await adapter.callerSoundPlayed();
+    const sent = socket.sent.filter(isUserAudioChunk).map(pcmOf);
+    expect(sent.filter((frame) => frame[0] === 1)).toHaveLength(20);
     expect(performance.now() - started).toBeGreaterThan(350);
     await adapter.disconnect();
   });

@@ -25,7 +25,7 @@ import { context } from "@opentelemetry/api";
 import type { Span } from "@opentelemetry/api";
 import type { VoiceAgentAdapter } from "./adapter";
 import { PendingTransportError } from "./adapters/pending-transport-error";
-import { agentPlayback } from "./agent-playback";
+import { agentPlayback, forgetAgentPlayback } from "./agent-playback";
 import { AudioChunk, silentChunk } from "./audio-chunk";
 import { createAudioMessage, extractAudio } from "./messages";
 import { VoiceRecordingRuntime } from "./recording.runtime";
@@ -184,6 +184,7 @@ export async function startVoiceAdapters(
         "voice.adapter.capabilities.dtmf": adapter.capabilities?.dtmf,
       },
       async () => {
+        forgetAgentPlayback(adapter);
         await adapter.connect();
       },
     );
