@@ -82,39 +82,60 @@ _JOINERS = frozenset("and percent cent cents pence".split())
 _UNSPACED = "\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff"
 _NEGATION = re.compile(r"no|not|never|minus|\w+nt")
 _NUMBER = re.compile(r"\d[\d.;|]*")
-_TOKEN = re.compile(rf"\d+|[{_UNSPACED}]|[^\W\d_{_UNSPACED}]+")
+_TOKEN = re.compile(rf"\d+|[{_UNSPACED}]|[^\W\d_{_UNSPACED}]+|,(?=\s)")
 
 
 class _Number:
     """
-    Collects one number, spoken or written, as a string of digits. "." marks a
-    decimal point, ";" a currency, and "|" where one spoken or written part ends:
-    "5 dollars 20" is "5;20", and "9:30" and "nine thirty" are "9|30".
+    Collects numbers that follow each other, spoken or written, as one string of
+    digits. "." marks a decimal point, ";" a currency, and "|" where another part
+    ends: "5 dollars 20" is "5;20", and "9:30" and "nine thirty" are "9|30".
     """
 
     def __init__(self) -> None:
-        self.digits = ""
+        self._ended = ""
+        self._digits = ""
         self._thousands = 0
         self._rest: Optional[int] = None
 
     def add_digits(self, digits: str) -> None:
         self.flush()
-        if self.digits[-1:].isdigit():
-            self.digits += "|"
-        self.digits += digits
+        if self._digits[-1:].isdigit():
+            self._digits += "|"
+        self._digits += digits
 
-    def add_mark(self, mark: str) -> None:
+    def add_point(self) -> None:
         self.flush()
-        if self.digits[-1:].isdigit():
-            self.digits += mark
+        if self._digits[-1:].isdigit():
+            self._digits += "."
+
+    def end_amount(self, mark: str) -> None:
+        """End an amount, so "million" and "cents" apply only to what follows it."""
+        self.flush()
+        if self._digits:
+            self._ended += re.sub(r"\.$", "", self._digits) + mark
+        self._digits = ""
+
+    def end_unless_round(self) -> None:
+        """For "and" or a comma, which only continues "one hundred and five"."""
+        is_round = self._rest is not None and self._rest % 100 == 0
+        if not is_round or "." in self._digits:
+            self.end_amount("|")
 
     def end_cents(self) -> None:
         """Read "one dollar and five cents" as 1.05 and "fifty cents" as 0.50."""
+
+        def divide(amount: "re.Match[str]") -> str:
+            cents = amount[1].zfill(3)
+            return f"{cents[:-2]}.{cents[-2:]}{amount[2] or ''}"
+
         self.flush()
-        self.digits = re.sub(r"^\d{1,2}$", r"0;\g<0>", self.digits)
-        self.digits = re.sub(
-            r";(\d{1,2})$", lambda cents: f".{cents[1]:0>2}", self.digits
-        )
+        if self._ended.endswith(";") and re.fullmatch(r"\d{1,2}", self._digits):
+            self._ended = f"{self._ended[:-1]}."
+            self._digits = self._digits.zfill(2)
+        else:
+            self._digits = re.sub(r"(\d+)(?:\.([\d|]+))?$", divide, self._digits)
+        self.end_amount("|")
 
     def add_value(self, value: int) -> None:
         rest = self._rest
@@ -131,15 +152,15 @@ class _Number:
 
     def scale(self, factor: int) -> None:
         zeros = str(factor)[1:]
-        if "." in self.digits:
+        if "." in self._digits:
             # 1.5 million is 1500000, and 1.2345 thousand is 1234.5.
             self.flush()
-            whole, _, decimals = self.digits.rpartition(".")
+            whole, _, decimals = self._digits.rpartition(".")
             decimals = decimals.replace("|", "").ljust(len(zeros), "0")
-            whole, rest = whole + decimals[: len(zeros)], decimals[len(zeros) :]
-            self.digits = re.sub(r"^0+(?=\d)", "", whole) + (rest and f".{rest}")
+            whole, left = whole + decimals[: len(zeros)], decimals[len(zeros) :]
+            self._digits = re.sub(r"^0+(?=\d)", "", whole) + (left and f".{left}")
         elif self._rest is None:
-            self.digits += zeros
+            self._digits += zeros
         elif factor == 100:
             self._rest *= factor
         else:
@@ -154,7 +175,7 @@ class _Number:
 
     def __str__(self) -> str:
         self.flush()
-        return re.sub(r"[.;]$", "", self.digits)
+        return re.sub(r"[.;|]$", "", self._ended + self._digits)
 
 
 def _words(text: str) -> List[str]:
@@ -178,7 +199,7 @@ def _words(text: str) -> List[str]:
     )
     # Before exactly three digits it may separate thousands, but not in "1.234 million".
     text = re.sub(
-        r"(?<=\d)(?:\.(?=\d{3} ?(?:thousand|million|billion)\b)"
+        r"(?<=\d)(?:\.(?=\d{3} ?(?:hundred|thousand|million|billion)\b)"
         r"|[.,](?=\d)(?!\d{3}(?!\d)))",
         " point ",
         text,
@@ -191,6 +212,10 @@ def _words(text: str) -> List[str]:
     spelling = False
     token: str
     for token in _TOKEN.findall(text):
+        if token == ",":
+            if number is not None:
+                number.end_unless_round()
+            continue
         if token.isdecimal() or token in _VALUES:
             number = number or _Number()
             if token.isdecimal():
@@ -206,17 +231,19 @@ def _words(text: str) -> List[str]:
                 number.add_digits("0")
                 continue
             if token == "point":
-                number.add_mark(".")
+                number.add_point()
                 continue
             currency = _FULL_WORDS.get(token, token)
             if _CURRENCY.fullmatch(currency):
-                number.add_mark(";")
+                number.end_amount(";")
                 currencies.append(currency)
                 continue
             if token in _JOINERS:
                 if token in ("cent", "cents", "pence"):
                     number.end_cents()
-                elif token != "and":
+                elif token == "and":
+                    number.end_unless_round()
+                else:
                     number.flush()
                 continue
             words += [str(number), *currencies]
@@ -272,10 +299,11 @@ def _same_number(one: str, other: str) -> bool:
         return True
 
     def drop_trailing_zeros(number: str) -> str:
-        return re.sub(r"\.$", "", re.sub(r"(\.\d*?)0+$", r"\1", number))
+        number = re.sub(r"(\.\d*?)0+(?!\d)", r"\1", number)
+        return re.sub(r"\.(?!\d)", "", number)
 
     one, other = drop_trailing_zeros(one), drop_trailing_zeros(other)
-    decimals = re.compile(r"\.\d+$")
+    decimals = re.compile(r"\.\d+")
     return decimals.findall(one) == decimals.findall(other) and _same_digits(one, other)
 
 

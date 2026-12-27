@@ -57,6 +57,13 @@ describe("saidTheText", () => {
     ["It costs $0.00.", "It costs zero cents."],
     ["It costs $1.50.", "It costs one point five dollars."],
     ["It costs $2.5.", "It costs two dollars and fifty cents."],
+    ["Between 2.5 and 150 kilos.", "Between two point five and one hundred fifty kilos."],
+    ["$49.99 and $199.99", "forty-nine dollars and ninety-nine cents and one hundred ninety-nine dollars and ninety-nine cents"],
+    ["I paid $20.50 and 3000 points.", "I paid twenty dollars and fifty cents and three thousand points."],
+    ["1.5 and 2 million", "1.5 and 2000000"],
+    ["1.234 hundred", "one point two three four hundred"],
+    ["$1.50 and $20", "one point five dollars and twenty dollars"],
+    ["2.5, 150 and 3000", "two point five, one hundred and fifty and three thousand"],
     ["...", ""],
   ])("accepts %s read as %s", (text, spoken) => {
     expect(saidTheText(text, spoken)).toBe(true);
@@ -103,6 +110,9 @@ describe("saidTheText", () => {
     ["It costs 0.5 cents.", "It costs five cents."],
     ["Open at 9.30.", "Open at nine three."],
     ["I paid 5 dollars 20 times.", "I paid 5 dollars 2 times."],
+    ["100 dollars", "100 cents"],
+    ["0.5 dollars", "0.5 cents"],
+    ["1.5 and 2 million", "1.52 million"],
     ["20 euros", "twenty dollars"],
     ["It costs £5.", "It costs five euros."],
     ["1.5 dollars", "fifteen dollars"],

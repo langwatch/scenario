@@ -75,7 +75,7 @@ const JOINERS = new Set("and percent cent cents pence".split(" "));
 /** Thai, Lao, Japanese and Chinese put no spaces between words. */
 const UNSPACED = "\\u0e00-\\u0eff\\u3040-\\u30ff\\u3400-\\u9fff";
 const TOKEN = new RegExp(
-  `\\p{Nd}+|[${UNSPACED}]|(?:(?![${UNSPACED}])\\p{L})+`,
+  `\\p{Nd}+|[${UNSPACED}]|(?:(?![${UNSPACED}])\\p{L})+|,(?=\\s)`,
   "gu",
 );
 
@@ -90,12 +90,13 @@ function digitValue(digit: string): string {
 const isNumber = (word: string) => /^\d[\d.;|]*$/.test(word);
 
 /**
- * Collects one number, spoken or written, as a string of digits. "." marks a
- * decimal point, ";" a currency, and "|" where one spoken or written part ends:
- * "5 dollars 20" is "5;20", and "9:30" and "nine thirty" are "9|30".
+ * Collects numbers that follow each other, spoken or written, as one string of
+ * digits. "." marks a decimal point, ";" a currency, and "|" where another part
+ * ends: "5 dollars 20" is "5;20", and "9:30" and "nine thirty" are "9|30".
  */
 class SpokenNumber {
-  digits = "";
+  private ended = "";
+  private digits = "";
   private thousands = 0;
   private rest: number | null = null;
 
@@ -105,17 +106,40 @@ class SpokenNumber {
     this.digits += digits;
   }
 
-  addMark(mark: "." | ";"): void {
+  addPoint(): void {
     this.flush();
-    if (/\d$/.test(this.digits)) this.digits += mark;
+    if (/\d$/.test(this.digits)) this.digits += ".";
+  }
+
+  /** Ends an amount, so "million" and "cents" apply only to what follows it. */
+  endAmount(mark: ";" | "|"): void {
+    this.flush();
+    if (this.digits) this.ended += this.digits.replace(/\.$/, "") + mark;
+    this.digits = "";
+  }
+
+  /** For "and" or a comma, which only continues "one hundred and five". */
+  endUnlessRound(): void {
+    const round = this.rest !== null && this.rest % 100 === 0;
+    if (!round || this.digits.includes(".")) this.endAmount("|");
   }
 
   /** Reads "one dollar and five cents" as 1.05 and "fifty cents" as 0.50. */
   endCents(): void {
     this.flush();
-    this.digits = this.digits
-      .replace(/^\d{1,2}$/, "0;$&")
-      .replace(/;(\d{1,2})$/, (_, cents: string) => `.${cents.padStart(2, "0")}`);
+    if (this.ended.endsWith(";") && /^\d{1,2}$/.test(this.digits)) {
+      this.ended = `${this.ended.slice(0, -1)}.`;
+      this.digits = this.digits.padStart(2, "0");
+    } else {
+      this.digits = this.digits.replace(
+        /(\d+)(?:\.([\d|]+))?$/,
+        (_, cents: string, decimals = "") => {
+          const padded = cents.padStart(3, "0");
+          return `${padded.slice(0, -2)}.${padded.slice(-2)}${decimals}`;
+        },
+      );
+    }
+    this.endAmount("|");
   }
 
   addValue(value: number): void {
@@ -145,12 +169,9 @@ class SpokenNumber {
         .slice(point + 1)
         .replaceAll("|", "")
         .padEnd(zeros.length, "0");
-      const rest = decimals.slice(zeros.length);
-      this.digits =
-        `${this.digits.slice(0, point)}${decimals.slice(0, zeros.length)}`.replace(
-          /^0+(?=\d)/,
-          "",
-        ) + (rest && `.${rest}`);
+      const whole = this.digits.slice(0, point) + decimals.slice(0, zeros.length);
+      const left = decimals.slice(zeros.length);
+      this.digits = whole.replace(/^0+(?=\d)/, "") + (left && `.${left}`);
     } else if (this.rest === null) {
       this.digits += zeros;
     } else if (factor === 100) {
@@ -170,7 +191,7 @@ class SpokenNumber {
 
   toString(): string {
     this.flush();
-    return this.digits.replace(/[.;]$/, "");
+    return (this.ended + this.digits).replace(/[.;|]$/, "");
   }
 }
 
@@ -193,7 +214,7 @@ function toWords(text: string): string[] {
     .replace(/\d+(?:\.\d+){2,}/g, (parts) => parts.replaceAll(".", " "))
     // Before exactly three digits it may separate thousands, but not in "1.234 million".
     .replace(
-      /(?<=\d)(?:\.(?=\d{3} ?(?:thousand|million|billion)\b)|[.,](?=\d)(?!\d{3}(?!\d)))/g,
+      /(?<=\d)(?:\.(?=\d{3} ?(?:hundred|thousand|million|billion)\b)|[.,](?=\d)(?!\d{3}(?!\d)))/g,
       " point ",
     )
     .replace(/\ba (?=(?:hundred|thousand|million|billion)\b)/g, "one ");
@@ -203,6 +224,10 @@ function toWords(text: string): string[] {
   let currencies: string[] = [];
   let spelling = false;
   for (const token of clean.match(TOKEN) ?? []) {
+    if (token === ",") {
+      number?.endUnlessRound();
+      continue;
+    }
     const value = VALUES.get(token);
     if (isNumber(token) || value !== undefined) {
       number ??= new SpokenNumber();
@@ -221,18 +246,19 @@ function toWords(text: string): string[] {
         continue;
       }
       if (token === "point") {
-        number.addMark(".");
+        number.addPoint();
         continue;
       }
       const currency = FULL_WORDS.get(token) ?? token;
       if (CURRENCY.test(currency)) {
-        number.addMark(";");
+        number.endAmount(";");
         currencies.push(currency);
         continue;
       }
       if (JOINERS.has(token)) {
         if (/^(?:cents?|pence)$/.test(token)) number.endCents();
-        else if (token !== "and") number.flush();
+        else if (token === "and") number.endUnlessRound();
+        else number.flush();
         continue;
       }
       words.push(String(number), ...currencies);
@@ -280,8 +306,8 @@ function sameDigits(one: string, other: string): boolean {
 }
 
 const dropTrailingZeros = (number: string) =>
-  number.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
-const decimalsOf = (number: string) => /\.\d+$/.exec(number)?.[0] ?? "";
+  number.replace(/(\.\d*?)0+(?!\d)/g, "$1").replace(/\.(?!\d)/g, "");
+const decimalsOf = (number: string) => (number.match(/\.\d+/g) ?? []).join();
 
 /** Whether two numbers are the same: 1.25 is not 125, and 1.50 is 1.5. */
 function sameNumber(one: string, other: string): boolean {
