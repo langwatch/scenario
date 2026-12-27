@@ -100,6 +100,12 @@ Feature: Test how a voice agent reacts when the caller speaks over it
     Then timeToSilence does not include the silence at the start
     And the next step waits until the whole clip has played
 
+  @integration
+  Scenario: A cut-in that finds an agent turn already running is refused
+    Given a script with agent({ wait: false })
+    When interrupt({ cancel: false, content: "Wait" }) runs after it
+    Then the run fails and says that a turn is already running
+
   @unit
   Scenario: afterWords without a transcript is refused before the agent starts
     Given an adapter without streaming transcripts

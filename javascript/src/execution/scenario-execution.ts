@@ -1519,6 +1519,12 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
   agentHeldOpen(): void {
     const adapter = this.findVoiceAgentAdapter();
     if (!adapter) throw new Error("interrupt({ cancel: false }) needs a voice agent");
+    if (this.pendingAgentTask && !this.pendingAgentTask.done) {
+      throw new Error(
+        "interrupt({ cancel: false }) starts the agent's turn itself, but one is " +
+          "already running. Leave out the agent({ wait: false }) step before it.",
+      );
+    }
     const playback = agentPlayback(adapter);
     playback.holdTurnOpen = true;
     this.pendingAgentTask = makeTaskEntry(() =>

@@ -163,7 +163,8 @@ Test more than one kind of cut-in, because a good agent treats them differently:
 | Makes a noise | `content: "cough.wav"` | Keeps talking | `keptTalking` is `true` |
 
 Ask for a long answer first. When the agent finishes before the cut-in, the run fails
-with an error, because nothing was interrupted.
+with an error, because nothing was interrupted. A cut-in during its last moment of sound
+passes with a `timeToSilence` near 0.
 
 ### Which adapters support it
 
@@ -180,9 +181,15 @@ The agent must hear the caller while it talks and decide by itself to stop.
 [`interruption-reactions.test.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/interruption-reactions.test.ts)
 runs one call with a "yes, yes", a question, a correction and a stop. It runs the same
 script on `gpt-live-1.2`, a full duplex model that listens while it talks, and on
-`gpt-realtime-2.1`, which takes turns. Set `SCENARIO_LIVE_INTERRUPTIONS=1` to run it. Its adapter,
+`gpt-realtime-2.1`, which takes turns. Its adapter,
 [`open-line-agent.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/helpers/open-line-agent.ts),
 is a starting point for an agent on your own WebSocket.
+
+Set `SCENARIO_LIVE_INTERRUPTIONS=1` to run it. In December 2026 one run cost about 0.08 USD
+on `gpt-live-1.2` and 0.16 USD on `gpt-realtime-2.1`, with the transcription and the judge.
+The caller plays saved clips, because its lines never change. With
+`userSimulatorAgent({ voice })` and an OpenAI voice, each new line opens a speech session
+of its own, which adds to the cost.
 
 ## Random interruptions across a proceed loop
 

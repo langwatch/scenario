@@ -10,7 +10,8 @@
  *
  * Runs only with `SCENARIO_LIVE_INTERRUPTIONS=1` and an `OPENAI_API_KEY` that may
  * use both models, because every run is a paid call of about 1.5 minutes per
- * model. Set `OPENAI_BASE_URL` to go through a gateway.
+ * model: about 0.08 USD on gpt-live-1.2 and 0.16 USD on gpt-realtime-2.1. The
+ * caller's lines are saved clips. Set `OPENAI_BASE_URL` to go through a gateway.
  * Binds `@e2e @ts-interruption-reactions-demo`.
  */
 import { dirname, resolve } from "node:path";
@@ -21,6 +22,7 @@ import scenario, { type ScenarioResult } from "@langwatch/scenario";
 import { expect } from "vitest";
 
 import { OpenLineAgent } from "./helpers/open-line-agent";
+import { RecordedCaller } from "./helpers/recorded-caller";
 import { saveDemoRecording } from "./helpers/save-demo-recording";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -48,7 +50,7 @@ async function callAgent(model: string): Promise<ScenarioResult> {
     description: "A caller speaks over an agent that reads out supplier details.",
     agents: [
       new OpenLineAgent({ model, instructions: INSTRUCTIONS }),
-      scenario.userSimulatorAgent({ voice: "openai/cedar" }),
+      new RecordedCaller(),
       scenario.judgeAgent({
         criteria: [
           'After "Which of them is in Ghent?" the agent says Litware and does not go on to other suppliers',

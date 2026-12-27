@@ -246,12 +246,18 @@ describe("interrupt({ cancel: false })", () => {
   });
 
   it("lets a queued clip finish when the agent stops early", async () => {
+    let nextStepAt = 0;
     const { agent, cutIn } = await run(
       { replySeconds: 4, stopsAfter: 0.3, queuesCallerSound: true },
       { cancel: false, content: wavFile(tone(2).data) },
+      [
+        () => {
+          nextStepAt = performance.now();
+        },
+      ],
     );
 
-    expect(performance.now() - agent.sentAt[1]!).toBeGreaterThan(1990);
+    expect(nextStepAt - agent.sentAt[1]!).toBeGreaterThan(1990);
     expect(cutIn?.timeToSilence).toBeLessThan(0.7);
   });
 
@@ -263,6 +269,25 @@ describe("interrupt({ cancel: false })", () => {
 
     await expect(execution.execute()).rejects.toThrow("incremental transcripts");
     expect(agent.sent).toHaveLength(0);
+  });
+
+  it("refuses to start while an agent turn is already running", async () => {
+    const agent = new TalkingAgent({ replySeconds: 1 });
+    const execution = new ScenarioExecution(
+      {
+        name: "two agent turns",
+        description: "The script starts the agent's turn twice",
+        agents: [agent, new VoicedUser(), new PassingJudge()],
+      },
+      [
+        user("Read me the list"),
+        agentTurn({ wait: false }),
+        interrupt({ cancel: false, content: "Wait" }),
+      ],
+      "test-batch-id",
+    );
+
+    await expect(execution.execute()).rejects.toThrow("already running");
   });
 
   it("refuses an adapter where Scenario opens and closes the turns", async () => {
