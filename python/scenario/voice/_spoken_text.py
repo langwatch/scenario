@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Dict, List, Optional
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 #: One word in this many may differ. Shorter lines must match completely.
 WORDS_PER_DIFFERENCE = 10
@@ -36,6 +36,8 @@ _VALUES = {
     "thirtieth": 30,
 }
 _SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000}
+#: How many zeros a scale word adds.
+_ZEROS = {"hundred": 2, "thousand": 3, "million": 6, "billion": 9}
 _FULL_WORDS: Dict[str, str] = {
     "u": "you",
     "ok": "okay",
@@ -70,6 +72,12 @@ _FULL_WORDS: Dict[str, str] = {
 }
 _SIGNS = {"$": "dollars", "\u20ac": "euros", "\u00a3": "pounds"}
 _CURRENCY = re.compile(r"dollars|euros|pounds")
+_UNITS = {
+    **_SIGNS,
+    **{word: word for word in "dollars euros pounds cents pence".split()},
+    **{"dollar": "dollars", "euro": "euros", "pound": "pounds"},
+    **{"cent": "cents", "\u00a2": "cents"},
+}
 _WEEKDAY = re.compile(r"(?:mon|tues|wednes|thurs|fri|satur|sun)day")
 #: Words that belong to the number before them.
 _JOINERS = frozenset("and percent cent cents pence".split())
@@ -78,6 +86,7 @@ _UNSPACED = "\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff"
 _NEGATION = re.compile(r"no|not|never|minus|\w+nt")
 _NUMBER = re.compile(r"\d+(?:\.\d)?")
 _TOKEN = re.compile(rf"\d+|[{_UNSPACED}]|[^\W\d_{_UNSPACED}]+")
+_PART = re.compile(r"\d+(?:[.,:]\d+)*|[^\W\d_]+|[$\u20ac\u00a3\u00a2]")
 
 
 class _Number:
@@ -127,12 +136,146 @@ class _Number:
         return self.digits.replace(".", "")
 
 
-def _words(text: str) -> List[str]:
-    """Split into words. A number becomes one word of digits."""
+def _clean(text: str) -> str:
     text = unicodedata.normalize("NFKC", re.sub(r"\[[^\]]*\]", " ", text)).lower()
     # Digits of every script count the same.
     text = re.sub(r"\d", lambda digit: str(int(digit[0])), text)
-    text = re.sub(r"['\u2019]", "", text)
+    return re.sub(r"['\u2019]", "", text)
+
+
+def _integer(words: List[str]) -> Optional[str]:
+    """The digits of one whole number. None for "forty-nine ninety-five"."""
+    if words and words[0].isdecimal():
+        if not all(word in _ZEROS for word in words[1:]):
+            return None
+        return words[0] + "0" * sum(_ZEROS[word] for word in words[1:])
+    scales = [_ZEROS[word] for word in words if word in _ZEROS and word != "hundred"]
+    if scales != sorted(set(scales), reverse=True):
+        return None
+    number = _Number()
+    for word in words:
+        if word in _SMALL or word in _TENS:
+            number.add_value(_VALUES[word])
+        elif word in _ZEROS:
+            number.scale(10 ** _ZEROS[word])
+        elif word != "and":
+            return None
+    return None if number.digits else str(number) or None
+
+
+#: The digits of a number without outer zeros, and its power of ten: 1.5 is ("15", -1).
+_Value = Tuple[str, int]
+
+
+def _value(digits: str, power: int) -> _Value:
+    digits = digits.lstrip("0")
+    short = digits.rstrip("0")
+    return short, power + len(digits) - len(short) if short else 0
+
+
+class _Amount(NamedTuple):
+    values: Set[_Value]
+    unit: str
+    has_decimals: bool
+    #: The line with 777 in place of the number.
+    line: str
+
+
+def _read_number(words: List[str]) -> Optional[Tuple[Set[_Value], bool]]:
+    """The values of one number, and whether it has decimals."""
+    zeros = 0
+    written = re.fullmatch(r"(\d+)[.,](\d+)", words[0]) if words else None
+    if "point" in words:
+        at = words.index("point")
+        whole, spelled = _integer(words[:at]), words[at + 1 :]
+        if spelled and spelled[-1] in _ZEROS:
+            zeros = _ZEROS[spelled.pop()]
+        number = _Number()
+        for word in spelled:
+            if word in _SMALL or word in _TENS:
+                number.add_value(_VALUES[word])
+            elif word in ("oh", "o") or word.isdecimal():
+                number.add_digits("0" if word in ("oh", "o") else word)
+            else:
+                return None
+        decimals = str(number)
+        if not decimals:
+            return None
+    elif written:
+        whole, decimals = written.groups()
+        if len(words) == 2 and words[1] in _ZEROS:
+            zeros = _ZEROS[words[1]]
+        elif len(words) > 1:
+            return None
+    else:
+        whole, decimals = _integer(words), ""
+    if whole is None:
+        return None
+    values = {_value(whole + decimals, zeros - len(decimals))}
+    if written and len(decimals) == 3 and not zeros:
+        # The point of 1.200 may separate thousands.
+        values.add(_value(whole + decimals, 0))
+    return values, bool(decimals)
+
+
+def _find_amount(line: str) -> Optional[_Amount]:
+    """The number of a line that has only one, such as "$1.5 million"."""
+    parts = list(_PART.finditer(line))
+    numeric = [
+        index
+        for index, part in enumerate(parts)
+        if part[0][0].isdecimal() or part[0] in _VALUES or part[0] in _ZEROS
+    ]
+    if not numeric:
+        return None
+    first, last = numeric[0], numeric[-1]
+    while last + 1 < len(parts) and parts[last + 1][0] in ("point", "oh", "o"):
+        last += 1
+    words = [_UNITS.get(part[0], part[0]) for part in parts]
+    words = [re.sub(r",(?=\d{3}(?!\d))", "", word) for word in words]
+    number, unit = words[first : last + 1], ""
+    if first and parts[first - 1][0] in _SIGNS:
+        first -= 1
+        unit = words[first]
+    elif last + 1 < len(parts) and words[last + 1] in _UNITS:
+        last += 1
+        unit = words[last]
+    read = None
+    currency = next((word for word in number if _CURRENCY.fullmatch(word)), None)
+    if currency and unit == ("pence" if currency == "pounds" else "cents"):
+        # "one dollar and five cents"
+        at = number.index(currency)
+        rest = number[at + 1 :]
+        whole = _integer(number[:at])
+        cents = _integer(rest[1:] if rest[:1] == ["and"] else rest)
+        if whole and cents and len(cents) <= 2:
+            read = {_value(whole + cents.zfill(2), -2)}, True
+            unit = currency
+    else:
+        read = _read_number(number)
+    start, end = parts[first].start(), parts[last].end()
+    if read is None or re.search(r"(?<!\w)[-\u2212]\d", line[start:end]):
+        return None
+    said_unit = {"cents": "", "pence": "pounds"}.get(unit, unit)
+    line = f"{line[:start]}777 {said_unit} {line[end:]}"
+    return _Amount(read[0], unit, read[1], line)
+
+
+def _same_amount(one: _Amount, other: _Amount) -> bool:
+    def in_cents(amount: _Amount, unit: str) -> Set[_Value]:
+        """The values, times 100 when only the other amount is in cents."""
+        if unit not in ("cents", "pence") or amount.unit in ("", unit):
+            return amount.values
+        if (unit == "pence") != (amount.unit == "pounds"):
+            return set()
+        return {_value(digits, power + 2) for digits, power in amount.values}
+
+    return bool(in_cents(one, other.unit) & in_cents(other, one.unit))
+
+
+def _words(text: str) -> List[str]:
+    """Split into words. A number becomes one word of digits."""
+    text = _clean(text)
     text = re.sub(
         r"([$\u20ac\u00a3])\s*(\d(?:[\d.,]*\d)?)",
         lambda match: f"{match[2]} {_SIGNS[match[1]]} ",
@@ -237,6 +380,11 @@ def _differences(wanted: List[str], said: List[str]) -> int:
 
 def said_the_text(text: str, spoken: str) -> bool:
     """Whether ``spoken`` is a reading of ``text``, from its first word to its last."""
+    one, other = _find_amount(_clean(text)), _find_amount(_clean(spoken))
+    if one and other and (one.has_decimals or other.has_decimals):
+        if not _same_amount(one, other):
+            return False
+        text, spoken = one.line, other.line
     wanted, said = _words(text), _words(spoken)
     if not wanted:
         return True
