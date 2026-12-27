@@ -29,6 +29,7 @@ const SCALES = new Map([
   ["hundred", 100],
   ["thousand", 1000],
   ["million", 1_000_000],
+  ["billion", 1_000_000_000],
 ]);
 const FULL_WORDS = new Map([
   ["u", "you"],
@@ -86,9 +87,13 @@ function digitValue(digit: string): string {
   return String(before % 10);
 }
 
-const isNumber = (word: string) => /^\p{Nd}+(?:\.\p{Nd})?$/u.test(word);
+const isNumber = (word: string) => /^\d[\d.|]*$/.test(word);
 
-/** Collects one number, spoken or written, as a string of digits. */
+/**
+ * Collects one number, spoken or written, as a string of digits. "." marks a
+ * decimal point, and "|" where one spoken or written part ends: "9:30" and
+ * "nine thirty" are "9|30".
+ */
 class SpokenNumber {
   digits = "";
   private thousands = 0;
@@ -96,7 +101,21 @@ class SpokenNumber {
 
   addDigits(digits: string): void {
     this.flush();
+    if (/\d$/.test(this.digits)) this.digits += "|";
     this.digits += digits;
+  }
+
+  addPoint(): void {
+    this.flush();
+    if (/\d$/.test(this.digits)) this.digits += ".";
+  }
+
+  /** Reads "one dollar and five cents" as 1.05 and "fifty cents" as 0.50. */
+  endCents(): void {
+    this.flush();
+    this.digits = this.digits
+      .replace(/^\d{1,2}$/, "0.$&")
+      .replace(/\.(\d)$/, ".0$1");
   }
 
   addValue(value: number): void {
@@ -117,8 +136,16 @@ class SpokenNumber {
   }
 
   scale(factor: number): void {
-    if (this.rest === null) {
-      this.digits += String(factor).slice(1);
+    const zeros = String(factor).slice(1);
+    if (this.digits.includes(".")) {
+      // 1.5 million is 1500000.
+      this.flush();
+      const point = this.digits.lastIndexOf(".");
+      const decimals = this.digits.slice(point + 1).replaceAll("|", "");
+      this.digits = `${this.digits.slice(0, point)}${decimals.padEnd(zeros.length, "0")}`;
+      this.digits = this.digits.replace(/^0+(?=\d)/, "");
+    } else if (this.rest === null) {
+      this.digits += zeros;
     } else if (factor === 100) {
       this.rest *= factor;
     } else {
@@ -128,17 +155,15 @@ class SpokenNumber {
   }
 
   flush(): void {
-    if (this.rest !== null) this.digits += String(this.thousands + this.rest);
+    const { rest, thousands } = this;
     this.thousands = 0;
     this.rest = null;
+    if (rest !== null) this.addDigits(String(thousands + rest));
   }
 
-  /** The digits. Only a single decimal keeps its point: 1.5 is not 15. */
   toString(): string {
     this.flush();
-    return isNumber(this.digits)
-      ? this.digits
-      : this.digits.replaceAll(".", "");
+    return this.digits.replace(/\.$/, "");
   }
 }
 
@@ -148,16 +173,20 @@ function toWords(text: string): string[] {
     .replace(/\[[^\]]*\]/g, " ")
     .normalize("NFKC")
     .toLowerCase()
+    .replaceAll("\u00a2", " cents ")
     .replace(/\p{Nd}/gu, digitValue)
     .replace(/['\u2019]/g, "")
     .replace(
-      /([$\u20ac\u00a3])\s*(\d(?:[\d.,]*\d)?)/g,
+      /([$\u20ac\u00a3])\s*(\d(?:[\d.,]*\d)?(?: ?(?:thousand|million|billion)\b)?)/g,
       (_, sign: string, amount: string) => `${amount} ${SIGNS.get(sign)} `,
     )
     .replace(/(?<!\S)[-\u2212](?=\d)/g, "minus ")
     .replace(/(?<=\d)(?:st|nd|rd|th|[.:]00)\b/g, "")
-    .replace(/(?<=\d)[.,](?=\d(?!\d))/g, " point ")
-    .replace(/\ba (?=(?:hundred|thousand|million)\b)/g, "one ");
+    // A version, address or phone number has several points and no decimals.
+    .replace(/\d+(?:\.\d+){2,}/g, (parts) => parts.replaceAll(".", " "))
+    // Before exactly three digits it may separate thousands.
+    .replace(/(?<=\d)[.,](?=\d)(?!\d{3}(?!\d))/g, " point ")
+    .replace(/\ba (?=(?:hundred|thousand|million|billion)\b)/g, "one ");
 
   const words: string[] = [];
   let number: SpokenNumber | null = null;
@@ -182,17 +211,18 @@ function toWords(text: string): string[] {
         continue;
       }
       if (token === "point") {
-        number.addDigits(".");
+        number.addPoint();
         continue;
       }
       const currency = FULL_WORDS.get(token) ?? token;
       if (CURRENCY.test(currency)) {
-        number.flush();
+        number.addPoint();
         currencies.push(currency);
         continue;
       }
       if (JOINERS.has(token)) {
-        if (token !== "and") number.flush();
+        if (/^(?:cents?|pence)$/.test(token)) number.endCents();
+        else if (token !== "and") number.flush();
         continue;
       }
       words.push(String(number), ...currencies);
@@ -208,6 +238,46 @@ function toWords(text: string): string[] {
   }
   if (number) words.push(String(number), ...currencies);
   return words.map((word) => FULL_WORDS.get(word) ?? word);
+}
+
+/** The digits before each mark in a number, by how many there are. */
+function marks(number: string, kind: RegExp): number[] {
+  const found: number[] = [];
+  let digits = 0;
+  for (const character of number) {
+    if (/\d/.test(character)) digits += 1;
+    else if (kind.test(character)) found.push(digits);
+  }
+  return found;
+}
+
+/** Whether two numbers have the same digits and neither lost its decimal point. */
+function sameNumber(one: string, other: string): boolean {
+  const splitWhereThePointIs = (left: string, right: string) => {
+    const [point, ...others] = marks(left, /\./);
+    const digits = left.replace(/\D/g, "").length;
+    // 1.200 and 1.2.3 may use it as a separator.
+    if (point === undefined || others.length > 0 || digits - point === 3) {
+      return true;
+    }
+    return marks(right, /[.|]/).includes(point);
+  };
+  return (
+    one.replace(/\D/g, "") === other.replace(/\D/g, "") &&
+    splitWhereThePointIs(one, other) &&
+    splitWhereThePointIs(other, one)
+  );
+}
+
+/** Writes each number of `said` as in `wanted` when they are the same number. */
+function alignNumbers(wanted: string[], said: string[]): string[] {
+  const numbers = wanted.filter(isNumber);
+  if (numbers.length !== said.filter(isNumber).length) return said;
+  return said.map((word) => {
+    if (!isNumber(word)) return word;
+    const number = numbers.shift() ?? word;
+    return sameNumber(number, word) ? number : word;
+  });
 }
 
 const dropCurrencies = (words: string[]) =>
@@ -232,7 +302,7 @@ function equalButForSmallNumbers(wanted: string[], said: string[]): boolean {
       const other = said[index] ?? "";
       if (word === other) return true;
       const number = isNumber(word) ? word : other;
-      return isNumber(word) !== isNumber(other) && number.length <= 2;
+      return isNumber(word) !== isNumber(other) && /^\d{1,2}$/.test(number);
     })
   );
 }
@@ -269,6 +339,7 @@ export function saidTheText(text: string, spoken: string): boolean {
   // "$5" may be read as "five".
   if (!said.some((word) => CURRENCY.test(word))) wanted = dropCurrencies(wanted);
   if (!wanted.some((word) => CURRENCY.test(word))) said = dropCurrencies(said);
+  said = alignNumbers(wanted, said);
   if (wanted.join("") === said.join("")) return true;
   if (
     countNegations(wanted) !== countNegations(said) ||
