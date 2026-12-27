@@ -98,7 +98,7 @@ class FailingVoiceAgent extends VoiceAgentAdapter {
  */
 class VoiceUserSim extends UserSimulatorAgentAdapter {
   role = AgentRole.USER;
-  readonly voice = "openai/nova";
+  readonly voice = "openai/marin";
   readonly interruptProbability = 1.0;
   private turn = 0;
 
@@ -183,7 +183,7 @@ class SlowSpeakingAgent extends VoiceAgentAdapter {
  */
 class TtsFailOnceUserSim extends UserSimulatorAgentAdapter {
   role = AgentRole.USER;
-  readonly voice = "openai/nova";
+  readonly voice = "openai/marin";
   readonly interruptProbability = 1.0;
 
   private voiceifyCallCount = 0;

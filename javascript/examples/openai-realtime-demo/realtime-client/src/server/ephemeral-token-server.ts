@@ -32,7 +32,7 @@ export interface EphemeralTokenServerConfig {
 
   /**
    * Model to use for Realtime API
-   * @default "gpt-4o-realtime-preview-2024-12-17"
+   * @default "gpt-realtime-2.1-mini"
    */
   model?: string;
 }
@@ -63,7 +63,7 @@ export async function createEphemeralTokenServer(
   const app = express();
 
   const corsOrigins = config.corsOrigins ?? ["http://localhost:3000"];
-  const model = config.model ?? "gpt-4o-realtime-preview-2024-12-17";
+  const model = config.model ?? "gpt-realtime-2.1-mini";
 
   // Middleware
   app.use(express.json());

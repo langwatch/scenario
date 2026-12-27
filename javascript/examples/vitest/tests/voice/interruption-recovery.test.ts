@@ -97,7 +97,7 @@ describeFeature(
                   audioFormat: "mulaw",
                   sampleRate: 8000,
                 }),
-                scenario.userSimulatorAgent({ voice: "openai/nova" }),
+                scenario.userSimulatorAgent({ voice: "openai/marin" }),
                 scenario.judgeAgent({
                   // PROMISE-ENCODING criteria — the CONVERSATIONAL half of the
                   // promise (what the judge can read from the transcript): a

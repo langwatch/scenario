@@ -21,7 +21,7 @@ You are trying to understand how to test your agents using this Scenario framewo
 </rules>
 `,
   voice: "alloy" as const,
-  model: "gpt-realtime" as const,
+  model: "gpt-realtime-2.1" as const,
 };
 
 /**

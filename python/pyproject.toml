@@ -50,7 +50,7 @@ dependencies = [
     "imageio-ffmpeg>=0.5.0",
     "numpy>=1.26",
     "webrtcvad-wheels>=2.0",
-    "websockets>=12",
+    "websockets>=14",
     # Twilio transport (TwilioAgentAdapter): REST client + webhook server.
     "twilio>=9.0",
     "fastapi>=0.110",
