@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1](https://github.com/langwatch/scenario/compare/python/v2.1.0...python/v2.1.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **security:** fix CVE-2026-137199, CVE-2025-69264, CVE-2026-150301 and 83 more (cross-spawn, pnpm, hono, ws, starlette) ([#1124](https://github.com/langwatch/scenario/issues/1124)) ([f7c45a4](https://github.com/langwatch/scenario/commit/f7c45a4c3d991d70f454ef0d6b309a6c418ffbed))
+
 ## [2.1.0](https://github.com/langwatch/scenario/compare/python/v2.0.0...python/v2.1.0) (2026-12-27)
 
 
