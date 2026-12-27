@@ -401,7 +401,7 @@ This configuration:
 
 ## eve Integration
 
-Test an [eve](https://github.com/vercel/eve) agent with a simulated user, and get one results page per eval run. Needs eve 1.28 or newer.
+Test an [eve](https://github.com/vercel/eve) agent in whole conversations, from inside its evals. You describe a customer: what they want, how they talk, and what should be true at the end. Scenario talks to your agent the way that customer would, and the eval fails if one of your criteria is not met. Needs eve 1.28 or newer.
 
 ```typescript
 // evals/cancel-order.eval.ts
@@ -415,10 +415,15 @@ export default defineEval({
       goal: "find out where order A-1001 is, then cancel it",
       model: "openai/gpt-6-luna",
       criteria: ["The order was cancelled"],
+      // The agent asks for approval before it cancels. Say yes.
+      onInteraction: ({ call }) =>
+        call?.name === "cancel_order" ? { optionId: "approve" } : undefined,
     });
   },
 });
 ```
+
+The reporter gives each eval run a results page in LangWatch, so you can compare it with earlier runs:
 
 ```typescript
 // evals/evals.config.ts

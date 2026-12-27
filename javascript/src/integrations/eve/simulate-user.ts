@@ -30,7 +30,7 @@ export interface SimulateUserOptions extends LangWatchOptions {
   goal: string;
   /** How the user talks, for example "in a hurry, answers in a few words". */
   persona?: string;
-  /** AI SDK model that plays the user. It also judges, unless `judgeModel` is set. */
+  /** Writes the user's messages. It also checks the criteria, unless `judgeModel` is set. */
   model: ScenarioModel;
   judgeModel?: ScenarioModel;
   /** Checked by the judge at the end. Defaults to one: the user reached the goal. */
@@ -62,8 +62,8 @@ const MAX_ANSWER_ROUNDS = 20;
 const REPORT_TIMEOUT_MS = 5_000;
 
 /**
- * Lets a simulated user talk to the eve agent in one session until a judge can decide. Each
- * criterion becomes a gate of the eval.
+ * Talks to the eve agent the way the described user would, in one session, until it can tell
+ * whether the criteria are met. Each criterion becomes a gate of the eval.
  */
 export async function simulateUser(
   t: EveEvalContext,

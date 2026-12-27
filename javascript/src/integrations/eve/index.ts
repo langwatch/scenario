@@ -1,4 +1,4 @@
-/** `@langwatch/scenario/eve`: test eve agents with a simulated user, one results page per run. */
+/** `@langwatch/scenario/eve`: test eve agents in whole conversations, one results page per run. */
 export { langwatchReporter, type LangWatchReporterOptions } from "./reporter";
 export {
   simulateUser,
