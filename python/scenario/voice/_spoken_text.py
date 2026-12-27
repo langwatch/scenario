@@ -119,8 +119,8 @@ class _Number:
 
     def end_unless_round(self, mark: str) -> None:
         """For "and" or a comma, which only continues "one hundred and five"."""
-        is_round = self._rest is not None and self._rest % 100 == 0
-        if not is_round or "." in self._digits:
+        value = self._thousands + (self._rest or 0)
+        if value == 0 or value % 100:
             self.end_amount(mark)
 
     def end_cents(self) -> None:
@@ -155,7 +155,9 @@ class _Number:
 
     def scale(self, factor: int) -> None:
         zeros = str(factor)[1:]
-        if "." in self._digits:
+        # "Two point five four hundred" is 2.5 and 400.
+        separate = factor == 100 and re.search(r"\.\d", self._digits)
+        if "." in self._digits and not separate:
             # 1.5 million is 1500000, and 1.2345 thousand is 1234.5.
             self.flush()
             whole, _, decimals = self._digits.rpartition(".")
@@ -295,8 +297,15 @@ def _keeps_points(one: str, other: str) -> bool:
             return False
         if amount.endswith((";", "&")) and end not in marks:
             return False
-        if decimal and (
-            marks.get(end) == "."
+        if not decimal:
+            # In "1.2 3.4" each point still needs a mark in its place.
+            at = start
+            for group in re.sub(r"[;&,]", "", amount).split("|"):
+                if group.count(".") == 1 and at + group.index(".") not in marks:
+                    return False
+                at += len(group.replace(".", ""))
+        elif (
+            any(marks.get(at) == "." for at in range(start + 1, end + 1) if at != point)
             or marks.get(point) not in ([".", "|", ";"] if end - point > 1 else ["."])
         ):
             return False

@@ -121,8 +121,8 @@ class SpokenNumber {
 
   /** For "and" or a comma, which only continues "one hundred and five". */
   endUnlessRound(mark: "&" | ","): void {
-    const round = this.rest !== null && this.rest % 100 === 0;
-    if (!round || this.digits.includes(".")) this.endAmount(mark);
+    const value = this.thousands + (this.rest ?? 0);
+    if (value === 0 || value % 100 !== 0) this.endAmount(mark);
   }
 
   /** Reads "one dollar and five cents" as 1.05 and "fifty cents" as 0.50. */
@@ -164,7 +164,9 @@ class SpokenNumber {
 
   scale(factor: number): void {
     const zeros = String(factor).slice(1);
-    if (this.digits.includes(".")) {
+    // "Two point five four hundred" is 2.5 and 400.
+    const separate = factor === 100 && /\.\d/.test(this.digits);
+    if (this.digits.includes(".") && !separate) {
       // 1.5 million is 1500000, and 1.2345 thousand is 1234.5.
       this.flush();
       const point = this.digits.lastIndexOf(".");
@@ -307,13 +309,21 @@ function keepsPoints(one: string, other: string): boolean {
     const decimal = decimals.length === 1;
     if ((decimal || amount.endsWith(";")) && !marks.has(start)) return false;
     if (/[;&]$/.test(amount) && !marks.has(end)) return false;
+    if (!decimal) {
+      // In "1.2 3.4" each point still needs a mark in its place.
+      let at = start;
+      for (const group of amount.replace(/[;&,]/g, "").split("|")) {
+        const pieces = group.split(".");
+        const [first = ""] = pieces;
+        if (pieces.length === 2 && !marks.has(at + first.length)) return false;
+        at += pieces.join("").length;
+      }
+      continue;
+    }
     const allowed = end - point > 1 ? [".", "|", ";"] : ["."];
-    if (
-      decimal &&
-      (marks.get(end) === "." ||
-        !allowed.includes(marks.get(point) ?? ""))
-    ) {
-      return false;
+    if (!allowed.includes(marks.get(point) ?? "")) return false;
+    for (let at = start + 1; at <= end; at += 1) {
+      if (at !== point && marks.get(at) === ".") return false;
     }
   }
   return true;

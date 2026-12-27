@@ -69,6 +69,9 @@ describe("saidTheText", () => {
     ["Open at 9.30 and 10:30.", "Open at nine thirty and 10.30."],
     ["1.2 and 3", "one point two and three"],
     ["The code is 48, 21, 3.", "The code is 48213."],
+    ["1.5 2.5", "one point five two point five"],
+    ["2.5, 444", "two point five four hundred and forty-four"],
+    ["192.168.1.1", "one ninety-two point one sixty-eight point one point one"],
     ["...", ""],
   ])("accepts %s read as %s", (text, spoken) => {
     expect(saidTheText(text, spoken)).toBe(true);
@@ -123,6 +126,8 @@ describe("saidTheText", () => {
     ["1.2 and 3", "one and twenty-three"],
     ["$1.25 and $30", "$1 and $25.30"],
     ["5 and 2.5", "52.5"],
+    ["26 3.44", "twenty-six point three four four"],
+    ["1.2 3.4", "one hundred twenty-three point four"],
     ["1.5 million and 3", "fifteen million and three"],
     ["57.1 million and $3", "five hundred seventy-one million and three dollars"],
     ["20 euros", "twenty dollars"],
