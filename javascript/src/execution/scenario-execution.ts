@@ -354,10 +354,11 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
   private pendingAgentTask: AgentTaskEntry | null = null;
 
   /**
-   * The agent already spoke after a `cancel: false` cut-in, within the turn it
-   * was cut into, so an {@link agent} step that follows has nothing to wait for.
+   * How many messages there were when the agent had answered a `cancel: false`
+   * cut-in. With no message since, the next {@link agent} step has nothing to
+   * wait for.
    */
-  private cutInAnswered = false;
+  private cutInAnsweredAt?: number;
 
   /**
    * Snapshot of voice adapters for the in-flight execution. Captured at
@@ -1445,7 +1446,6 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * ```
    */
   async user(content?: string | ModelMessage): Promise<void> {
-    this.cutInAnswered = false;
     // Voice routing for an explicit, scripted user line (parity with
     // python/scenario/scenario_executor.py:user). Without this, a voice agent
     // under test (OpenAI Realtime, ElevenLabs hosted, Pipecat, …) sees a
@@ -1556,7 +1556,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     this.clearAdapterPendingMessages(adapter);
     if (agentPlayback(adapter).hasRest) {
       await this.scriptCallAgent(AgentRole.AGENT);
-      this.cutInAnswered = true;
+      this.cutInAnsweredAt = this.state.messages.length;
     }
   }
 
@@ -1737,8 +1737,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * ```
    */
   async agent(content?: string | ModelMessage): Promise<void> {
-    const answered = this.cutInAnswered;
-    this.cutInAnswered = false;
+    const answered = this.cutInAnsweredAt === this.state.messages.length;
+    this.cutInAnsweredAt = undefined;
     if (answered && content === undefined) return;
     await this.scriptCallAgent(AgentRole.AGENT, content);
   }
@@ -2332,7 +2332,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       // is the step's `waitForSpeechTimeout` when threaded by `interrupt()`,
       // else the module default.
       const speaking = adapter.agentSpeakingEvent;
-      if (speaking && !speaking.isSet()) {
+      // Without a cancel the `interrupt()` step has waited already.
+      if (cancel && speaking && !speaking.isSet()) {
         await Promise.race([speaking.wait(), sleep(waitMs)]);
       }
       const agentWasSpeaking = Boolean(speaking?.isSet());
@@ -2402,11 +2403,18 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
         } catch (error) {
           // Best-effort: the adapter may have torn down mid-flight. Without a
           // cancel the sound is the whole cut-in, so a lost one is an error.
-          if (!cancel) throw error;
+          // The turn ends first, so it does not write to a finished run.
+          if (!cancel) {
+            playback.holdTurnOpen = false;
+            await pending.promise;
+            this.pendingAgentTask = null;
+            throw error;
+          }
         }
-        // An adapter that sends at speaking pace delivers the silence at the
-        // start of the clip first. One that sends at once does not.
+        // At speaking pace the silence at the start of the clip goes out before
+        // the caller's voice does. An adapter that sends at once skips it.
         const sentAtSpeakingPace =
+          adapter.queuesCallerSound ||
           playbackNow() - sendStart > chunk.durationSeconds / 2;
         if (sentAtSpeakingPace) {
           playback.cutIn = cutInFrom(cutInAt + leadingSilence(chunk));

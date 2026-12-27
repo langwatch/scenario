@@ -414,6 +414,7 @@ export interface ElevenLabsAgentAdapterOptions {
 
 export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
   override role = AgentRole.AGENT;
+  override readonly queuesCallerSound = true;
 
   readonly capabilities = new AdapterCapabilities({
     streamingTranscripts: true,
@@ -747,6 +748,7 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
    * `event_id`; what arrived before has to stop playing too.
    */
   private onAgentInterrupt(): void {
+    this.audioQueue.length = 0;
     this.agentStoppedTalking();
   }
 

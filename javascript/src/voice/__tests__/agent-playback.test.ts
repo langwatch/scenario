@@ -93,6 +93,14 @@ describe("AgentPlayback", () => {
     expect(early.reaction(GAP)).toBeUndefined();
   });
 
+  it("has no reaction when the agent started after the cut-in", () => {
+    const playback = playbackWith({ start: 10, end: 10.5 });
+    playback.push(tone(2), 10.8);
+
+    expect(playback.reaction(GAP)).toBeUndefined();
+    expect(playback.splitAtCutIn(GAP)).toBeUndefined();
+  });
+
   it("forgets the previous turn", () => {
     const playback = playbackWith({ start: 10.5, end: 11 });
     playback.push(tone(4), 10);

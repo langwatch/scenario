@@ -55,7 +55,7 @@ Feature: Test how a voice agent reacts when the caller speaks over it
   @integration
   Scenario: A reply that arrives faster than it plays can still be interrupted
     Given a provider that sends the whole reply at once
-    When interrupt({ cancel: false, after: 1 }) runs
+    When interrupt({ cancel: false, after: 1, content: "Wait" }) runs
     Then the cut-in lands one second into the reply
     And the recording holds only the part the caller heard
     And the provider's transcript of the whole reply is not used
@@ -69,19 +69,46 @@ Feature: Test how a voice agent reacts when the caller speaks over it
   @integration
   Scenario: A cut-in after the reply ended is an error
     Given an agent with a very short reply
-    When interrupt({ cancel: false, after: 2 }) runs
+    When interrupt({ cancel: false, after: 2, content: "Wait" }) runs
     Then the run fails and says that the agent finished before the cut-in
 
   @integration
   Scenario: A cut-in that could not be sent is an error
     Given a connection that drops during the reply
-    When interrupt({ cancel: false }) runs
+    When interrupt({ cancel: false, content: "Wait" }) runs
     Then the run fails with the connection's error
+    And the agent's turn ends before the run does
+
+  @integration
+  Scenario: A new message after an answered cut-in gets an answer
+    Given an agent that breaks off its reply and answers half a second later
+    When interrupt({ cancel: false, content: "Wait" }), message() with a user turn and agent() run
+    Then the agent hears the new message and answers it
+
+  @integration
+  Scenario: A cut-in before the agent's first sound has no reaction
+    Given an agent that starts to talk after the wait for its first sound is over
+    When interrupt({ cancel: false, waitForSpeechTimeout: 0.1, content: "Wait" }) runs
+    Then the cut-in goes out when that wait is over
+    And timeToSilence and keptTalking are not set
+
+  @integration
+  Scenario: The time counts from the caller's voice when the adapter queues the clip
+    Given an adapter with queuesCallerSound true
+    And a clip that starts with half a second of silence
+    When interrupt({ cancel: false, content: "clip.wav" }) runs
+    Then timeToSilence does not include the silence at the start
+
+  @unit
+  Scenario: afterWords without a transcript is refused before the agent starts
+    Given an adapter without streaming transcripts
+    When interrupt({ cancel: false, afterWords: 3, content: "Wait" }) runs
+    Then an UnsupportedCapabilityError is thrown and the agent got no sound
 
   @unit
   Scenario: An adapter that opens and closes the turns is refused
     Given an adapter with hearsWhileTalking false
-    When interrupt({ cancel: false }) runs
+    When interrupt({ cancel: false, content: "Wait" }) runs
     Then an UnsupportedCapabilityError names the adapter
 
   @unit
@@ -96,3 +123,4 @@ Feature: Test how a voice agent reacts when the caller speaks over it
     Given a Pipecat bot that sends sound ahead of time
     When it sends a clear event
     Then the sound that did not play yet is dropped
+    And sound still waiting in the adapter does not reach the next turn

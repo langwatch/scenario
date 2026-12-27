@@ -13,8 +13,9 @@ import { PassingJudge } from "./fixtures/passing-judge";
 import { TalkingAgent, tone, type TalkingAgentOptions } from "./fixtures/talking-agent";
 import { AgentRole, type ScriptStep, UserSimulatorAgentAdapter } from "../../domain";
 import { ScenarioExecution } from "../../execution/scenario-execution";
-import { agent as agentTurn, interrupt, judge, user } from "../../script";
+import { agent as agentTurn, interrupt, judge, message, user } from "../../script";
 import type { InterruptOptions } from "../../script/voice-steps";
+import { AudioChunk, silentChunk } from "../audio-chunk";
 import { UnsupportedCapabilityError } from "../capabilities";
 import { createAudioMessage } from "../messages";
 import { VoiceRecordingRuntime } from "../recording.runtime";
@@ -37,6 +38,18 @@ async function run(
   options: InterruptOptions,
   afterwards: ScriptStep[] = [],
 ) {
+  const { agent, execution } = prepare(agentOptions, options, afterwards);
+  const result = await execution.execute();
+  const cutIn = result.timeline?.find((event) => event.type === "user_interrupt");
+  const reply = result.audio?.segments.find((segment) => segment.speaker === "agent");
+  return { agent, result, cutIn, reply };
+}
+
+function prepare(
+  agentOptions: TalkingAgentOptions,
+  options: InterruptOptions,
+  afterwards: ScriptStep[] = [],
+) {
   const agent = new TalkingAgent(agentOptions);
   const script: ScriptStep[] = [
     user("Read me the list"),
@@ -44,7 +57,7 @@ async function run(
     ...afterwards,
     judge(),
   ];
-  const result = await new ScenarioExecution(
+  const execution = new ScenarioExecution(
     {
       name: "speak over the agent",
       description: "The caller speaks while the agent reads a list",
@@ -52,10 +65,18 @@ async function run(
     },
     script,
     "test-batch-id",
-  ).execute();
-  const cutIn = result.timeline?.find((event) => event.type === "user_interrupt");
-  const reply = result.audio?.segments.find((segment) => segment.speaker === "agent");
-  return { agent, result, cutIn, reply };
+  );
+  return { agent, execution };
+}
+
+/** A clip on disk, as `interrupt({ content: "cough.wav" })` takes it. */
+function wavFile(audio: Uint8Array): string {
+  const file = join(mkdtempSync(join(tmpdir(), "cut-in-")), "cough.wav");
+  const endTime = new AudioChunk({ data: audio }).durationSeconds;
+  new VoiceRecordingRuntime({
+    segments: [{ speaker: "user", startTime: 0, endTime, audio }],
+  }).save(file);
+  return file;
 }
 
 describe("interrupt({ cancel: false })", () => {
@@ -154,17 +175,9 @@ describe("interrupt({ cancel: false })", () => {
   });
 
   it("takes a sound file as the cut-in", async () => {
-    const cough = tone(CUT_IN_SECONDS);
-    const file = join(mkdtempSync(join(tmpdir(), "cut-in-")), "cough.wav");
-    new VoiceRecordingRuntime({
-      segments: [
-        { speaker: "user", startTime: 0, endTime: CUT_IN_SECONDS, audio: cough.data },
-      ],
-    }).save(file);
-
     const { cutIn, result } = await run(
       { replySeconds: 2.5 },
-      { cancel: false, content: file },
+      { cancel: false, content: wavFile(tone(CUT_IN_SECONDS).data) },
     );
 
     expect(cutIn?.keptTalking).toBe(true);
@@ -182,6 +195,64 @@ describe("interrupt({ cancel: false })", () => {
     await expect(
       run({ replySeconds: 2, dropsOnCutIn: true }, { cancel: false, content: "Wait" }),
     ).rejects.toThrow("connection dropped");
+  });
+
+  it("ends the agent's turn before it fails, so nothing is written later", async () => {
+    const { execution } = prepare(
+      { replySeconds: 1.5, dropsOnCutIn: true, sendsAllAtOnce: true },
+      { cancel: false, content: "Wait" },
+    );
+    await expect(execution.execute()).rejects.toThrow("connection dropped");
+
+    const messages = execution.messages.length;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(execution.messages).toHaveLength(messages);
+  });
+
+  it("answers a message that comes after an answered cut-in", async () => {
+    const { agent } = await run(
+      { replySeconds: 1.5, stopsAfter: 0.2, answersAfter: 0.5, tailSilence: 0.8 },
+      { cancel: false, after: 0.3, content: "Which one is in Ghent?" },
+      [
+        message(createAudioMessage(tone(CUT_IN_SECONDS, "And in Bruges?"), "user")),
+        agentTurn(),
+      ],
+    );
+
+    expect(agent.sent).toHaveLength(3);
+  });
+
+  it("waits for the first sound no longer than waitForSpeechTimeout", async () => {
+    const { agent, cutIn } = await run(
+      { replySeconds: 1, startsAfter: 1 },
+      { cancel: false, content: "Hello?", waitForSpeechTimeout: 0.1 },
+    );
+
+    expect(agent.sentAt[1]! - agent.sentAt[0]!).toBeLessThan(700);
+    expect(cutIn?.metadata).toMatchObject({ outcome: "fired_before_speech" });
+    expect(cutIn?.timeToSilence).toBeUndefined();
+    expect(cutIn?.keptTalking).toBeUndefined();
+  });
+
+  it("counts from the caller's voice when the adapter queues the clip", async () => {
+    const clip = new Uint8Array([...silentChunk(0.5).data, ...tone(0.3).data]);
+    const { cutIn } = await run(
+      { replySeconds: 4, stopsAfter: 0.9, queuesCallerSound: true },
+      { cancel: false, content: wavFile(clip) },
+    );
+
+    expect(cutIn?.timeToSilence).toBeGreaterThan(0.2);
+    expect(cutIn?.timeToSilence).toBeLessThan(0.7);
+  });
+
+  it("refuses afterWords before the agent starts when there is no transcript", async () => {
+    const { agent, execution } = prepare(
+      { replySeconds: 2 },
+      { cancel: false, afterWords: 3, content: "Wait" },
+    );
+
+    await expect(execution.execute()).rejects.toThrow("incremental transcripts");
+    expect(agent.sent).toHaveLength(0);
   });
 
   it("refuses an adapter where Scenario opens and closes the turns", async () => {

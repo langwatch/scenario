@@ -267,6 +267,7 @@ function talkOver({
           "or an audio file as `content`",
       );
     }
+    if (afterWords !== undefined) requireStreamingTranscripts(executor);
     ex.agentHeldOpen();
     if (afterWords !== undefined) {
       await waitForStreamingWords(executor, afterWords, waitForSpeechTimeout);
@@ -470,6 +471,20 @@ async function waitForStreamingWords(
   targetWords: number,
   timeoutSeconds: number,
 ): Promise<void> {
+  const adapter = requireStreamingTranscripts(executor);
+  // Bounded polling: a wedged adapter that never advances its transcript
+  // would otherwise lock the script forever. Mirrors waitForAgentSpeaking.
+  const deadline = Date.now() + timeoutSeconds * 1000;
+  while (Date.now() < deadline) {
+    const transcript = adapter.streamingTranscript ?? "";
+    if (transcript.trim().split(/\s+/).filter(Boolean).length >= targetWords) {
+      return;
+    }
+    await sleepMs(50);
+  }
+}
+
+function requireStreamingTranscripts(executor: ScenarioExecutionLike) {
   const adapter = voiceAdapter(executor);
   const name = adapter ? adapter.constructor.name : "<no voice adapter>";
   if (adapter === null || !adapter.capabilities.streamingTranscripts) {
@@ -481,16 +496,7 @@ async function waitForStreamingWords(
         "the executor fires barge-in at the agent's first audio chunk.",
     );
   }
-  // Bounded polling — a wedged adapter that never advances its transcript
-  // would otherwise lock the script forever. Mirrors waitForAgentSpeaking.
-  const deadline = Date.now() + timeoutSeconds * 1000;
-  while (Date.now() < deadline) {
-    const transcript = adapter.streamingTranscript ?? "";
-    if (transcript.trim().split(/\s+/).filter(Boolean).length >= targetWords) {
-      return;
-    }
-    await sleepMs(50);
-  }
+  return adapter;
 }
 
 

@@ -76,6 +76,13 @@ export abstract class VoiceAgentAdapter extends AgentAdapter {
   readonly hearsWhileTalking: boolean = true;
 
   /**
+   * Whether `sendAudio` returns at once and the adapter then plays the
+   * caller's sound at speaking pace. A cut-in is timed from the moment the
+   * agent hears it, and that depends on this.
+   */
+  readonly queuesCallerSound: boolean = false;
+
+  /**
    * Call this from a concrete adapter when the agent reports that it stopped
    * because the caller spoke. Sound that arrived but has not played yet is
    * dropped, as a phone or a browser does at that moment.

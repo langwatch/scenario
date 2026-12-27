@@ -16,6 +16,7 @@ const FRAME_BYTES = (RATE * 2 * FRAME_MS) / 1000;
 const AUDIBLE_RMS = 150;
 /** Pauses up to this long are passed on, longer ones end the turn. */
 const PAUSE_MS = 300;
+const CONNECT_TIMEOUT_MS = 30_000;
 
 const FORMAT = { type: "audio/pcm", rate: RATE };
 
@@ -120,7 +121,12 @@ export class OpenLineAgent extends voice.VoiceAgentAdapter {
     );
     this.socket = socket;
     await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        fail(new Error("the agent did not open the session in time"));
+        socket.terminate();
+      }, CONNECT_TIMEOUT_MS);
       const fail = (error: Error) => {
+        clearTimeout(timer);
         this.failure ??= error;
         this.clip?.sent();
         this.wake?.();
@@ -131,8 +137,10 @@ export class OpenLineAgent extends voice.VoiceAgentAdapter {
       socket.on("open", () => this.send(open(this.init)));
       socket.on("message", (raw) => {
         const event = JSON.parse(raw.toString()) as ServerEvent;
-        if (event.type === ready) resolve();
-        else if (event.type === "error") fail(new Error(event.error?.message));
+        if (event.type === ready) {
+          clearTimeout(timer);
+          resolve();
+        } else if (event.type === "error") fail(new Error(event.error?.message));
         else this.onEvent(event);
       });
     });

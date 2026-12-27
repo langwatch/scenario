@@ -624,6 +624,20 @@ describe("ElevenLabsAgentAdapter wire-protocol (SDK-routed recv path)", () => {
     await adapter.disconnect();
   });
 
+  it("drops agent audio that did not play yet on an interruption", async () => {
+    const { adapter, socket } = await makeConnected();
+    emit(socket, {
+      type: "audio",
+      audio_event: {
+        audio_base_64: Buffer.alloc(4800).toString("base64"),
+        event_id: 1,
+      },
+    });
+    emit(socket, { type: "interruption", interruption_event: { event_id: "1" } });
+    await expect(adapter.receiveAudio(0.05)).rejects.toThrow();
+    await adapter.disconnect();
+  });
+
   it("client_tool_call (tool-only turn) resolves the receiver with an empty chunk", async () => {
     const { adapter, socket } = await makeConnected();
     const recv = adapter.receiveAudio(2);

@@ -144,6 +144,10 @@ Each `user_interrupt` event in `result.timeline` has two fields:
 
 Both are undefined when the agent was not talking at the cut-in.
 
+The values come from the sound alone. A reply that ends by itself right after the cut-in
+looks like a stop, and a pause inside a sentence can look like the pause before an answer.
+Add a judge criterion when it matters why the agent fell silent.
+
 What the agent says after the cut-in becomes its own turn in the recording and in the
 conversation that the judge reads. The `agent()` step after `interrupt()` waits for that
 turn, or passes at once when the agent has already spoken.
@@ -168,7 +172,7 @@ The agent must hear the caller while it talks and decide by itself to stop.
 | Adapter | `cancel: false` |
 |---|---|
 | ElevenLabs, Pipecat, Twilio | Yes |
-| Your own `VoiceAgentAdapter` | Yes. Call `this.agentStoppedTalking()` when your agent reports that it stopped for the caller, so sound that did not play yet is dropped. |
+| Your own `VoiceAgentAdapter` | Yes. Call `this.agentStoppedTalking()` when your agent reports that it stopped for the caller, so sound that did not play yet is dropped. Set `queuesCallerSound = true` when `sendAudio` returns before the caller's sound has played. |
 | OpenAI Realtime, Gemini Live, composable | No, it throws `UnsupportedCapabilityError`. Scenario opens and closes the turns on these adapters. |
 
 ### Worked example

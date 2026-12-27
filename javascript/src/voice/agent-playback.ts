@@ -162,6 +162,7 @@ export class AgentPlayback {
     let pause: number | undefined;
     let longest = ANSWER_PAUSE_SECONDS;
     for (const frame of this.audibleFrames()) {
+      if (end === undefined && frame.start > from) return undefined;
       if (frame.end > from && end !== undefined) {
         const silence = frame.start - Math.max(end, from);
         if (silence >= gap) break;

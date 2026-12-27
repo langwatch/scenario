@@ -22,6 +22,9 @@ export interface TalkingAgentOptions {
   tailSilence?: number;
   /** Send the whole reply at once, as many providers do. */
   sendsAllAtOnce?: boolean;
+  /** Seconds before the first reply starts. */
+  startsAfter?: number;
+  queuesCallerSound?: boolean;
   nativeCancel?: boolean;
   hearsWhileTalking?: boolean;
   /** Text the provider reports for the whole reply. */
@@ -42,10 +45,12 @@ export class TalkingAgent extends VoiceAgentAdapter {
   override role = AgentRole.AGENT;
   readonly capabilities: AdapterCapabilities;
   override readonly hearsWhileTalking: boolean;
+  override readonly queuesCallerSound: boolean;
   override transcriptGraceWait = 0;
   lastAgentTranscript: string | null = null;
 
   readonly sent: AudioChunk[] = [];
+  readonly sentAt: number[] = [];
   cancels = 0;
 
   private queue: AudioChunk[] = [];
@@ -57,6 +62,7 @@ export class TalkingAgent extends VoiceAgentAdapter {
     super();
     this.responseTailSilence = options.tailSilence ?? 0.25;
     this.hearsWhileTalking = options.hearsWhileTalking ?? true;
+    this.queuesCallerSound = options.queuesCallerSound ?? false;
     this.capabilities = new AdapterCapabilities({
       interruption: options.nativeCancel ?? false,
       nativeVad: true,
@@ -75,8 +81,14 @@ export class TalkingAgent extends VoiceAgentAdapter {
     const cutIn = performance.now() < this.talkingUntil;
     if (cutIn && this.options.dropsOnCutIn) throw new Error("connection dropped");
     this.sent.push(chunk);
+    this.sentAt.push(performance.now());
+    const { startsAfter, stopsAfter, answersAfter } = this.options;
+    if (!cutIn && startsAfter !== undefined) {
+      this.talkingUntil = Infinity;
+      setTimeout(() => this.startReply(), startsAfter * 1000);
+      return;
+    }
     if (!cutIn) return this.startReply();
-    const { stopsAfter, answersAfter } = this.options;
     if (stopsAfter === undefined) return;
     setTimeout(() => {
       this.stop();
