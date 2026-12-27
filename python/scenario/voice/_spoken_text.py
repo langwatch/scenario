@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Dict, List, Optional
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 #: One word in this many may differ. Shorter lines must match completely.
 WORDS_PER_DIFFERENCE = 10
@@ -35,12 +35,9 @@ _VALUES = {
     **{word: 20 + 10 * index for index, word in enumerate(_TENS)},
     "thirtieth": 30,
 }
-_SCALES = {
-    "hundred": 100,
-    "thousand": 1000,
-    "million": 1_000_000,
-    "billion": 1_000_000_000,
-}
+_SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000}
+#: How many zeros a scale word adds.
+_ZEROS = {"hundred": 2, "thousand": 3, "million": 6, "billion": 9}
 _FULL_WORDS: Dict[str, str] = {
     "u": "you",
     "ok": "okay",
@@ -75,70 +72,34 @@ _FULL_WORDS: Dict[str, str] = {
 }
 _SIGNS = {"$": "dollars", "\u20ac": "euros", "\u00a3": "pounds"}
 _CURRENCY = re.compile(r"dollars|euros|pounds")
+_UNITS = {
+    **_SIGNS,
+    **{word: word for word in "dollars euros pounds cents pence".split()},
+    **{"dollar": "dollars", "euro": "euros", "pound": "pounds"},
+    **{"cent": "cents", "\u00a2": "cents"},
+}
 _WEEKDAY = re.compile(r"(?:mon|tues|wednes|thurs|fri|satur|sun)day")
 #: Words that belong to the number before them.
 _JOINERS = frozenset("and percent cent cents pence".split())
 #: Thai, Lao, Japanese and Chinese put no spaces between words.
 _UNSPACED = "\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff"
 _NEGATION = re.compile(r"no|not|never|minus|\w+nt")
-_NUMBER = re.compile(r"\d[\d.;|&,]*")
-_TOKEN = re.compile(rf"\d+|[{_UNSPACED}]|[^\W\d_{_UNSPACED}]+|,(?=\s)")
+_NUMBER = re.compile(r"\d+(?:\.\d)?")
+_TOKEN = re.compile(rf"\d+|[{_UNSPACED}]|[^\W\d_{_UNSPACED}]+")
+_PART = re.compile(r"\d+(?:[.,:]\d+)*|[^\W\d_]+|[$\u20ac\u00a3\u00a2]")
 
 
 class _Number:
-    """
-    Collects numbers that follow each other, spoken or written, as one string of
-    digits. "." marks a decimal point, ";" a currency, "&" or "," another end of
-    an amount, and "|" the end of a group of digits: "5 dollars 20" is "5;20",
-    "5 and 20" is "5&20", and "9:30" and "nine thirty" are "9|30".
-    """
+    """Collects one number, spoken or written, as a string of digits."""
 
     def __init__(self) -> None:
-        self._ended = ""
-        self._digits = ""
+        self.digits = ""
         self._thousands = 0
         self._rest: Optional[int] = None
 
     def add_digits(self, digits: str) -> None:
         self.flush()
-        if self._digits[-1:].isdigit():
-            self._digits += "|"
-        self._digits += digits
-
-    def add_point(self) -> None:
-        self.flush()
-        if self._digits[-1:].isdigit():
-            self._digits += "."
-
-    def end_amount(self, mark: str) -> None:
-        """End an amount, so "million" and "cents" apply only to what follows it."""
-        self.flush()
-        if self._digits:
-            self._ended += re.sub(r"\.$", "", self._digits) + mark
-        self._digits = ""
-
-    def end_unless_round(self, mark: str) -> None:
-        """For "and" or a comma, which only continues "one hundred and five"."""
-        value = self._thousands + (self._rest or 0)
-        if value == 0 or value % 100:
-            self.end_amount(mark)
-
-    def end_cents(self) -> None:
-        """Read "one dollar and five cents" as 1.05 and "fifty cents" as 0.50."""
-
-        def divide(amount: "re.Match[str]") -> str:
-            cents = amount[1].zfill(3)
-            return f"{cents[:-2]}.{cents[-2:]}{amount[2] or ''}"
-
-        self.flush()
-        if self._ended.endswith(";") and re.fullmatch(r"\d{1,2}", self._digits):
-            self._ended = f"{self._ended[:-1]}."
-            self._digits = self._digits.zfill(2)
-        else:
-            # "one oh five cents" is 105 cents.
-            digits = re.sub(r"\|0\|(\d)$", r"0\1", self._digits)
-            self._digits = re.sub(r"(\d+)(?:\.([\d|]+))?$", divide, digits)
-        self.end_amount("&")
+        self.digits += digits
 
     def add_value(self, value: int) -> None:
         rest = self._rest
@@ -154,18 +115,8 @@ class _Number:
         self._rest = value
 
     def scale(self, factor: int) -> None:
-        zeros = str(factor)[1:]
-        # "Two point five four hundred" is 2.5 and 400.
-        separate = factor == 100 and re.search(r"\.\d", self._digits)
-        if "." in self._digits and not separate:
-            # 1.5 million is 1500000, and 1.2345 thousand is 1234.5.
-            self.flush()
-            whole, _, decimals = self._digits.rpartition(".")
-            decimals = decimals.replace("|", "").ljust(len(zeros), "0")
-            whole, left = whole + decimals[: len(zeros)], decimals[len(zeros) :]
-            self._digits = re.sub(r"^0+(?=\d)", "", whole) + (left and f".{left}")
-        elif self._rest is None:
-            self._digits += zeros
+        if self._rest is None:
+            self.digits += str(factor)[1:]
         elif factor == 100:
             self._rest *= factor
         else:
@@ -173,43 +124,166 @@ class _Number:
             self._rest = 0
 
     def flush(self) -> None:
-        rest, thousands = self._rest, self._thousands
+        if self._rest is not None:
+            self.digits += str(self._thousands + self._rest)
         self._thousands, self._rest = 0, None
-        if rest is not None:
-            self.add_digits(str(thousands + rest))
 
     def __str__(self) -> str:
+        """The digits. Only a single decimal keeps its point: 1.5 is not 15."""
         self.flush()
-        return re.sub(r"[.;|&,]$", "", self._ended + self._digits)
+        if _NUMBER.fullmatch(self.digits):
+            return self.digits
+        return self.digits.replace(".", "")
+
+
+def _clean(text: str) -> str:
+    text = unicodedata.normalize("NFKC", re.sub(r"\[[^\]]*\]", " ", text)).lower()
+    # Digits of every script count the same.
+    text = re.sub(r"\d", lambda digit: str(int(digit[0])), text)
+    return re.sub(r"['\u2019]", "", text)
+
+
+def _integer(words: List[str]) -> Optional[str]:
+    """The digits of one whole number. None for "forty-nine ninety-five"."""
+    if words and words[0].isdecimal():
+        if not all(word in _ZEROS for word in words[1:]):
+            return None
+        return words[0] + "0" * sum(_ZEROS[word] for word in words[1:])
+    scales = [_ZEROS[word] for word in words if word in _ZEROS and word != "hundred"]
+    if scales != sorted(set(scales), reverse=True):
+        return None
+    number = _Number()
+    for word in words:
+        if word in _SMALL or word in _TENS:
+            number.add_value(_VALUES[word])
+        elif word in _ZEROS:
+            number.scale(10 ** _ZEROS[word])
+        elif word != "and":
+            return None
+    return None if number.digits else str(number) or None
+
+
+#: The digits of a number without outer zeros, and its power of ten: 1.5 is ("15", -1).
+_Value = Tuple[str, int]
+
+
+def _value(digits: str, power: int) -> _Value:
+    digits = digits.lstrip("0")
+    short = digits.rstrip("0")
+    return short, power + len(digits) - len(short) if short else 0
+
+
+class _Amount(NamedTuple):
+    values: Set[_Value]
+    unit: str
+    has_decimals: bool
+    #: The line with 7 in place of the number.
+    line: str
+
+
+def _read_number(words: List[str]) -> Optional[Tuple[Set[_Value], bool]]:
+    """The values of one number, and whether it has decimals."""
+    zeros = 0
+    written = re.fullmatch(r"(\d+)[.,](\d+)", words[0]) if words else None
+    if "point" in words:
+        at = words.index("point")
+        whole, spelled = _integer(words[:at]), words[at + 1 :]
+        if spelled and spelled[-1] in _ZEROS:
+            zeros = _ZEROS[spelled.pop()]
+        number = _Number()
+        for word in spelled:
+            if word in _SMALL or word in _TENS:
+                number.add_value(_VALUES[word])
+            elif word in ("oh", "o") or word.isdecimal():
+                number.add_digits("0" if word in ("oh", "o") else word)
+            else:
+                return None
+        decimals = str(number)
+        if not decimals:
+            return None
+    elif written:
+        whole, decimals = written.groups()
+        if len(words) == 2 and words[1] in _ZEROS:
+            zeros = _ZEROS[words[1]]
+        elif len(words) > 1:
+            return None
+    else:
+        whole, decimals = _integer(words), ""
+    if whole is None:
+        return None
+    values = {_value(whole + decimals, zeros - len(decimals))}
+    if written and len(decimals) == 3 and not zeros:
+        # The point of 1.200 may separate thousands.
+        values.add(_value(whole + decimals, 0))
+    return values, bool(decimals)
+
+
+def _find_amount(line: str) -> Optional[_Amount]:
+    """The number of a line that has only one, such as "$1.5 million"."""
+    parts = list(_PART.finditer(line))
+    numeric = [
+        index
+        for index, part in enumerate(parts)
+        if part[0][0].isdecimal() or part[0] in _VALUES or part[0] in _ZEROS
+    ]
+    if not numeric:
+        return None
+    first, last = numeric[0], numeric[-1]
+    while last + 1 < len(parts) and parts[last + 1][0] in ("point", "oh", "o"):
+        last += 1
+    words = [_UNITS.get(part[0], part[0]) for part in parts]
+    words = [re.sub(r",(?=\d{3}(?!\d))", "", word) for word in words]
+    number, unit = words[first : last + 1], ""
+    if first and parts[first - 1][0] in _SIGNS:
+        first -= 1
+        unit = words[first]
+    elif last + 1 < len(parts) and words[last + 1] in _UNITS:
+        last += 1
+        unit = words[last]
+    read = None
+    currency = next((word for word in number if _CURRENCY.fullmatch(word)), None)
+    if currency and unit == ("pence" if currency == "pounds" else "cents"):
+        # "one dollar and five cents"
+        at = number.index(currency)
+        rest = number[at + 1 :]
+        whole = _integer(number[:at])
+        cents = _integer(rest[1:] if rest[:1] == ["and"] else rest)
+        if whole and cents and len(cents) <= 2:
+            read = {_value(whole + cents.zfill(2), -2)}, True
+            unit = currency
+    else:
+        read = _read_number(number)
+    if read is None:
+        return None
+    said_unit = {"cents": "", "pence": "pounds"}.get(unit, unit)
+    before, after = line[: parts[first].start()], line[parts[last].end() :]
+    return _Amount(read[0], unit, read[1], f"{before}7 {said_unit} {after}")
+
+
+def _same_amount(one: _Amount, other: _Amount) -> bool:
+    def in_cents(amount: _Amount, unit: str) -> Set[_Value]:
+        """The values, times 100 when only the other amount is in cents."""
+        if unit not in ("cents", "pence") or amount.unit in ("", unit):
+            return amount.values
+        if (unit == "pence") != (amount.unit == "pounds"):
+            return set()
+        return {_value(digits, power + 2) for digits, power in amount.values}
+
+    return bool(in_cents(one, other.unit) & in_cents(other, one.unit))
 
 
 def _words(text: str) -> List[str]:
     """Split into words. A number becomes one word of digits."""
-    text = unicodedata.normalize("NFKC", re.sub(r"\[[^\]]*\]", " ", text)).lower()
-    text = text.replace("\u00a2", " cents ")
-    # Digits of every script count the same.
-    text = re.sub(r"\d", lambda digit: str(int(digit[0])), text)
-    text = re.sub(r"['\u2019]", "", text)
+    text = _clean(text)
     text = re.sub(
-        r"([$\u20ac\u00a3])\s*"
-        r"(\d(?:[\d.,]*\d)?(?: ?(?:thousand|million|billion)\b)?)",
+        r"([$\u20ac\u00a3])\s*(\d(?:[\d.,]*\d)?)",
         lambda match: f"{match[2]} {_SIGNS[match[1]]} ",
         text,
     )
     text = re.sub(r"(?<!\S)[-\u2212](?=\d)", "minus ", text)
     text = re.sub(r"(?<=\d)(?:st|nd|rd|th|[.:]00)\b", "", text)
-    # A version, address or phone number has several points and no decimals.
-    text = re.sub(
-        r"\d+(?:\.\d+){2,}", lambda parts: parts[0].replace(".", " "), text
-    )
-    # Before exactly three digits it may separate thousands, but not in "1.234 million".
-    text = re.sub(
-        r"(?<=\d)(?:\.(?=\d{3} ?(?:hundred|thousand|million|billion)\b)"
-        r"|[.,](?=\d)(?!\d{3}(?!\d)))",
-        " point ",
-        text,
-    )
-    text = re.sub(r"\ba (?=(?:hundred|thousand|million|billion)\b)", "one ", text)
+    text = re.sub(r"(?<=\d)[.,](?=\d(?!\d))", " point ", text)
+    text = re.sub(r"\ba (?=(?:hundred|thousand|million)\b)", "one ", text)
 
     words: List[str] = []
     number: Optional[_Number] = None
@@ -217,10 +291,6 @@ def _words(text: str) -> List[str]:
     spelling = False
     token: str
     for token in _TOKEN.findall(text):
-        if token == ",":
-            if number is not None:
-                number.end_unless_round(",")
-            continue
         if token.isdecimal() or token in _VALUES:
             number = number or _Number()
             if token.isdecimal():
@@ -236,19 +306,15 @@ def _words(text: str) -> List[str]:
                 number.add_digits("0")
                 continue
             if token == "point":
-                number.add_point()
+                number.add_digits(".")
                 continue
             currency = _FULL_WORDS.get(token, token)
             if _CURRENCY.fullmatch(currency):
-                number.end_amount(";")
+                number.flush()
                 currencies.append(currency)
                 continue
             if token in _JOINERS:
-                if token in ("cent", "cents", "pence"):
-                    number.end_cents()
-                elif token == "and":
-                    number.end_unless_round("&")
-                else:
+                if token != "and":
                     number.flush()
                 continue
             words += [str(number), *currencies]
@@ -269,98 +335,12 @@ def _pick(kind: "re.Pattern[str]", words: List[str]) -> List[str]:
     return [word for word in words if kind.fullmatch(word)]
 
 
-def _marks(number: str) -> Dict[int, str]:
-    """The mark that follows each count of digits: "9.30" is {1: ".", 3: ""}."""
-    marks: Dict[int, str] = {}
-    digits = 0
-    for group, mark in re.findall(r"(\d*)([.;|&,]|$)", number):
-        digits += len(group)
-        marks.setdefault(digits, mark)
-    return marks
-
-
-def _keeps_points(one: str, other: str) -> bool:
-    """
-    Whether every decimal point and amount of ``one`` has its place in ``other``.
-    9.30 may be read as "nine thirty", but 1.2 not as "one two" or "one and two".
-    A comma may also group the digits of a code, so "48, 21" may be read as "4821".
-    """
-    marks = {0: "", **_marks(other)}
-    end = 0
-    for amount in re.findall(r"[^;&,]+[;&,]?", one):
-        whole, *decimals = re.sub(r"[|;&,]", "", amount).split(".")
-        start, point = end, end + len(whole)
-        end = point + sum(map(len, decimals))
-        # 1.2.3 is a version, not a decimal.
-        decimal = len(decimals) == 1
-        if (decimal or amount.endswith(";")) and start not in marks:
-            return False
-        if amount.endswith((";", "&")) and end not in marks:
-            return False
-        if not decimal:
-            # In "1.2 3.4" each point still needs a mark in its place.
-            at = start
-            for group in re.sub(r"[;&,]", "", amount).split("|"):
-                if group.count(".") == 1 and at + group.index(".") not in marks:
-                    return False
-                at += len(group.replace(".", ""))
-        elif (
-            any(marks.get(at) == "." for at in range(start + 1, end + 1) if at != point)
-            or marks.get(point) not in ([".", "|", ";"] if end - point > 1 else ["."])
-        ):
-            return False
-    return True
-
-
-def _same_digits(one: str, other: str) -> bool:
-    """Whether two numbers have the same digits and neither lost a decimal point."""
-    return (
-        re.sub(r"\D", "", one) == re.sub(r"\D", "", other)
-        and _keeps_points(one, other)
-        and _keeps_points(other, one)
-    )
-
-
-def _same_number(one: str, other: str) -> bool:
-    """Whether two numbers are the same: 1.25 is not 125, and 1.50 is 1.5."""
-    if _same_digits(one, other):
-        return True
-
-    def drop_trailing_zeros(number: str) -> str:
-        number = re.sub(r"(\.\d*?)0+(?!\|?\d)", r"\1", number)
-        return re.sub(r"\.(?!\d)", "", number)
-
-    one, other = drop_trailing_zeros(one), drop_trailing_zeros(other)
-    decimals = re.compile(r"\.\d+")
-    return decimals.findall(one) == decimals.findall(other) and _same_digits(one, other)
-
-
-def _align_numbers(wanted: List[str], said: List[str]) -> List[str]:
-    """Write each number of ``said`` as in ``wanted`` when they are the same number."""
-    numbers = _pick(_NUMBER, wanted)
-    if len(numbers) != len(_pick(_NUMBER, said)):
-        return said
-    left = iter(numbers)
-    aligned: List[str] = []
-    for word in said:
-        if _NUMBER.fullmatch(word):
-            number = next(left)
-            aligned.append(number if _same_number(number, word) else word)
-        else:
-            aligned.append(word)
-    return aligned
-
-
 def _drop_currencies(words: List[str]) -> List[str]:
-    """Drop the currencies that follow a number."""
-    kept: List[str] = []
-    after_number = False
-    for word in words:
-        number = bool(_NUMBER.fullmatch(word))
-        after_number = number or (after_number and bool(_CURRENCY.fullmatch(word)))
-        if number or not after_number:
-            kept.append(word)
-    return kept
+    return [
+        word
+        for before, word in zip(["", *words], words)
+        if not (_CURRENCY.fullmatch(word) and _NUMBER.fullmatch(before))
+    ]
 
 
 def _changed(kind: "re.Pattern[str]", wanted: List[str], said: List[str]) -> bool:
@@ -376,7 +356,7 @@ def _equal_but_for_small_numbers(wanted: List[str], said: List[str]) -> bool:
         if word == other:
             return True
         numbers = _pick(_NUMBER, [word, other])
-        return len(numbers) == 1 and bool(re.fullmatch(r"\d{1,2}", numbers[0]))
+        return len(numbers) == 1 and len(numbers[0]) <= 2
 
     return 1 < len(wanted) == len(said) and all(map(same, wanted, said))
 
@@ -399,6 +379,11 @@ def _differences(wanted: List[str], said: List[str]) -> int:
 
 def said_the_text(text: str, spoken: str) -> bool:
     """Whether ``spoken`` is a reading of ``text``, from its first word to its last."""
+    one, other = _find_amount(_clean(text)), _find_amount(_clean(spoken))
+    if one and other and (one.has_decimals or other.has_decimals):
+        if not _same_amount(one, other):
+            return False
+        text, spoken = one.line, other.line
     wanted, said = _words(text), _words(spoken)
     if not wanted:
         return True
@@ -409,7 +394,6 @@ def said_the_text(text: str, spoken: str) -> bool:
         wanted = _drop_currencies(wanted)
     if not _pick(_CURRENCY, wanted):
         said = _drop_currencies(said)
-    said = _align_numbers(wanted, said)
     if "".join(wanted) == "".join(said):
         return True
     if (
