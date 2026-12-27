@@ -733,6 +733,17 @@ describe("ElevenLabsAgentAdapter — continuous mic pump (B′)", () => {
   const pcmOf = (f: Record<string, unknown>): Buffer =>
     Buffer.from(f.user_audio_chunk as string, "base64");
 
+  it("callerSoundPlayed resolves once every queued frame has gone out", async () => {
+    const { adapter } = await makeConnected();
+    const started = performance.now();
+    await adapter.sendAudio(new AudioChunk({ data: new Uint8Array(20 * 960).fill(1) }));
+    expect(performance.now() - started).toBeLessThan(200);
+
+    await adapter.callerSoundPlayed();
+    expect(performance.now() - started).toBeGreaterThan(350);
+    await adapter.disconnect();
+  });
+
   it("feeds the closing 960-byte silence frame on every idle tick BEFORE any agent response", async () => {
     const { adapter, socket } = await makeConnected();
     // No sendAudio and no agent response yet, so awaitingUserTurn is false — this is

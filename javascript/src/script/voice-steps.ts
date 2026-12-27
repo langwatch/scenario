@@ -268,7 +268,7 @@ function talkOver({
       );
     }
     if (afterWords !== undefined) requireStreamingTranscripts(executor);
-    ex.agentHeldOpen();
+    await ex.agentHeldOpen();
     if (afterWords !== undefined) {
       await waitForStreamingWords(executor, afterWords, waitForSpeechTimeout);
     } else {
@@ -282,7 +282,7 @@ function talkOver({
 /** The part of the executor {@link talkOver} drives. */
 interface TalkOverExecutor {
   voiceScriptedLine(content: string): Promise<ModelMessage | null>;
-  agentHeldOpen(): void;
+  agentHeldOpen(): Promise<void>;
   talkOverAgent(cutIn: ModelMessage): Promise<void>;
 }
 

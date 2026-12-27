@@ -414,7 +414,6 @@ export interface ElevenLabsAgentAdapterOptions {
 
 export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
   override role = AgentRole.AGENT;
-  override readonly queuesCallerSound = true;
 
   readonly capabilities = new AdapterCapabilities({
     streamingTranscripts: true,
@@ -929,6 +928,12 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
     // text and DISCARDED the audio so EL's STT never ran (the text-commit
     // regression).
     this.enqueueSpeech(chunk.data);
+  }
+
+  async callerSoundPlayed(): Promise<void> {
+    while (this.isConnected() && this.outboundFrames.length > 0) {
+      await new Promise((resolve) => setTimeout(resolve, PUMP_INTERVAL_MS));
+    }
   }
 
   /**

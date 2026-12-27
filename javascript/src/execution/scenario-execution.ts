@@ -1516,10 +1516,14 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    *
    * @internal Used by `interrupt({ cancel: false })`.
    */
-  agentHeldOpen(): void {
+  async agentHeldOpen(): Promise<void> {
     const adapter = this.findVoiceAgentAdapter();
     if (!adapter) throw new Error("interrupt({ cancel: false }) needs a voice agent");
-    if (this.pendingAgentTask && !this.pendingAgentTask.done) {
+    const running = this.pendingAgentTask;
+    if (running && !running.done) {
+      // Let it end first, so it does not write to a finished run.
+      await running.promise;
+      this.pendingAgentTask = null;
       throw new Error(
         "interrupt({ cancel: false }) starts the agent's turn itself, but one is " +
           "already running. Leave out the agent({ wait: false }) step before it.",
@@ -2396,8 +2400,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       //    transport) lands on the cursor BEFORE the barge-in user segment.
       const chunk = extractAudio(voicedMessage);
       let audioSent = false;
-      const sendStart = playbackNow();
       if (chunk) {
+        const sendStart = playbackNow();
         const cutInFrom = (start: number) => ({
           start,
           end: cutInAt + chunk.durationSeconds,
@@ -2420,7 +2424,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
         // At speaking pace the silence at the start of the clip goes out before
         // the caller's voice does. An adapter that sends at once skips it.
         const sentAtSpeakingPace =
-          adapter.queuesCallerSound ||
+          adapter.callerSoundPlayed !== undefined ||
           playbackNow() - sendStart > chunk.durationSeconds / 2;
         if (sentAtSpeakingPace) {
           playback.cutIn = cutInFrom(cutInAt + leadingSilence(chunk));
@@ -2442,10 +2446,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
 
       // The agent can stop before the caller has finished. The rest of the clip
       // still has to go out before the next step or the end of the run.
-      if (!cancel && chunk && adapter.queuesCallerSound) {
-        const left = sendStart + chunk.durationSeconds - playbackNow();
-        if (left > 0) await sleep(left * 1000);
-      }
+      if (!cancel) await adapter.callerSoundPlayed?.();
 
       reaction = playback.reaction(adapter.responseTailSilence) ?? {};
 

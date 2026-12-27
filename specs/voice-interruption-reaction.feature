@@ -32,6 +32,12 @@ Feature: Test how a voice agent reacts when the caller speaks over it
     And agent() does not wait for a second answer
 
   @integration
+  Scenario: An answer before a hang-up is kept
+    Given an agent that answers the cut-in and then ends the call
+    When interrupt({ cancel: false, content: "Which one is in Ghent?" }) runs
+    Then the recording holds the answer after the cut-in
+
+  @integration
   Scenario: The time until the agent falls silent is reported
     Given an agent that stops 0.4 seconds after it hears the caller
     When interrupt({ cancel: false, content: "Stop" }) runs
@@ -94,7 +100,7 @@ Feature: Test how a voice agent reacts when the caller speaks over it
 
   @integration
   Scenario: The time counts from the caller's voice when the adapter queues the clip
-    Given an adapter with queuesCallerSound true
+    Given an adapter with callerSoundPlayed()
     And a clip that starts with half a second of silence
     When interrupt({ cancel: false, content: "clip.wav" }) runs
     Then timeToSilence does not include the silence at the start

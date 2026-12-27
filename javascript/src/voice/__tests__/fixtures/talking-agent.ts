@@ -29,6 +29,8 @@ export interface TalkingAgentOptions {
   hearsWhileTalking?: boolean;
   /** Text the provider reports for the whole reply. */
   transcript?: string;
+  /** Ends the call right after its answer to the cut-in. */
+  hangsUpAfterAnswer?: boolean;
   /** Rejects the cut-in as a dropped connection would. */
   dropsOnCutIn?: boolean;
 }
@@ -45,7 +47,7 @@ export class TalkingAgent extends VoiceAgentAdapter {
   override role = AgentRole.AGENT;
   readonly capabilities: AdapterCapabilities;
   override readonly hearsWhileTalking: boolean;
-  override readonly queuesCallerSound: boolean;
+  callerSoundPlayed?: () => Promise<void>;
   override transcriptGraceWait = 0;
   lastAgentTranscript: string | null = null;
 
@@ -62,7 +64,12 @@ export class TalkingAgent extends VoiceAgentAdapter {
     super();
     this.responseTailSilence = options.tailSilence ?? 0.25;
     this.hearsWhileTalking = options.hearsWhileTalking ?? true;
-    this.queuesCallerSound = options.queuesCallerSound ?? false;
+    if (options.queuesCallerSound) {
+      this.callerSoundPlayed = async () => {
+        const end = this.sentAt.at(-1)! + this.sent.at(-1)!.durationSeconds * 1000;
+        await new Promise((resolve) => setTimeout(resolve, end - performance.now()));
+      };
+    }
     this.capabilities = new AdapterCapabilities({
       interruption: options.nativeCancel ?? false,
       nativeVad: true,
@@ -72,6 +79,10 @@ export class TalkingAgent extends VoiceAgentAdapter {
   }
 
   async connect(): Promise<void> {}
+
+  override isConnected(): boolean {
+    return !this.agentHungUp;
+  }
 
   async disconnect(): Promise<void> {
     clearInterval(this.pacer);
@@ -94,6 +105,10 @@ export class TalkingAgent extends VoiceAgentAdapter {
       this.stop();
       if (answersAfter !== undefined) {
         setTimeout(() => this.startReply(), answersAfter * 1000);
+        if (this.options.hangsUpAfterAnswer) {
+          const end = answersAfter + this.options.replySeconds + 0.1;
+          setTimeout(() => (this.agentHungUp = true), end * 1000);
+        }
       }
     }, stopsAfter * 1000);
   }

@@ -140,6 +140,26 @@ describe("interrupt({ cancel: false })", () => {
     ]);
   });
 
+  it("keeps the answer of an agent that hangs up after it", async () => {
+    const { result } = await run(
+      {
+        replySeconds: 1.5,
+        stopsAfter: 0.2,
+        answersAfter: 0.5,
+        tailSilence: 0.8,
+        hangsUpAfterAnswer: true,
+      },
+      { cancel: false, after: 0.3, content: "Which one is in Ghent?" },
+    );
+
+    expect(result.audio?.segments.map((segment) => segment.speaker)).toEqual([
+      "user",
+      "agent",
+      "user",
+      "agent",
+    ]);
+  });
+
   it("reports an agent that talks on through a short word", async () => {
     const { result, cutIn, reply } = await run(
       { replySeconds: 3, transcript: "the whole list" },
@@ -288,6 +308,9 @@ describe("interrupt({ cancel: false })", () => {
     );
 
     await expect(execution.execute()).rejects.toThrow("already running");
+    const messages = execution.messages.length;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(execution.messages).toHaveLength(messages);
   });
 
   it("refuses an adapter where Scenario opens and closes the turns", async () => {

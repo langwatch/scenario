@@ -327,7 +327,8 @@ export async function defaultVoiceCall(
   // executor's connect() (or after a dropped transport) fails with one clear
   // PendingTransportError across every leaf, not a transport-specific
   // null-deref or silent hang.
-  if (!adapter.isConnected()) {
+  // Sound the caller heard before a hang-up still becomes a turn.
+  if (!adapter.isConnected() && !agentPlayback(adapter).hasRest) {
     if (adapter.agentHungUp) {
       // The AGENT ended the call on purpose (#839) — hosted agents routinely
       // invoke a hangup tool right after their farewell, which closes the

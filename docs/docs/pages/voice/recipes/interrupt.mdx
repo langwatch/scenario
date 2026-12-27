@@ -173,7 +173,7 @@ The agent must hear the caller while it talks and decide by itself to stop.
 | Adapter | `cancel: false` |
 |---|---|
 | ElevenLabs, Pipecat, Twilio | Yes |
-| Your own `VoiceAgentAdapter` | Yes. Call `this.agentStoppedTalking()` when your agent reports that it stopped for the caller, so sound that did not play yet is dropped. Set `queuesCallerSound = true` when `sendAudio` returns before the caller's sound has played. |
+| Your own `VoiceAgentAdapter` | Yes. Call `this.agentStoppedTalking()` when your agent reports that it stopped for the caller, so sound that did not play yet is dropped. Add `callerSoundPlayed()` when your `sendAudio` returns before the caller's sound has played. |
 | OpenAI Realtime, Gemini Live, composable | No, it throws `UnsupportedCapabilityError`. Scenario opens and closes the turns on these adapters. |
 
 ### Worked example
