@@ -910,6 +910,18 @@ Feature: Voice agent testing in Scenario SDK
       | gpt-live-1.2     | true          |
       | gpt-realtime-2.1 | false         |
 
+  @e2e @ts-group-call-demo
+  Scenario Outline: Demo: an agent in a call with two people
+    Given a voice agent on <model> in a call with Ada and Ben
+    When they talk to each other, ask it something and cut in on it
+    Then it stays silent, answers the right person and stops when it should
+
+    Examples:
+      | model                |
+      | gpt-live-1.2         |
+      | gpt-realtime-2.1     |
+      | gemini-live-duplex-1 |
+
   @e2e @ts-gemini-live-interruption-demo
   Scenario: Demo — Gemini Live interruption (server VAD barge-in)
     # Covers: Gemini Live has no client cancel — server VAD detects the overlap

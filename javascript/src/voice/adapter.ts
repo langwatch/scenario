@@ -19,6 +19,7 @@ import { defaultVoiceCall } from "./adapter.runtime";
 import { agentPlayback, AUDIBLE_RMS } from "./agent-playback";
 import { AudioChunk } from "./audio-chunk";
 import { AdapterCapabilities, UnsupportedCapabilityError } from "./capabilities";
+import type { PersonVoice } from "./group-call";
 import { AgentAdapter, type AgentInput } from "../domain/agents";
 import type { AgentReturnTypes } from "../domain/agents/types/agent-return.types";
 
@@ -70,8 +71,9 @@ export abstract class VoiceAgentAdapter extends AgentAdapter {
   /**
    * Whether the agent itself hears the caller while it talks and decides to
    * stop. `false` when the adapter opens and closes the turns, so the reply
-   * only stops when Scenario cancels it. `interrupt({ cancel: false })` needs
-   * `true`, otherwise it would test Scenario and not the agent.
+   * only stops when Scenario cancels it, and every turn gets a reply.
+   * `interrupt({ cancel: false })` and `noAnswer()` need `true`, otherwise
+   * they would test Scenario and not the agent.
    */
   readonly hearsWhileTalking: boolean = true;
 
@@ -182,6 +184,13 @@ export abstract class VoiceAgentAdapter extends AgentAdapter {
 
   /** Transmit an {@link AudioChunk} to the agent under test. */
   abstract sendAudio(chunk: AudioChunk): Promise<void>;
+
+  /**
+   * For an agent that gets one stream per person: the sound of everyone who
+   * speaks in one `users()` step, each with a name and a start. Resolves when
+   * all of it has gone out. Without this, `sendAudio` gets the mixed sound.
+   */
+  sendVoices?(voices: PersonVoice[]): Promise<void>;
 
   /** Receive the next {@link AudioChunk} from the agent. */
   abstract receiveAudio(timeout: number): Promise<AudioChunk>;

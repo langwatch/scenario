@@ -1,0 +1,161 @@
+---
+title: Calls With Several People | Voice Recipes
+description: Test a voice agent in a call with two or more people. Check that it answers when asked, stays silent when people talk to each other, and knows who is who.
+---
+
+# Calls with several people
+
+A voice agent in a meeting hears more than one person. This recipe tests that it answers
+when someone asks it, stays silent while people talk to each other, and knows who it is
+talking to.
+
+These steps are in the TypeScript SDK.
+
+## Pattern
+
+Add one user simulator per person, each with a `name` and a voice of its own. `users()`
+says who speaks, `answer()` and `noAnswer()` say what the agent should do next.
+
+```typescript
+const result = await scenario.run({
+  name: "meeting with two people",
+  description: "Ada and Ben are in a call with Scout, a voice agent.",
+  agents: [
+    scout, // your voice agent
+    scenario.userSimulatorAgent({ name: "Ada", voice: "openai/marin" }),
+    scenario.userSimulatorAgent({ name: "Ben", voice: "openai/cedar" }),
+    scenario.judgeAgent({
+      criteria: ["The agent tells Ben that his name is Ben"],
+    }),
+  ],
+  script: [
+    // They talk to each other.
+    scenario.users([
+      { user: "Ada", says: "Hi Ben, Ada here." },
+      { user: "Ben", says: "Morning Ada, Ben here." },
+    ]),
+    scenario.noAnswer(),
+
+    // Ben talks while Ada asks something.
+    scenario.users([
+      { user: "Ada", says: "Scout, how many people signed up so far?" },
+      { user: "Ben", says: "I need more coffee.", after: 2 },
+    ]),
+    scenario.answer({ within: 5 }),
+
+    // The agent knows Ben by his voice.
+    scenario.users([{ user: "Ben", says: "Scout, what is my name?" }]),
+    scenario.answer(),
+
+    // Ben cuts in on what the agent reads to Ada.
+    scenario.users([{ user: "Ada", says: "Scout, please read us the agenda." }]),
+    scenario.interrupt({
+      cancel: false,
+      user: "Ben",
+      after: 3,
+      content: "Scout, hold on. When is the launch?",
+    }),
+    scenario.answer(),
+    scenario.judge(),
+  ],
+});
+
+expect(result.success).toBe(true);
+```
+
+## Who speaks
+
+| Field of a line | Meaning |
+|---|---|
+| `user` | The `name` of the user simulator. An unknown name fails the run and lists the names there are. |
+| `says` | The words. |
+| `after` | Seconds from the start of the line before until this one starts. A value shorter than that line makes them talk at the same time. Without it, the line starts 0.5 seconds after the one before ends. |
+
+All voices are mixed into one stream, as one microphone in a room hears them. The agent is
+not told who speaks, so it has to tell the voices apart by itself.
+
+Follow each `users()` step with `answer()`, `noAnswer()` or `agent()`. That is when the
+sound goes out.
+
+## Answer or silence
+
+| Step | Passes when |
+|---|---|
+| `answer({ within })` | The agent starts to speak within that many seconds of the last word. The default is `responseTimeout` of the adapter, 60 seconds. |
+| `noAnswer({ seconds })` | The agent says nothing while people talk and for that many seconds after the last word. The default is 4. |
+
+Both go by the sound, not by the text, and any sound of the agent counts, also a short
+"mm-hm". The script goes on after a failed check, so one run reports all of them. Failed
+checks are in `result.unmetCriteria`, and the run fails even when the judge is satisfied.
+
+The judge cannot hear a silence or an overlap, so the conversation it reads says so in
+words:
+
+```text
+user:   Ada [0.0 s to 2.8 s]: Scout, how many people signed up so far?
+        Ben [2.0 s to 3.0 s]: I need more coffee.
+agent:  42 people so far.
+system: [call] The agent started to speak 1.4 s after the last word.
+```
+
+`result.timeline` has a start and a stop event for each person, with the name in
+`metadata.user`. The response times are in `result.latency`.
+
+## What to test
+
+| Case | How | Check |
+|---|---|---|
+| People talk to each other | `users()` without the name of the agent | `noAnswer()` |
+| Someone asks the agent | `users()` with its name | `answer()` |
+| Two people talk at once | `after` shorter than the line before | `answer()` and a judge criterion on the question |
+| The agent knows who is who | Let people introduce themselves, then ask "what is my name?" | A judge criterion with the right name |
+| One person cuts in on another's answer | `interrupt({ cancel: false, user })` | `timeToSilence`, see [Interruptions](/voice/recipes/interrupt#test-how-the-agent-reacts) |
+
+Give the people voices that differ as much as they do in your real calls. Two similar
+voices make a harder test.
+
+## Which adapters support it
+
+| Adapter | `users()`, `answer()` | `noAnswer()`, `interrupt({ user })` |
+|---|---|---|
+| ElevenLabs, Pipecat, Twilio | Yes | Yes |
+| Your own `VoiceAgentAdapter` | Yes | Yes |
+| OpenAI Realtime, Gemini Live, composable | Yes | No, they throw `UnsupportedCapabilityError`. Scenario asks for a reply after each turn on these adapters, so the agent cannot stay silent. |
+
+When your agent gets a stream per person, as in many meeting platforms, add
+`sendVoices(voices)` to your adapter. It gets the sound of each person with `user` and
+`startsAt`, and `sendAudio` is not called for these steps:
+
+```typescript
+class MeetingAgent extends voice.VoiceAgentAdapter {
+  async sendVoices(voices: voice.PersonVoice[]) {
+    await Promise.all(
+      voices.map(async ({ user, startsAt, audio }) => {
+        await sleep(startsAt * 1000);
+        await this.room.play({ participant: user, sound: audio.data });
+      }),
+    );
+  }
+  // connect, disconnect, sendAudio, receiveAudio ...
+}
+```
+
+`answer()` and `noAnswer()` need exactly one voice agent in the scenario.
+
+## Worked example
+
+[`group-call.test.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/group-call.test.ts)
+runs the call above on `gpt-live-1.2` and `gemini-live-duplex-1`, two full duplex models,
+and on `gpt-realtime-2.1`, which takes turns. Its adapter,
+[`open-line-agent.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/helpers/open-line-agent.ts),
+keeps the microphone open, so the model alone decides when to speak.
+
+Set `SCENARIO_LIVE_GROUP_CALL=1` to run it. A run is a call of about one minute. At the
+prices of December 2026, with the transcription and the judge, we expect about 0.07 USD on
+`gpt-live-1.2`, 0.12 USD on `gpt-realtime-2.1` and 0.11 USD on `gemini-live-duplex-1`.
+
+## See also
+
+- [Interruptions](/voice/recipes/interrupt): how the agent reacts when someone talks over it
+- [Observability](/voice/recipes/observability): the timeline, the recording and response times
+- [Capability matrix](/voice/capability-matrix): what each adapter supports

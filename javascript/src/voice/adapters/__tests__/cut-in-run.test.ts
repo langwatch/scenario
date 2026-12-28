@@ -10,7 +10,15 @@ import { type WebSocket, WebSocketServer } from "ws";
 
 import { FakeWebSocket, makeFakeConv } from "./fixtures/fake-elevenlabs-conversation";
 import { ScenarioExecution } from "../../../execution/scenario-execution";
-import { agent as agentTurn, interrupt, judge, user } from "../../../script";
+import {
+  agent as agentTurn,
+  answer,
+  interrupt,
+  judge,
+  noAnswer,
+  user,
+  users,
+} from "../../../script";
 import { PassingJudge } from "../../__tests__/fixtures/passing-judge";
 import { tone } from "../../__tests__/fixtures/talking-agent";
 import { VoicedUser } from "../../__tests__/fixtures/voiced-user";
@@ -134,6 +142,65 @@ describe("a Pipecat bot that is spoken over", () => {
     await expect(callWithCutIn(adapter).execute()).rejects.toThrow(
       "connection to the agent closed",
     );
+  }, 20_000);
+});
+
+describe("a Pipecat bot in a call with two people", () => {
+  let server: WebSocketServer;
+  afterEach(() => server.close());
+
+  it("is heard while they talk, and its line noise is not taken for speech", async () => {
+    server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    await new Promise((resolve) => server.once("listening", resolve));
+    const speech = Buffer.from(pcm16ToMulaw(toneAt8k()));
+    const silence = Buffer.alloc(160, 0xff);
+    let turns = 0;
+    let talking = false;
+    let line: ReturnType<typeof setInterval>;
+    server.on("connection", (socket) => {
+      line = setInterval(() => {
+        socket.send(buildMediaFrame("stream-1", talking ? speech : silence));
+      }, FRAME_MS);
+      socket.on("message", (raw) => {
+        if (JSON.parse(raw.toString()).event !== "mark" || ++turns !== 2) return;
+        setTimeout(() => (talking = true), 500);
+        setTimeout(() => (talking = false), 1300);
+      });
+    });
+    const { port } = server.address() as AddressInfo;
+    const agent = new PipecatAgentAdapter({ url: `ws://127.0.0.1:${port}` });
+    agent.responseTailSilence = 0.4;
+    const [ada, ben] = [new VoicedUser(), new VoicedUser()];
+    ada.name = "Ada";
+    ben.name = "Ben";
+
+    const result = await new ScenarioExecution(
+      {
+        name: "two people and a bot",
+        description: "Ada and Ben greet each other, then Ada asks the bot",
+        agents: [agent, ada, ben, new PassingJudge()],
+      },
+      [
+        users([
+          { user: "Ada", says: "Hi Ben" },
+          { user: "Ben", says: "Morning, Ada" },
+        ]),
+        noAnswer({ seconds: 1 }),
+        users([{ user: "Ada", says: "How many signed up?" }]),
+        answer(),
+        judge(),
+      ],
+      "test-batch-id",
+    ).execute();
+    clearInterval(line!);
+
+    expect(result.reasoning).toBe("voice turn completed");
+    expect(result.success).toBe(true);
+    const reply = result.audio!.segments.find(({ speaker }) => speaker === "agent")!;
+    expect(reply.endTime - reply.startTime).toBeGreaterThan(0.7);
+    expect(reply.endTime - reply.startTime).toBeLessThan(1.5);
+    expect(result.latency?.measurements[0]).toBeGreaterThan(0.3);
+    expect(result.latency?.measurements[0]).toBeLessThan(0.9);
   }, 20_000);
 });
 

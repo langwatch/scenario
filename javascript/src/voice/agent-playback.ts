@@ -15,6 +15,7 @@ import {
   PCM16_SAMPLE_RATE,
   PCM16_SAMPLE_WIDTH_BYTES,
 } from "./audio-chunk";
+import type { Listening } from "./listen";
 
 /** RMS (int16 scale) from which a frame counts as sound on a clean line. */
 export const AUDIBLE_RMS = 150;
@@ -63,6 +64,9 @@ export class AgentPlayback {
   /** True once the agent stopped with sound still waiting to be played. */
   cutShort = false;
 
+  /** Set when the next turn may stay silent, and holds what was heard. */
+  listening?: Listening;
+
   /** The caller's last cut-in on this turn. */
   cutIn?: CutIn;
 
@@ -88,11 +92,13 @@ export class AgentPlayback {
     return isAudible(chunk.data, this.speechRms);
   }
 
-  push(chunk: AudioChunk, now = playbackNow()): void {
-    if (chunk.data.length === 0) return;
+  /** Queue a sound. Returns when it starts to play. */
+  push(chunk: AudioChunk, now = playbackNow()): number {
     const start = Math.max(this.queueEnd, now);
+    if (chunk.data.length === 0) return start;
     this.pieces.push({ start, audio: chunk.data });
     this.queueEnd = start + chunk.durationSeconds;
+    return start;
   }
 
   isPlaying(now = playbackNow()): boolean {

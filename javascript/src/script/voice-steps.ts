@@ -35,6 +35,7 @@ import {
   VoiceAgentAdapter,
 } from "../voice";
 import { resolveFfmpegPath } from "../voice/ffmpeg";
+import { groupMessage, type PersonLine } from "../voice/group-call";
 import { createAudioMessage } from "../voice/messages";
 import { sleep as sleepMs } from "../voice/utils";
 import type { VoiceExecutorState } from "../voice/voice-executor-state";
@@ -149,6 +150,11 @@ export interface InterruptOptions {
    * `user_interrupt` event in `result.timeline`. Needs `content`.
    */
   cancel?: boolean;
+  /**
+   * The `name` of the user simulator who cuts in, in a call with several
+   * people. Needs `cancel: false`.
+   */
+  user?: string;
 }
 
 /**
@@ -179,6 +185,9 @@ export interface InterruptOptions {
 export const interrupt = (options: InterruptOptions = {}): ScriptStep => {
   const { content, after, afterWords, waitForSpeechTimeout = 8.0 } = options;
   if (options.cancel === false) return talkOver(options);
+  if (options.user !== undefined) {
+    throw new Error("interrupt({ user }) needs `cancel: false`");
+  }
   return async (state, executor) => {
     // Start the agent turn in the background, registering it as the pending
     // non-blocking turn so the user() below fires a mid-stream barge-in. Falls
@@ -242,10 +251,12 @@ function talkOver({
   after,
   afterWords,
   waitForSpeechTimeout = 8.0,
+  user,
 }: InterruptOptions): ScriptStep {
   if (content === undefined || content.length === 0) {
     throw new Error("interrupt({ cancel: false }) needs `content`");
   }
+  const said = content;
   return async (_state, executor) => {
     const adapter = voiceAdapter(executor);
     if (!adapter?.hearsWhileTalking) {
@@ -258,9 +269,7 @@ function talkOver({
       );
     }
     const ex = executor as ScenarioExecutionLike & TalkOverExecutor;
-    const cutIn = isAudioContent(content)
-      ? createAudioMessage(await loadAudioToChunk(content), "user")
-      : await ex.voiceScriptedLine(content as string);
+    const cutIn = await cutInSound(ex);
     if (!cutIn) {
       throw new Error(
         "interrupt({ cancel: false }) needs a user simulator with a `voice`, " +
@@ -277,11 +286,21 @@ function talkOver({
     }
     await ex.talkOverAgent(cutIn);
   };
+
+  async function cutInSound(ex: TalkOverExecutor): Promise<ModelMessage | null> {
+    if (isAudioContent(said)) {
+      const audio = await loadAudioToChunk(said);
+      return user ? groupMessage([{ user, startsAt: 0, audio }]) : createAudioMessage(audio, "user");
+    }
+    const says = said as string;
+    return user ? ex.voicePeople([{ user, says }]) : ex.voiceScriptedLine(says);
+  }
 }
 
 /** The part of the executor {@link talkOver} drives. */
 interface TalkOverExecutor {
   voiceScriptedLine(content: string): Promise<ModelMessage | null>;
+  voicePeople(lines: PersonLine[]): Promise<ModelMessage>;
   agentHeldOpen(): Promise<void>;
   talkOverAgent(cutIn: ModelMessage): Promise<void>;
 }

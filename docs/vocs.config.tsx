@@ -479,6 +479,10 @@ export default defineConfig({
               link: "/voice/recipes/interrupt",
             },
             {
+              text: "Calls With Several People",
+              link: "/voice/recipes/group-call",
+            },
+            {
               text: "Multi-Turn Conversations",
               link: "/voice/recipes/multi-turn",
             },

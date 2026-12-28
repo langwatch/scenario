@@ -10,6 +10,7 @@ import { refuseLangwatchModelFor } from "./langwatch-model";
 import { modelSchema } from "../domain/core/schemas/model.schema";
 import { Logger } from "../utils/logger";
 import { AudioChunk } from "../voice/audio-chunk";
+import { isCallNote } from "../voice/call-check";
 import { resolveVoiceConfig } from "../voice/config";
 import { transcribeAudioMessages } from "../voice/judge-stt";
 import { createAudioMessage } from "../voice/messages";
@@ -230,6 +231,7 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
 
   constructor(private readonly cfg?: UserSimulatorAgentConfig) {
     super();
+    if (cfg?.name) this.name = cfg.name;
     refuseLangwatchModelFor({ model: cfg?.model, agent: "userSimulatorAgent" });
   }
 
@@ -465,7 +467,9 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
 
     // Strip audio content from messages before sending to text LLM (§4.2 — the
     // LLM that generates text is always text-only; audio is synthesized separately).
-    const strippedMessages = stripAudioContent(preparedMessages);
+    const strippedMessages = stripAudioContent(
+      preparedMessages.filter((message) => !isCallNote(message)),
+    );
 
     const messages: ModelMessage[] = [
       { role: "system", content: systemPrompt },
@@ -540,7 +544,7 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
  *                          Omitted by default for compatibility with reasoning models.
  * @param config.maxTokens The maximum number of tokens to generate.
  *                        If not provided, uses model defaults.
- * @param config.name The name of the agent.
+ * @param config.name The name of the agent. `users()` picks a person by it.
  * @param config.systemPrompt Custom system prompt to override default user simulation behavior.
  *                           Use this to create specialized user personas or behaviors.
  * @param config.voice TTS voice identifier in `provider/voice_name` format (e.g. `"openai/marin"`).

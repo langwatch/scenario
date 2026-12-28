@@ -98,10 +98,27 @@ import {
 } from "../voice/agent-playback";
 import { AudioChunk } from "../voice/audio-chunk";
 import {
+  callNote,
+  checkReaction,
+  type CallCheck,
+  type CallReaction,
+} from "../voice/call-check";
+import { UnsupportedCapabilityError } from "../voice/capabilities";
+import {
   resolveVoiceConfig,
   type ResolvedVoiceConfig,
 } from "../voice/config";
+import {
+  groupMessage,
+  layOut,
+  sendUserSound,
+  voicesOf,
+  wordsOf,
+  type PersonLine,
+  type VoicedLine,
+} from "../voice/group-call";
 import { InterruptionConfig } from "../voice/interruption";
+import type { Listening } from "../voice/listen";
 import {
   createAudioMessage,
   extractAudio,
@@ -270,6 +287,13 @@ interface CheckpointCriteria {
   inconclusiveCriteria?: string[];
   /** The per-criterion verdicts, in declared order. */
   criteria?: CriterionResult[];
+}
+
+/** Why checks failed, in the order of the script. */
+function unmetReasons({ criteria = [] }: CheckpointCriteria): string[] {
+  return criteria
+    .filter(({ status }) => status !== "passed")
+    .map(({ criterion, reasoning }) => `${criterion}: ${reasoning}`);
 }
 
 /** The trace an agent says its reply came from, when it names a valid one. */
@@ -802,9 +826,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
         runAbortSignal()?.throwIfAborted();
 
         if (this.result) {
-          const cp = this.compiledCheckpoints;
-          this.result.metCriteria = [...cp.metCriteria, ...this.result.metCriteria];
-
+          this.addCheckpointsTo(this.result);
           return await this.finishRun({ scenarioRunId, result: this.result });
         }
 
@@ -845,7 +867,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
         const cp = this.compiledCheckpoints;
         const result = this.setResult({
           success: cp.unmetCriteria.length === 0,
-          reasoning: "All inline criteria checkpoints passed",
+          reasoning:
+            unmetReasons(cp).join("\n") || "All inline criteria checkpoints passed",
           metCriteria: cp.metCriteria,
           unmetCriteria: cp.unmetCriteria,
           inconclusiveCriteria: cp.inconclusiveCriteria,
@@ -1508,6 +1531,108 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     const sim = this.findVoiceUserSim();
     if (sim) return sim.voiceifyText(content, this.config.voice);
     return null;
+  }
+
+  /**
+   * One message for a stretch of talk between several people, each with the
+   * voice of the user simulator of that name.
+   *
+   * @internal Used by `users()` and `interrupt({ user })`.
+   */
+  async voicePeople(lines: PersonLine[]): Promise<ModelMessage> {
+    const cast = lines.map((line) => ({ ...line, person: this.findPerson(line.user) }));
+    if (this.voiceAdapters.length === 0) {
+      const content = lines.map(({ user, says }) => `${user}: ${says}`).join("\n");
+      return { role: "user", content };
+    }
+    const voiced = await Promise.all(
+      cast.map(async ({ user, says, after, person }): Promise<VoicedLine> => {
+        const message = await person.voiceifyText?.(says, this.config.voice);
+        const audio = message && extractAudio(message);
+        if (!audio) {
+          throw new Error(
+            `"${user}" has no voice. Give the user simulator a \`voice\`, such as "openai/marin".`,
+          );
+        }
+        return { user, after, audio: new AudioChunk({ data: audio.data, transcript: says }) };
+      }),
+    );
+    return groupMessage(layOut(voiced));
+  }
+
+  private findPerson(name: string): AgentAdapter & Partial<VoiceUserSimulator> {
+    const people = this.agents.filter(({ role }) => role === AgentRole.USER);
+    const person = people.find((agent) => resolveAgentName(agent) === name);
+    if (person) return person;
+    const names = people.map((agent) => `"${resolveAgentName(agent)}"`).join(", ");
+    throw new Error(
+      `No user simulator is named "${name}". The scenario has: ${names || "none"}. ` +
+        "Name one with userSimulatorAgent({ name }).",
+    );
+  }
+
+  /**
+   * Hear whether the agent speaks after what was said last, and check it.
+   *
+   * @internal Used by `answer()` and `noAnswer()`.
+   */
+  async checkAnswer({
+    expects,
+    seconds,
+  }: Pick<CallCheck, "expects"> & { seconds?: number }): Promise<void> {
+    const [adapter, another] = this.voiceAdapters.filter(
+      ({ role }) => role === AgentRole.AGENT,
+    );
+    if (!adapter || another) {
+      throw new Error("answer() and noAnswer() need exactly one voice agent in the scenario");
+    }
+    const lastSaid = this.state.messages.findLast(({ role }) => role === "user");
+    const check = { expects, seconds: seconds ?? adapter.responseTimeout };
+    const reaction = await this.reactionOf(adapter, check);
+    const criterion = checkReaction({ check, reaction, said: wordsOf(lastSaid) });
+    const isMet = criterion.status === "passed";
+    this.checkpointResults.push({
+      metCriteria: isMet ? [criterion.criterion] : [],
+      unmetCriteria: isMet ? [] : [criterion.criterion],
+      criteria: [criterion],
+    });
+    this.state.addMessage(callNote(criterion.reasoning));
+  }
+
+  private async reactionOf(
+    adapter: VoiceAgentAdapter,
+    { expects, seconds }: CallCheck,
+  ): Promise<CallReaction> {
+    const { cutInAnswer } = this;
+    this.cutInAnswer = undefined;
+    // The answer to a cut-in can be part of the turn that was cut into.
+    if (cutInAnswer && cutInAnswer === this.state.messages.at(-1)) return { spoke: true };
+    if (adapter.hearsWhileTalking) {
+      const listening: Listening = { seconds };
+      const playback = agentPlayback(adapter);
+      playback.listening = listening;
+      try {
+        await this.scriptCallAgent(AgentRole.AGENT);
+      } finally {
+        playback.listening = undefined;
+      }
+      const { spokeAfter } = listening;
+      return { spoke: spokeAfter !== undefined, spokeAfter };
+    }
+    if (expects === "silence") {
+      throw new UnsupportedCapabilityError(
+        adapter.constructor.name,
+        "hears_while_talking",
+        "noAnswer() tests whether the agent stays silent by itself, but this " +
+          "adapter asks for a reply after each turn.",
+      );
+    }
+    const timesBefore = this.voiceLatency?.measurements.length ?? 0;
+    await this.scriptCallAgent(AgentRole.AGENT);
+    return {
+      spoke: this.state.messages.at(-1)?.role === "assistant",
+      spokeAfter: this.voiceLatency?.measurements[timesBefore],
+    };
   }
 
   /**
@@ -2399,6 +2524,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       //    step 4 so the interrupted agent segment (laid during settle on a slow
       //    transport) lands on the cursor BEFORE the barge-in user segment.
       const chunk = extractAudio(voicedMessage);
+      const voices = voicesOf(voicedMessage);
       let audioSent = false;
       if (chunk) {
         const sendStart = playbackNow();
@@ -2408,7 +2534,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
         });
         playback.cutIn = cutInFrom(cutInAt);
         try {
-          await adapter.sendAudio(chunk);
+          await sendUserSound(adapter, chunk, voices);
           audioSent = true;
         } catch (error) {
           // Best-effort: the adapter may have torn down mid-flight. Without a
@@ -2465,7 +2591,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       //    this). Truncation marking is the post-hoc cursor pass in
       //    `markTruncatedAgentSegments`; no inline marking here.
       if (audioSent && chunk && this.voiceRecording) {
-        writeUserSegment(this, chunk);
+        writeUserSegment(this, chunk, voices);
       }
     }
 
@@ -2759,6 +2885,17 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       threadId: this.state.threadId,
       agentCount: this.agents.length,
     });
+  }
+
+  /** A run fails on a check that was not met, whatever the verdict at its end. */
+  private addCheckpointsTo(result: ScenarioResult): void {
+    const cp = this.compiledCheckpoints;
+    result.metCriteria = [...new Set([...cp.metCriteria, ...result.metCriteria])];
+    const missing = cp.unmetCriteria.filter((c) => !result.unmetCriteria.includes(c));
+    if (missing.length === 0) return;
+    result.success = false;
+    result.unmetCriteria = [...missing, ...result.unmetCriteria];
+    result.reasoning = [...unmetReasons(cp), result.reasoning].filter(Boolean).join("\n");
   }
 
   /** Compiles all accumulated checkpoint results into aggregated criteria. */
