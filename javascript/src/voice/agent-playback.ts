@@ -67,6 +67,12 @@ export class AgentPlayback {
   /** Set when the next turn may stay silent, and holds what was heard. */
   listening?: Listening;
 
+  /** True when no sound came within `responseTimeout`. */
+  timedOut = false;
+
+  /** Seconds from the end of the cut-in to the sound that {@link takeRest} gives. */
+  restAfter?: number;
+
   /** The caller's last cut-in on this turn. */
   cutIn?: CutIn;
 
@@ -83,6 +89,7 @@ export class AgentPlayback {
     this.pieces = [];
     this.queueEnd = 0;
     this.cutShort = false;
+    this.timedOut = false;
     this.cutIn = undefined;
     this.replyText = undefined;
   }
@@ -160,6 +167,12 @@ export class AgentPlayback {
       if (cut < audio.length) after.push({ start, audio: audio.subarray(cut) });
     }
     this.rest = joined(after);
+    this.restAfter = undefined;
+    for (const { start } of this.audibleFrames()) {
+      if (start < pause || !this.cutIn) continue;
+      this.restAfter = start - this.cutIn.end;
+      break;
+    }
     return joined(before);
   }
 
@@ -242,9 +255,9 @@ function joined(pieces: PlayedPiece[]): AudioChunk {
 }
 
 /** Seconds of silence before the first sound in `chunk`. */
-export function leadingSilence(chunk: AudioChunk): number {
+export function leadingSilence(chunk: AudioChunk, threshold = AUDIBLE_RMS): number {
   for (let at = 0; at < chunk.data.length; at += FRAME_BYTES) {
-    if (isAudible(chunk.data.subarray(at, at + FRAME_BYTES))) {
+    if (isAudible(chunk.data.subarray(at, at + FRAME_BYTES), threshold)) {
       return at / BYTES_PER_SECOND;
     }
   }

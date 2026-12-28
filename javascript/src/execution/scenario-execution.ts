@@ -1606,10 +1606,12 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     const { cutInAnswer } = this;
     this.cutInAnswer = undefined;
     // The answer to a cut-in can be part of the turn that was cut into.
-    if (cutInAnswer && cutInAnswer === this.state.messages.at(-1)) return { spoke: true };
+    const playback = agentPlayback(adapter);
+    if (cutInAnswer && cutInAnswer === this.state.messages.at(-1)) {
+      return { spoke: true, spokeAfter: playback.restAfter };
+    }
     if (adapter.hearsWhileTalking) {
       const listening: Listening = { seconds };
-      const playback = agentPlayback(adapter);
       playback.listening = listening;
       try {
         await this.scriptCallAgent(AgentRole.AGENT);
@@ -1628,7 +1630,17 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       );
     }
     const timesBefore = this.voiceLatency?.measurements.length ?? 0;
-    await this.scriptCallAgent(AgentRole.AGENT);
+    const { responseTimeout } = adapter;
+    adapter.responseTimeout = seconds;
+    try {
+      await this.scriptCallAgent(AgentRole.AGENT);
+    } catch (error) {
+      if (!playback.timedOut) throw error;
+      this.clearAdapterPendingMessages(adapter);
+      return { spoke: false };
+    } finally {
+      adapter.responseTimeout = responseTimeout;
+    }
     return {
       spoke: this.state.messages.at(-1)?.role === "assistant",
       spokeAfter: this.voiceLatency?.measurements[timesBefore],

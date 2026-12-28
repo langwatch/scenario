@@ -806,6 +806,8 @@ async function drainInner(
   try {
     first = await adapter.receiveAudio(responseTimeout);
   } catch (err) {
+    const waited = (performance.now() - receiveStart) / 1000;
+    agentPlayback(adapter).timedOut = waited >= responseTimeout * 0.9;
     span.setAttribute("voice.audio.terminated_reason", "first_chunk_timeout");
     throw err;
   }

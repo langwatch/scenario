@@ -169,6 +169,50 @@ describe("a call with several people", () => {
     expect(result.success).toBe(true);
   });
 
+  it("takes no answer in time from such an adapter as a failed check", async () => {
+    const silent = new RoomAgent(() => [], false);
+    const { result } = await call(silent, [question, answer({ within: 0.5 })]);
+    expect(result.unmetCriteria).toHaveLength(1);
+    expect(result.reasoning).toContain("The agent stayed silent for 0.5 s.");
+
+    const slow = new RoomAgent(() => [{ after: 0.5, seconds: 0.3 }], false);
+    slow.responseTimeout = 0.2;
+    expect((await call(slow, [question, answer({ within: 1 })])).result.success).toBe(true);
+    expect(slow.responseTimeout).toBe(0.2);
+  });
+
+  it("times an answer that came in the turn that was cut into", async () => {
+    const agent = new TalkingAgent({
+      replySeconds: 1.5,
+      stopsAfter: 0.2,
+      answersAfter: 0.8,
+      quietFrames: true,
+    });
+    const { result } = await call(agent, [
+      question,
+      interrupt({ cancel: false, user: "Ben", after: 0.3, content: "Hold on" }),
+      answer({ within: 0.1 }),
+    ]);
+
+    expect(result.unmetCriteria).toEqual(['The agent answers after "Hold on"']);
+    expect(result.reasoning).toMatch(/started to speak 0\.[5-9] s after the last word/);
+  });
+
+  it("counts from the end of the sound when the adapter sends it at once", async () => {
+    const agent = new RoomAgent(() => []);
+    const sentAt: number[] = [];
+    agent.sendAudio = async () => void sentAt.push(performance.now());
+    await call(agent, [smallTalk, noAnswer({ seconds: 0.5 })]);
+    // The sound takes 1.1 seconds.
+    expect(performance.now() - sentAt[0]!).toBeGreaterThan(1600);
+  });
+
+  it("leaves out sound that starts after the time is over", async () => {
+    const agent = new RoomAgent(() => [{ after: 0.6, seconds: 0.3 }]);
+    const { result } = await call(agent, [smallTalk, noAnswer({ seconds: 0.5 })]);
+    expect(result.success).toBe(true);
+  });
+
   it("does not take a lost connection for silence", async () => {
     const agent = new RoomAgent(() => {
       setTimeout(() => agent.close(), 100);

@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { describeFeature, loadFeature } from "@amiceli/vitest-cucumber";
 import scenario, { type ScenarioResult } from "@langwatch/scenario";
-import { expect } from "vitest";
+import { expect, type TestContext } from "vitest";
 
 import { OpenLineAgent } from "./helpers/open-line-agent";
 import { RecordedCaller } from "./helpers/recorded-caller";
@@ -37,6 +37,13 @@ asked to read something out. You know only this:
 - The launch is on 14 March.
 - The agenda: at 9 the sign-up numbers, at 9:30 the landing page, at 10 the price
   list, at 10:30 the launch party, at 11 the photos, at 11:30 open questions.`;
+
+/** Whether the environment has what a live run on `model` needs. */
+function canCall(model: string): boolean {
+  const { env } = process;
+  const googleKey = env.GEMINI_API_KEY ?? env.GOOGLE_API_KEY;
+  return Boolean(env.OPENAI_API_KEY && (googleKey || !model.startsWith("gemini")));
+}
 
 async function callAgent(model: string): Promise<ScenarioResult> {
   return scenario.run({
@@ -89,23 +96,31 @@ async function callAgent(model: string): Promise<ScenarioResult> {
 describeFeature(
   feature,
   ({ ScenarioOutline }) => {
-    const { SCENARIO_LIVE_GROUP_CALL, OPENAI_API_KEY } = process.env;
-    const enabled = SCENARIO_LIVE_GROUP_CALL === "1" && OPENAI_API_KEY;
+    const enabled = process.env.SCENARIO_LIVE_GROUP_CALL === "1" && process.env.OPENAI_API_KEY;
     const Bind = enabled ? ScenarioOutline : ScenarioOutline.skip;
 
     Bind("Demo: an agent in a call with two people", ({ Given, When, Then }, { model }) => {
+      let call: Promise<ScenarioResult> | undefined;
       let result: ScenarioResult;
+      // Every step is a test of its own, so each one has to skip.
+      const skipWithoutKey = (ctx: TestContext) => {
+        if (!canCall(model)) ctx.skip("needs a GEMINI_API_KEY");
+      };
 
-      Given("a voice agent on <model> in a call with Ada and Ben", () => {});
+      Given("a voice agent on <model> in a call with Ada and Ben", skipWithoutKey);
 
-      When("they talk to each other, ask it something and cut in on it", async () => {
-        result = await callAgent(model);
+      When("they talk to each other, ask it something and cut in on it", async (ctx: TestContext) => {
+        skipWithoutKey(ctx);
+        // A failed step is tried again, which must not pay for a second call.
+        call ??= callAgent(model);
+        result = await call;
         saveDemoRecording(result.audio, `group_call_${String(model).replace(/\W/g, "_")}`, {
           downsampleHz: 8000,
         });
       });
 
-      Then("it stays silent, answers the right person and stops when it should", () => {
+      Then("it stays silent, answers the right person and stops when it should", (ctx: TestContext) => {
+        skipWithoutKey(ctx);
         expect(result.success, result.reasoning).toBe(true);
       });
     });
