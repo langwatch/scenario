@@ -17,6 +17,8 @@ export interface CallReaction {
   spoke: boolean;
   /** Seconds from the last word to the agent's first, when it is known. */
   spokeAfter?: number;
+  /** The agent ended the call, so its silence says nothing. */
+  leftCall?: boolean;
 }
 
 const NOTE_PREFIX = "[call] ";
@@ -33,7 +35,7 @@ export function isCallNote({ role, content }: ModelMessage): boolean {
 /** Compares what the agent did with what the script expects. */
 export function checkReaction({
   check: { expects, seconds },
-  reaction: { spoke, spokeAfter },
+  reaction: { spoke, spokeAfter, leftCall },
   said,
 }: {
   check: CallCheck;
@@ -45,7 +47,7 @@ export function checkReaction({
   const does = expects === "answer" ? "answers" : "stays silent";
   const inTime = spoke && (spokeAfter ?? 0) <= seconds;
   const criterion = `The agent ${does}${after}`;
-  const passed = expects === "answer" ? inTime : !spoke;
+  const passed = expects === "answer" ? inTime : !spoke && !leftCall;
   return {
     criterion,
     requirement: criterion,
@@ -54,6 +56,7 @@ export function checkReaction({
   };
 
   function describe(): string {
+    if (!spoke && leftCall) return "The agent left the call and said nothing.";
     if (!spoke) return `The agent stayed silent for ${seconds} s.`;
     if (spokeAfter === undefined) return "The agent spoke.";
     const time = Math.abs(spokeAfter).toFixed(1);

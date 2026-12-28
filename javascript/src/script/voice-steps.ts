@@ -35,7 +35,7 @@ import {
   VoiceAgentAdapter,
 } from "../voice";
 import { resolveFfmpegPath } from "../voice/ffmpeg";
-import { groupMessage, type PersonLine } from "../voice/group-call";
+import type { PersonLine } from "../voice/group-call";
 import { createAudioMessage } from "../voice/messages";
 import { sleep as sleepMs } from "../voice/utils";
 import type { VoiceExecutorState } from "../voice/voice-executor-state";
@@ -289,8 +289,10 @@ function talkOver({
 
   async function cutInSound(ex: TalkOverExecutor): Promise<ModelMessage | null> {
     if (isAudioContent(said)) {
-      const audio = await loadAudioToChunk(said);
-      return user ? groupMessage([{ user, startsAt: 0, audio }]) : createAudioMessage(audio, "user");
+      const sound = await loadAudioToChunk(said);
+      return user
+        ? ex.voicePeople([{ user, says: "", sound }])
+        : createAudioMessage(sound, "user");
     }
     const says = said as string;
     return user ? ex.voicePeople([{ user, says }]) : ex.voiceScriptedLine(says);
@@ -300,7 +302,7 @@ function talkOver({
 /** The part of the executor {@link talkOver} drives. */
 interface TalkOverExecutor {
   voiceScriptedLine(content: string): Promise<ModelMessage | null>;
-  voicePeople(lines: PersonLine[]): Promise<ModelMessage>;
+  voicePeople(lines: (PersonLine & { sound?: AudioChunk })[]): Promise<ModelMessage>;
   agentHeldOpen(): Promise<void>;
   talkOverAgent(cutIn: ModelMessage): Promise<void>;
 }

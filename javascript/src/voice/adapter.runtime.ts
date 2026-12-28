@@ -436,16 +436,21 @@ async function runVoiceTurn(
     merged = rest;
   } else if (listening) {
     resetAgentTurnTranscript(adapter);
-    await listen({
-      adapter,
-      playback,
-      listening,
-      soundSeconds: incoming?.durationSeconds ?? 0,
-      send: sendIncoming,
-      onSpeech: () => recorder.markAgentStart(),
+    await voiceSpan("voice.audio.receive", {}, async (span) => {
+      await listen({
+        adapter,
+        playback,
+        listening,
+        soundSeconds: incoming?.durationSeconds ?? 0,
+        send: sendIncoming,
+        onSpeech: () => recorder.markAgentStart(),
+      });
+      const spoke = listening.spokeAfter !== undefined;
+      span.setAttribute("voice.audio.terminated_reason", spoke ? "tail_silence" : "stayed_silent");
     });
-    merged = playback.heard();
-    if (merged.data.length === 0) return [];
+    const { data } = playback.heard();
+    if (data.length === 0) return [];
+    merged = new AudioChunk({ data, transcript: listening.transcript });
   } else {
     playback.startTurn();
     merged = await drainAgentResponse(adapter, speakingEvent, () => {

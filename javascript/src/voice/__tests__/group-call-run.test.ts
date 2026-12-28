@@ -13,11 +13,22 @@ import { PassingJudge } from "./fixtures/passing-judge";
 import { RoomAgent, StreamsAgent, type Speech } from "./fixtures/room-agent";
 import { TalkingAgent, tone } from "./fixtures/talking-agent";
 import { VoicedUser } from "./fixtures/voiced-user";
+import { userSimulatorAgent } from "../../agents/user-simulator-agent";
 import type { AgentAdapter, AgentInput, ScriptStep } from "../../domain";
 import { ScenarioExecution } from "../../execution/scenario-execution";
-import { answer, interrupt, judge, noAnswer, user, users } from "../../script";
+import {
+  answer,
+  interrupt,
+  judge,
+  message,
+  noAnswer,
+  succeed,
+  user,
+  users,
+} from "../../script";
 import { AudioChunk } from "../audio-chunk";
 import { UnsupportedCapabilityError } from "../capabilities";
+import { createAudioMessage } from "../messages";
 import { VoiceRecordingRuntime } from "../recording.runtime";
 import { sleep } from "../utils";
 
@@ -78,6 +89,8 @@ describe("a call with several people", () => {
     expect(read()).toContain("Ada [0.0 s to 0.3 s]: Hi Ben");
     expect(result.latency?.measurements).toHaveLength(1);
     expect(result.latency!.measurements[0]).toBeGreaterThan(0.3);
+    const start = result.timeline?.find(({ type }) => type === "agent_start_speaking");
+    expect(start).toMatchObject({ latency: result.latency!.measurements[0] });
   });
 
   it("does not tell the agent who speaks", async () => {
@@ -164,9 +177,9 @@ describe("a call with several people", () => {
   it("only takes silence from an agent that decides itself when to speak", async () => {
     const agent = () => new RoomAgent(() => [REPLY], false);
 
-    await expect(call(agent(), [smallTalk, noAnswer()])).rejects.toThrow(
-      UnsupportedCapabilityError,
-    );
+    const refused = call(agent(), [smallTalk, noAnswer()]);
+    await expect(refused).rejects.toThrow(UnsupportedCapabilityError);
+    await expect(refused).rejects.toThrow("RoomAgent");
     const { result } = await call(agent(), [question, answer()]);
     expect(result.success).toBe(true);
   });
@@ -262,6 +275,92 @@ describe("a call with several people", () => {
     expect(result.success).toBe(false);
   });
 
+  it("goes by the sound of a reply, not by its messages", async () => {
+    const tool = {
+      role: "tool" as const,
+      content: [
+        {
+          type: "tool-result" as const,
+          toolCallId: "1",
+          toolName: "look_up",
+          output: { type: "text" as const, value: "42" },
+        },
+      ],
+    };
+    const speaksAndLooksUp = new RoomAgent(() => [], false);
+    speaksAndLooksUp.call = async () => [createAudioMessage(tone(0.3), "assistant"), tool];
+    expect((await call(speaksAndLooksUp, [question, answer()])).result.success).toBe(true);
+
+    const empty = new RoomAgent(() => [], false);
+    empty.call = async () => createAudioMessage(tone(0), "assistant");
+    expect((await call(empty, [question, answer()])).result.success).toBe(false);
+  });
+
+  it("hears an adapter with a call() of its own", async () => {
+    const agent = new RoomAgent(() => []);
+    agent.call = async () => createAudioMessage(tone(0.3), "assistant");
+    const { result } = await call(agent, [smallTalk, noAnswer()]);
+    expect(result.unmetCriteria).toHaveLength(1);
+  });
+
+  it("does not count an agent that left the call as silent", async () => {
+    const agent = new RoomAgent(() => []);
+    agent.agentHungUp = true;
+    const { result } = await call(agent, [smallTalk, noAnswer({ seconds: 0.3 })]);
+    expect(result.reasoning).toContain("The agent left the call and said nothing.");
+  });
+
+  it("refuses to check words that the agent cannot hear", async () => {
+    const agent = () => new RoomAgent(() => []);
+    await expect(call(agent(), [smallTalk, question, answer()])).rejects.toThrow(
+      "did not hear the last user turn yet",
+    );
+    const typed = message({ role: "user", content: "Scout, are you there?" });
+    await expect(call(agent(), [typed, noAnswer()])).rejects.toThrow("has no sound");
+  });
+
+  it("passes on an error in sending that follows a missed answer", async () => {
+    const agent = new RoomAgent(() => [], false);
+    const { sendAudio } = agent;
+    agent.sendAudio = async (chunk) => {
+      if (agent.heard.length > 0) throw new Error("the socket is closed");
+      await sendAudio.call(agent, chunk);
+    };
+    const script = [question, answer({ within: 0.3 }), question, answer({ within: 0.3 })];
+    await expect(call(agent, script)).rejects.toThrow("the socket is closed");
+  });
+
+  it("keeps the words that an adapter puts on its sound", async () => {
+    const agent = new RoomAgent(() => [REPLY]);
+    const { receiveAudio } = agent;
+    agent.receiveAudio = async (timeout) => {
+      const { data } = await receiveAudio.call(agent, timeout);
+      return new AudioChunk({ data, transcript: "42 people" });
+    };
+    const { read } = await call(agent, [question, answer()]);
+    expect(read()).toContain("42 people");
+  });
+
+  it("lists a failed check when the script ends the run itself", async () => {
+    const { result } = await call(new RoomAgent(() => [REPLY]), [
+      smallTalk,
+      noAnswer({ seconds: 1 }),
+      succeed(),
+    ]);
+    expect(result.success).toBe(false);
+    expect(result.criteria?.map(({ status }) => status)).toEqual(["failed"]);
+  });
+
+  it("finds a user simulator by the name in its options", async () => {
+    const cleo = userSimulatorAgent({ name: "Cleo", voice: "openai/marin" });
+    Object.assign(cleo, { _synthesize: async () => tone(0.3) });
+    const { read } = await call(
+      [new RoomAgent(() => []), cleo],
+      [users([{ user: "Cleo", says: "Hello" }]), noAnswer({ seconds: 0.3 })],
+    );
+    expect(read()).toContain("Cleo [0.0 s to 0.3 s]: Hello");
+  });
+
   it("names the people there are when one is not in the scenario", async () => {
     const lines = users([{ user: "Cleo", says: "Hello" }]);
     await expect(call(new RoomAgent(() => []), [lines])).rejects.toThrow(
@@ -297,6 +396,8 @@ describe("the options of the steps", () => {
     expect(() => users([])).toThrow("at least one line");
     expect(() => users([{ user: "Ada", says: "Hi", after: -1 }])).toThrow(RangeError);
     expect(() => interrupt({ user: "Ben", content: "Hold on" })).toThrow("cancel: false");
+    expect(() => answer({ within: NaN })).toThrow(RangeError);
+    expect(() => noAnswer({ seconds: Infinity })).toThrow(RangeError);
   });
 
   it("let a clip take the place of a voice", async () => {
@@ -309,5 +410,10 @@ describe("the options of the steps", () => {
       interrupt({ cancel: false, user: "Ben", after: 0.2, content: clip }),
     ]);
     expect(read()).toContain("Ben [0.0 s to 0.3 s]: (a sound without words)");
+
+    const typo = interrupt({ cancel: false, user: "Bne", content: clip });
+    await expect(
+      call(new TalkingAgent({ replySeconds: 1 }), [question, typo]),
+    ).rejects.toThrow('No user simulator is named "Bne"');
   });
 });

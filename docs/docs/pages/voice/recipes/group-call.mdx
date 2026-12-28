@@ -75,7 +75,7 @@ All voices are mixed into one stream, as one microphone in a room hears them. Th
 not told who speaks, so it has to tell the voices apart by itself.
 
 Follow each `users()` step with `answer()`, `noAnswer()` or `agent()`. That is when the
-sound goes out.
+sound goes out. A second `users()` step before that is an error.
 
 ## Answer or silence
 
@@ -85,7 +85,10 @@ sound goes out.
 | `noAnswer({ seconds })` | The agent says nothing while people talk and for that many seconds after the last word. The default is 4. |
 
 Both go by the sound, not by the text, and any sound of the agent counts, also a short
-"mm-hm". The script goes on after a failed check, so one run reports all of them. Failed
+"mm-hm" while people talk. After such a sound `answer()` listens on for `within` seconds, or
+3 when you leave it out, so an answer that follows is in the same turn. Use a judge criterion
+for what the agent says. An agent that left the call fails both steps, unless it answered
+first. The script goes on after a failed check, so one run reports all of them. Failed
 checks are in `result.unmetCriteria`, and the run fails even when the judge is satisfied.
 
 The judge cannot hear a silence or an overlap, so the conversation it reads says so in

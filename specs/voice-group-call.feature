@@ -82,6 +82,18 @@ Feature: Test a voice agent in a call with several people
     When users() lets Ada ask the agent and answer({ within: 1 }) runs
     Then the run fails and says that the agent did not answer
 
+  @integration
+  Scenario: An agent that left the call is not silent
+    Given an agent that ends the call
+    When noAnswer() runs
+    Then the check is not met and says that the agent left the call
+
+  @integration
+  Scenario: Words that the agent cannot hear are an error
+    When a second user turn comes before the agent heard the first
+    Then the run fails and says which steps to put between them
+    And a user turn without sound fails the run too
+
   # Cutting in -----------------------------------------------------------------
 
   @integration
