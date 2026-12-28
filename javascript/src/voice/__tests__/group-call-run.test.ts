@@ -394,6 +394,30 @@ describe("a call with several people", () => {
     agent.agentHungUp = true;
     const { result } = await call(agent, [smallTalk, noAnswer({ seconds: 0.3 })]);
     expect(result.reasoning).toContain("The agent left the call and said nothing.");
+
+    const closed = new RoomAgent(() => []);
+    const hangUp: ScriptStep = () => {
+      closed.agentHungUp = true;
+      closed.close();
+    };
+    const script = [hangUp, smallTalk, noAnswer(), question, answer()];
+    expect((await call(closed, script)).result.unmetCriteria).toHaveLength(2);
+  });
+
+  it("can try a check again after an error in sending", async () => {
+    const agent = new RoomAgent(() => [REPLY]);
+    const { sendAudio } = agent;
+    let isBroken = true;
+    agent.sendAudio = async (chunk) => {
+      if (isBroken) throw new Error("the socket is busy");
+      await sendAudio.call(agent, chunk);
+    };
+    const tryTwice: ScriptStep = async (state, executor) => {
+      await expect(answer()(state, executor)).rejects.toThrow("the socket is busy");
+      isBroken = false;
+      await answer()(state, executor);
+    };
+    expect((await call(agent, [question, tryTwice])).result.success).toBe(true);
   });
 
   it("refuses to check words that the agent cannot hear", async () => {

@@ -1634,12 +1634,12 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           "turn, with a longer time if it has to listen longer.",
       );
     }
-    this.checkedTurn = lastSaid;
     const check = { expects, seconds: seconds ?? adapter.responseTimeout };
     const reaction = await this.reactionOf(adapter, {
       ...check,
       secondsAfterHum: seconds ?? ANSWER_AFTER_HUM_SECONDS,
     });
+    this.checkedTurn = lastSaid;
     const criterion = checkReaction({ check, reaction, said: wordsOf(lastSaid) });
     const isMet = criterion.status === "passed";
     this.checkpointResults.push({

@@ -336,7 +336,10 @@ export async function defaultVoiceCall(
   // PendingTransportError across every leaf, not a transport-specific
   // null-deref or silent hang.
   // Sound the caller heard before a hang-up still becomes a turn.
-  if (!adapter.isConnected() && !agentPlayback(adapter).hasRest) {
+  const playback = agentPlayback(adapter);
+  playback.isKnown = true;
+  playback.spokeAfter = undefined;
+  if (!adapter.isConnected() && !playback.hasRest) {
     if (adapter.agentHungUp) {
       // The AGENT ended the call on purpose (#839) — hosted agents routinely
       // invoke a hangup tool right after their farewell, which closes the
@@ -434,8 +437,6 @@ async function runVoiceTurn(
     // shared call() path.
     if (!listening) resetAgentTurnTranscript(adapter);
   };
-  playback.isKnown = true;
-  playback.spokeAfter = undefined;
   if (!listening) await sendIncoming();
   const lastWordAt = playbackNow();
 
