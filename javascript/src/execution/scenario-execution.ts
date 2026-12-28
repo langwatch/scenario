@@ -1611,16 +1611,26 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     if (!adapter || another) {
       throw new Error("answer() and noAnswer() need exactly one voice agent in the scenario");
     }
-    const unheard = this.unheardBy(adapter);
-    if (unheard.length > 1) throw new Error(UNHEARD_WORDS);
-    if (unheard.some((message) => !messageHasAudio(message))) {
+    const [unheard, more] = this.unheardBy(adapter);
+    if (more) throw new Error(UNHEARD_WORDS);
+    if (unheard && !extractAudio(unheard)?.data.length) {
       throw new Error(
         "The last user turn has no sound, so a voice agent cannot hear it. " +
           "Give the user simulator a `voice`.",
       );
     }
+    if (unheard && unheard !== this.pendingMessages.get(this.agents.indexOf(adapter))?.at(-1)) {
+      throw new Error(
+        "A voice agent gets only the last message, and here that is not what people said. " +
+          "Put answer() or noAnswer() right after the user turn.",
+      );
+    }
     const lastSaid = this.state.messages.findLast(({ role }) => role === "user");
-    const check = { expects, seconds: seconds ?? adapter.responseTimeout };
+    const check = {
+      expects,
+      seconds: seconds ?? adapter.responseTimeout,
+      hasLimit: seconds !== undefined,
+    };
     const reaction = await this.reactionOf(adapter, {
       ...check,
       secondsAfterHum: seconds ?? ANSWER_AFTER_HUM_SECONDS,
@@ -1643,7 +1653,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     const addedSpeech = () =>
       this.state.messages
         .slice(before)
-        .some((message) => message.role === "assistant" && !!extractAudio(message)?.data.length);
+        .some((message) => {
+          const sound = message.role === "assistant" && extractAudio(message);
+          return sound && playback.hasTalk(sound);
+        });
     const { cutInAnswer } = this;
     this.cutInAnswer = undefined;
     // The answer to a cut-in can be part of the turn that was cut into.

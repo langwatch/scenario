@@ -6,7 +6,12 @@
  * people until it has been quiet for long enough.
  */
 import type { VoiceAgentAdapter } from "./adapter";
-import { type AgentPlayback, leadingSilence, playbackNow } from "./agent-playback";
+import {
+  type AgentPlayback,
+  ANSWER_PAUSE_SECONDS,
+  leadingSilence,
+  playbackNow,
+} from "./agent-playback";
 import type { AudioChunk } from "./audio-chunk";
 import { sleep } from "./utils";
 
@@ -46,7 +51,8 @@ export async function listen({
   /** Length of the people's sound, 0 when all of it was heard already. */
   soundSeconds: number;
   send: () => Promise<void>;
-  onSpeech: () => void;
+  /** The agent's first sound starts `inSeconds` from now. */
+  onSpeech: (inSeconds: number) => void;
 }): Promise<void> {
   const startedAt = playbackNow();
   // Without a new sound, the last word was a cut-in on the turn before.
@@ -54,6 +60,8 @@ export async function listen({
   playback.startTurn();
   let failure: { error: unknown } | undefined;
   let spokeFrom: number | undefined;
+  /** Start of the talk since the agent's last pause. */
+  let talkFrom = 0;
   let spokeUntil = 0;
   const words: string[] = [];
   const sending = send().then(
@@ -67,8 +75,10 @@ export async function listen({
     if (failure) return 0;
     if (lastWordAt === undefined) return Infinity;
     if (spokeFrom === undefined) return lastWordAt + listening.seconds;
-    if (spokeUntil > lastWordAt) return spokeUntil + adapter.responseTailSilence;
-    return lastWordAt + listening.secondsAfterHum;
+    const talkEnds = spokeUntil + adapter.responseTailSilence;
+    // What began while people talked can be an "mm-hm" before the answer.
+    if (talkFrom >= lastWordAt) return talkEnds;
+    return Math.max(talkEnds, lastWordAt + listening.secondsAfterHum);
   };
   const isOver = (): boolean => {
     const now = playbackNow();
@@ -83,10 +93,11 @@ export async function listen({
       if (!chunk) continue;
       const isTalk = playback.isTalk(chunk);
       if (isTalk && spokeFrom === undefined) {
-        const from = playbackNow() + leadingSilence(chunk, adapter.speechRms);
+        const silence = leadingSilence(chunk, adapter.speechRms);
+        const from = playbackNow() + silence;
         if (from > endsAt()) break;
         spokeFrom = from;
-        onSpeech();
+        onSpeech(silence);
       }
       // Quiet frames are kept only as pauses between words.
       const isPause =
@@ -94,7 +105,9 @@ export async function listen({
       if (!isTalk && !isPause) continue;
       const start = playback.push(chunk);
       if (chunk.transcript) words.push(chunk.transcript);
-      if (isTalk) spokeUntil = start + chunk.durationSeconds;
+      if (!isTalk) continue;
+      if (start - spokeUntil >= ANSWER_PAUSE_SECONDS) talkFrom = start;
+      spokeUntil = start + chunk.durationSeconds;
     } while (!isOver());
   } finally {
     await sending;

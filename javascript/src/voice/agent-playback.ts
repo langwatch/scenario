@@ -24,7 +24,7 @@ const BYTES_PER_SECOND = PCM16_SAMPLE_RATE * PCM16_SAMPLE_WIDTH_BYTES;
 const FRAME_BYTES = FRAME_SECONDS * BYTES_PER_SECOND;
 
 /** Shortest pause that can lie between a reply and the answer to a cut-in. */
-const ANSWER_PAUSE_SECONDS = 0.4;
+export const ANSWER_PAUSE_SECONDS = 0.4;
 /** Sound this long after the caller finished is more than a slow stop. */
 const SLOW_STOP_SECONDS = 0.3;
 /** An agent still talking this long after a cut-in ended did not stop for it. */
@@ -97,6 +97,14 @@ export class AgentPlayback {
   /** Whether the agent talks in `chunk`, and does not just send line noise. */
   isTalk(chunk: AudioChunk): boolean {
     return isAudible(chunk.data, this.speechRms);
+  }
+
+  /** Whether the agent talks somewhere in `sound`, also when most of it is quiet. */
+  hasTalk({ data }: AudioChunk): boolean {
+    for (let at = 0; at < data.length; at += FRAME_BYTES) {
+      if (isAudible(data.subarray(at, at + FRAME_BYTES), this.speechRms)) return true;
+    }
+    return false;
   }
 
   /** Queue a sound. Returns when it starts to play. */

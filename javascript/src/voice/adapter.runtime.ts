@@ -25,7 +25,12 @@ import { context } from "@opentelemetry/api";
 import type { Span } from "@opentelemetry/api";
 import type { VoiceAgentAdapter } from "./adapter";
 import { PendingTransportError } from "./adapters/pending-transport-error";
-import { type AgentPlayback, agentPlayback, forgetAgentPlayback } from "./agent-playback";
+import {
+  type AgentPlayback,
+  agentPlayback,
+  forgetAgentPlayback,
+  playbackNow,
+} from "./agent-playback";
 import { AudioChunk, silentChunk } from "./audio-chunk";
 import { type PersonVoice, sendUserSound, voicesOf } from "./group-call";
 import { listen } from "./listen";
@@ -393,6 +398,8 @@ async function runVoiceTurn(
   const { listening } = playback;
   const sendIncoming = async (): Promise<void> => {
     if (!incoming) return;
+    // An adapter can take the sound sooner than it plays for the agent.
+    const soundEnd = listening && playbackNow() + incoming.durationSeconds;
     // #747 — BEFORE committing this user turn, reconcile any audio still queued
     // from the PRIOR agent turn. At this instant (the user is replying; the
     // hosted agent has not begun its next reply) queued agent audio can only be
@@ -412,7 +419,7 @@ async function runVoiceTurn(
       },
     );
     feedVad(adapter, incoming);
-    recorder.recordUser(incoming, voices);
+    recorder.recordUser(incoming, voices, soundEnd && soundEnd - playbackNow());
     // This agent turn REPLIES to a user turn → turn-scope the transcript the
     // back-fill below reads: null any value the adapter still holds from a PRIOR
     // turn, so attachAgentTurnTranscript picks up only what THIS reply produces
@@ -443,7 +450,7 @@ async function runVoiceTurn(
         listening,
         soundSeconds: incoming?.durationSeconds ?? 0,
         send: sendIncoming,
-        onSpeech: () => recorder.markAgentStart(),
+        onSpeech: (inSeconds) => recorder.markAgentStart(inSeconds),
       });
       const spoke = listening.spokeAfter !== undefined;
       span.setAttribute("voice.audio.terminated_reason", spoke ? "tail_silence" : "stayed_silent");
@@ -942,17 +949,18 @@ export class AdapterRecorder {
   private agentStartWall: number | null = null;
   constructor(private readonly state: VoiceExecutorState | null) {}
 
-  recordUser(chunk: AudioChunk, voices?: PersonVoice[]): void {
+  /** @param endsIn Seconds until the sound has played, when it was sent sooner. */
+  recordUser(chunk: AudioChunk, voices?: PersonVoice[], endsIn = 0): void {
     if (!this.state || chunk.data.length === 0) return;
     // Wall-clock end of the user turn — kept for the latency measurement, NOT
     // for the segment timestamps (those are byte-accurate, see below).
-    this.userEndWall = nowOffset(this.state);
+    this.userEndWall = nowOffset(this.state) + Math.max(0, endsIn);
     writeUserSegment(this.state, chunk, voices);
   }
 
-  markAgentStart(): void {
+  markAgentStart(inSeconds = 0): void {
     if (!this.state) return;
-    this.agentStartWall = nowOffset(this.state);
+    this.agentStartWall = nowOffset(this.state) + inSeconds;
   }
 
   recordAgent(chunk: AudioChunk): void {

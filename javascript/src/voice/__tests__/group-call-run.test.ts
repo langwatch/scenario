@@ -152,6 +152,27 @@ describe("a call with several people", () => {
     expect(turn.endTime - turn.startTime).toBeCloseTo(0.6, 1);
   });
 
+  it("waits for the answer when the hum outlasts the last word", async () => {
+    const hum = { after: 0.25, seconds: 0.1, duringTalk: true };
+    const agent = new RoomAgent(() => [hum, { after: 0.9, seconds: 0.5 }]);
+    const { result } = await call(agent, [question, answer({ within: 1.5 })]);
+
+    const turn = result.audio!.segments.find(({ speaker }) => speaker === "agent")!;
+    expect(turn.endTime - turn.startTime).toBeCloseTo(0.6, 1);
+  });
+
+  it("times the answer from the end of a sound that is sent at once", async () => {
+    const agent = new RoomAgent(() => [REPLY]);
+    const { sendAudio } = agent;
+    agent.sendAudio = async (chunk) => void sendAudio.call(agent, chunk);
+    const { result, read } = await call(agent, [question, answer({ within: 1 })]);
+
+    const [latency] = result.latency!.measurements;
+    expect(latency).toBeGreaterThan(0.3);
+    expect(latency).toBeLessThan(0.65);
+    expect(read()).toContain(`started to speak ${latency!.toFixed(1)} s after`);
+  });
+
   it("fails when the agent does not answer in time", async () => {
     const late = new RoomAgent(() => [{ after: 1.5, seconds: 0.3 }]);
     const { result } = await call(late, [question, answer({ within: 0.8 })]);
@@ -301,6 +322,14 @@ describe("a call with several people", () => {
     agent.call = async () => createAudioMessage(tone(0.3), "assistant");
     const { result } = await call(agent, [smallTalk, noAnswer()]);
     expect(result.unmetCriteria).toHaveLength(1);
+
+    expect((await call(agent, [question, answer()])).result.success).toBe(true);
+    const timed = await call(agent, [question, answer({ within: 5 })]);
+    expect(timed.result.reasoning).toContain("its adapter does not tell when");
+
+    agent.call = async () =>
+      createAudioMessage(new AudioChunk({ data: new Uint8Array(14_400) }), "assistant");
+    expect((await call(agent, [smallTalk, noAnswer()])).result.success).toBe(true);
   });
 
   it("does not count an agent that left the call as silent", async () => {
@@ -317,6 +346,12 @@ describe("a call with several people", () => {
     );
     const typed = message({ role: "user", content: "Scout, are you there?" });
     await expect(call(agent(), [typed, noAnswer()])).rejects.toThrow("has no sound");
+    const empty = message(createAudioMessage(tone(0), "user"));
+    await expect(call(agent(), [empty, noAnswer()])).rejects.toThrow("has no sound");
+    const context = message({ role: "system", content: "It is Monday." });
+    await expect(call(agent(), [question, context, noAnswer()])).rejects.toThrow(
+      "right after the user turn",
+    );
   });
 
   it("passes on an error in sending that follows a missed answer", async () => {

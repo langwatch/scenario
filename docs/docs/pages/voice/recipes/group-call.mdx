@@ -85,11 +85,16 @@ sound goes out. A second `users()` step before that is an error.
 | `noAnswer({ seconds })` | The agent says nothing while people talk and for that many seconds after the last word. The default is 4. |
 
 Both go by the sound, not by the text, and any sound of the agent counts, also a short
-"mm-hm" while people talk. After such a sound `answer()` listens on for `within` seconds, or
-3 when you leave it out, so an answer that follows is in the same turn. Use a judge criterion
-for what the agent says. An agent that left the call fails both steps, unless it answered
-first. The script goes on after a failed check, so one run reports all of them. Failed
-checks are in `result.unmetCriteria`, and the run fails even when the judge is satisfied.
+"mm-hm" that starts while people talk. After such a sound `answer()` listens on for `within`
+seconds, or 3 when you leave it out, so an answer that follows is in the same turn. Use a
+judge criterion for what the agent says.
+
+An agent that left the call fails both steps, unless it answered first. An adapter that
+replaces `call()` does not tell when the agent spoke, so `answer({ within })` fails on it.
+Use `answer()` without `within` there.
+
+The script goes on after a failed check, so one run reports all of them. Failed checks are in
+`result.unmetCriteria`, and the run fails even when the judge is satisfied.
 
 The judge cannot hear a silence or an overlap, so the conversation it reads says so in
 words:
