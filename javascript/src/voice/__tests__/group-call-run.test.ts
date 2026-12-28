@@ -16,8 +16,10 @@ import { VoicedUser } from "./fixtures/voiced-user";
 import type { AgentAdapter, AgentInput, ScriptStep } from "../../domain";
 import { ScenarioExecution } from "../../execution/scenario-execution";
 import { answer, interrupt, judge, noAnswer, user, users } from "../../script";
+import { AudioChunk } from "../audio-chunk";
 import { UnsupportedCapabilityError } from "../capabilities";
 import { VoiceRecordingRuntime } from "../recording.runtime";
+import { sleep } from "../utils";
 
 class Person extends VoicedUser {
   constructor(override name: string) {
@@ -219,6 +221,45 @@ describe("a call with several people", () => {
       return [];
     });
     await expect(call(agent, [smallTalk, noAnswer()])).rejects.toThrow("the socket is closed");
+  });
+
+  it("fails on a connection lost after the agent spoke", async () => {
+    const agent = new RoomAgent(() => [{ after: 0.1, seconds: 0.2 }]);
+    const { receiveAudio } = agent;
+    // Some adapters answer with empty sound once their line is gone.
+    agent.receiveAudio = async (timeout) => {
+      const chunk = await receiveAudio.call(agent, timeout).catch(() => tone(0));
+      if (chunk.data.length > 0) agent.close();
+      return chunk;
+    };
+    await expect(call(agent, [question, answer()])).rejects.toThrow(
+      "The connection to the agent closed",
+    );
+  });
+
+  it("does not take line noise before a word for the word", async () => {
+    const agent = new RoomAgent(() => []);
+    Object.assign(agent, { speechRms: 800 });
+    const { sendAudio } = agent;
+    const noise = tone(0.4).data.slice();
+    const samples = new Int16Array(noise.buffer);
+    samples.forEach((sample, i) => (samples[i] = sample / 10));
+    const word = Buffer.concat([noise, tone(0.3).data]);
+    let sent = false;
+    agent.sendAudio = async (chunk) => {
+      await sendAudio.call(agent, chunk);
+      sent = true;
+    };
+    agent.receiveAudio = async (timeout) => {
+      if (sent) {
+        sent = false;
+        return new AudioChunk({ data: new Uint8Array(word) });
+      }
+      await sleep(timeout * 1000);
+      throw new Error("receiveAudio timed out");
+    };
+    const { result } = await call(agent, [question, answer({ within: 0.3 })]);
+    expect(result.success).toBe(false);
   });
 
   it("names the people there are when one is not in the scenario", async () => {
