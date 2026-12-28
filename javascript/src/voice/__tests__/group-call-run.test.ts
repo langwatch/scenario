@@ -7,6 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 
 import { PassingJudge } from "./fixtures/passing-judge";
@@ -309,27 +310,83 @@ describe("a call with several people", () => {
       ],
     };
     const speaksAndLooksUp = new RoomAgent(() => [], false);
-    speaksAndLooksUp.call = async () => [createAudioMessage(tone(0.3), "assistant"), tool];
+    const reply = speaksAndLooksUp.call.bind(speaksAndLooksUp);
+    speaksAndLooksUp.receiveAudio = async () => tone(0.3);
+    speaksAndLooksUp.call = async (input) => [(await reply(input)) as ModelMessage, tool];
     expect((await call(speaksAndLooksUp, [question, answer()])).result.success).toBe(true);
 
     const empty = new RoomAgent(() => [], false);
-    empty.call = async () => createAudioMessage(tone(0), "assistant");
+    empty.receiveAudio = async () => tone(0);
     expect((await call(empty, [question, answer()])).result.success).toBe(false);
   });
 
-  it("hears an adapter with a call() of its own", async () => {
+  it.each([true, false])(
+    "refuses an adapter that replaces call(), hearsWhileTalking: %s",
+    async (hearsWhileTalking) => {
+      const agent = new RoomAgent(() => [], hearsWhileTalking);
+      agent.call = async () => createAudioMessage(tone(0.3), "assistant");
+      await expect(call(agent, [question, answer()])).rejects.toThrow("RoomAgent replaces call()");
+    },
+  );
+
+  it.each([true, false])(
+    "times a reply from its first word, not from the quiet before it, hearsWhileTalking: %s",
+    async (hearsWhileTalking) => {
+      const agent = new RoomAgent(() => [], hearsWhileTalking);
+      const quiet = new Uint8Array(0.4 * 48_000);
+      const reply = new AudioChunk({
+        data: Buffer.concat([quiet, tone(0.1).data, quiet, quiet, quiet]),
+      });
+      const { receiveAudio } = agent;
+      const replies = [reply];
+      agent.receiveAudio = async (timeout) => replies.shift() ?? receiveAudio.call(agent, timeout);
+      const script = hearsWhileTalking
+        ? [answer({ within: 0.2 }), smallTalk, noAnswer({ seconds: 0.3 })]
+        : [question, answer({ within: 0.2 })];
+      const { result } = await call(agent, script);
+      expect(result.success).toBe(false);
+      expect(result.unmetCriteria).toHaveLength(1);
+    },
+  );
+
+  it("hears a word in a sound that is mostly quiet", async () => {
     const agent = new RoomAgent(() => []);
-    agent.call = async () => createAudioMessage(tone(0.3), "assistant");
-    const { result } = await call(agent, [smallTalk, noAnswer()]);
-    expect(result.unmetCriteria).toHaveLength(1);
+    Object.assign(agent, { speechRms: 800 });
+    const data = Buffer.concat([tone(0.1).data, new Uint8Array(1.3 * 48_000)]);
+    const { receiveAudio } = agent;
+    const replies = [new AudioChunk({ data })];
+    agent.receiveAudio = async (timeout) => replies.shift() ?? receiveAudio.call(agent, timeout);
+    const { result } = await call(agent, [smallTalk, noAnswer({ seconds: 0.5 })]);
+    expect(result.success).toBe(false);
+  });
 
-    expect((await call(agent, [question, answer()])).result.success).toBe(true);
-    const timed = await call(agent, [question, answer({ within: 5 })]);
-    expect(timed.result.reasoning).toContain("its adapter does not tell when");
+  it("passes on an error in receiving, also when it comes late", async () => {
+    const agent = new RoomAgent(() => []);
+    agent.receiveAudio = async () => {
+      await sleep(160);
+      throw new Error("audio decode failed");
+    };
+    await expect(call(agent, [smallTalk, noAnswer()])).rejects.toThrow("audio decode failed");
+  });
 
-    agent.call = async () =>
-      createAudioMessage(new AudioChunk({ data: new Uint8Array(14_400) }), "assistant");
-    expect((await call(agent, [smallTalk, noAnswer()])).result.success).toBe(true);
+  it("refuses a second check of the same words", async () => {
+    const script = [smallTalk, noAnswer({ seconds: 0.3 }), noAnswer({ seconds: 0.3 })];
+    await expect(call(new RoomAgent(() => []), script)).rejects.toThrow("Nothing was said since");
+  });
+
+  it("puts the events of people who overlap in order", async () => {
+    const overlap = users([
+      { user: "Ada", says: "Hi" },
+      { user: "Ben", says: "Hello", after: 0.1 },
+    ]);
+    const { result } = await call(new RoomAgent(() => []), [overlap, noAnswer({ seconds: 0.3 })]);
+    const events = result.timeline!.map(({ type, metadata }) => [type, metadata?.user]);
+    expect(events).toEqual([
+      ["user_start_speaking", "Ada"],
+      ["user_start_speaking", "Ben"],
+      ["user_stop_speaking", "Ada"],
+      ["user_stop_speaking", "Ben"],
+    ]);
   });
 
   it("does not count an agent that left the call as silent", async () => {

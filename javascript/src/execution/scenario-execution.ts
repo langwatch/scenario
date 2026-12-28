@@ -389,6 +389,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * message, the next {@link agent} step has nothing to wait for.
    */
   private cutInAnswer?: ModelMessage;
+  /** The user turn that answer() or noAnswer() checked last. */
+  private checkedTurn?: ModelMessage;
 
   /**
    * Snapshot of voice adapters for the in-flight execution. Captured at
@@ -1626,11 +1628,14 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       );
     }
     const lastSaid = this.state.messages.findLast(({ role }) => role === "user");
-    const check = {
-      expects,
-      seconds: seconds ?? adapter.responseTimeout,
-      hasLimit: seconds !== undefined,
-    };
+    if (lastSaid && lastSaid === this.checkedTurn) {
+      throw new Error(
+        "Nothing was said since the last answer() or noAnswer(). Use one step for each user " +
+          "turn, with a longer time if it has to listen longer.",
+      );
+    }
+    this.checkedTurn = lastSaid;
+    const check = { expects, seconds: seconds ?? adapter.responseTimeout };
     const reaction = await this.reactionOf(adapter, {
       ...check,
       secondsAfterHum: seconds ?? ANSWER_AFTER_HUM_SECONDS,
@@ -1649,14 +1654,6 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     adapter: VoiceAgentAdapter,
     { expects, seconds, secondsAfterHum }: CallCheck & Pick<Listening, "secondsAfterHum">,
   ): Promise<CallReaction> {
-    const { length: before } = this.state.messages;
-    const addedSpeech = () =>
-      this.state.messages
-        .slice(before)
-        .some((message) => {
-          const sound = message.role === "assistant" && extractAudio(message);
-          return sound && playback.hasTalk(sound);
-        });
     const { cutInAnswer } = this;
     this.cutInAnswer = undefined;
     // The answer to a cut-in can be part of the turn that was cut into.
@@ -1664,20 +1661,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     if (cutInAnswer && cutInAnswer === this.state.messages.at(-1)) {
       return { spoke: true, spokeAfter: playback.restAfter };
     }
-    if (adapter.hearsWhileTalking) {
-      const listening: Listening = { seconds, secondsAfterHum };
-      playback.listening = listening;
-      try {
-        await this.scriptCallAgent(AgentRole.AGENT);
-      } finally {
-        playback.listening = undefined;
-      }
-      const { spokeAfter } = listening;
-      // An adapter with a `call()` of its own does not note the time.
-      const spoke = spokeAfter !== undefined || addedSpeech();
-      return { spoke, spokeAfter, leftCall: adapter.agentHungUp };
-    }
-    if (expects === "silence") {
+    if (expects === "silence" && !adapter.hearsWhileTalking) {
       throw new UnsupportedCapabilityError(
         adapter.constructor.name,
         "hears_while_talking",
@@ -1685,10 +1669,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           "adapter asks for a reply after each turn.",
       );
     }
-    const timesBefore = this.voiceLatency?.measurements.length ?? 0;
     const { responseTimeout } = adapter;
-    adapter.responseTimeout = seconds;
-    playback.timedOut = false;
+    playback.isKnown = playback.timedOut = false;
+    if (adapter.hearsWhileTalking) playback.listening = { seconds, secondsAfterHum };
+    else adapter.responseTimeout = seconds;
     try {
       await this.scriptCallAgent(AgentRole.AGENT);
     } catch (error) {
@@ -1696,13 +1680,17 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       this.clearAdapterPendingMessages(adapter);
       return { spoke: false, leftCall: adapter.agentHungUp };
     } finally {
+      playback.listening = undefined;
       adapter.responseTimeout = responseTimeout;
     }
-    return {
-      spoke: addedSpeech(),
-      spokeAfter: this.voiceLatency?.measurements[timesBefore],
-      leftCall: adapter.agentHungUp,
-    };
+    if (!playback.isKnown) {
+      throw new Error(
+        `${adapter.constructor.name} replaces call(), so answer() and noAnswer() cannot tell ` +
+          "when it speaks. Let it use the call() of VoiceAgentAdapter.",
+      );
+    }
+    const { spokeAfter } = playback;
+    return { spoke: spokeAfter !== undefined, spokeAfter, leftCall: adapter.agentHungUp };
   }
 
   /**
@@ -2623,7 +2611,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           adapter.callerSoundPlayed !== undefined ||
           playbackNow() - sendStart > chunk.durationSeconds / 2;
         if (sentAtSpeakingPace) {
-          playback.cutIn = cutInFrom(cutInAt + leadingSilence(chunk));
+          playback.cutIn = cutInFrom(cutInAt + (leadingSilence(chunk) ?? 0));
         }
         if (audioSent) {
           // The audio went out of band (hand-delivered), so drop it from this

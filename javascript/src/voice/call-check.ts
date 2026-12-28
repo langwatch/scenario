@@ -10,8 +10,6 @@ export interface CallCheck {
   expects: "answer" | "silence";
   /** Longest wait for the agent's first sound. */
   seconds: number;
-  /** Set when the script gave that time, so it has to be known. */
-  hasLimit?: boolean;
 }
 
 /** What the agent did. */
@@ -36,7 +34,7 @@ export function isCallNote({ role, content }: ModelMessage): boolean {
 
 /** Compares what the agent did with what the script expects. */
 export function checkReaction({
-  check: { expects, seconds, hasLimit },
+  check: { expects, seconds },
   reaction: { spoke, spokeAfter, leftCall },
   said,
 }: {
@@ -47,8 +45,7 @@ export function checkReaction({
 }): CriterionResult {
   const after = said ? ` after "${said}"` : "";
   const does = expects === "answer" ? "answers" : "stays silent";
-  const isTimeMissing = spoke && spokeAfter === undefined && !!hasLimit;
-  const inTime = spoke && !isTimeMissing && (spokeAfter ?? 0) <= seconds;
+  const inTime = spoke && (spokeAfter ?? 0) <= seconds;
   const criterion = `The agent ${does}${after}`;
   const passed = expects === "answer" ? inTime : !spoke && !leftCall;
   return {
@@ -61,9 +58,6 @@ export function checkReaction({
   function describe(): string {
     if (!spoke && leftCall) return "The agent left the call and said nothing.";
     if (!spoke) return `The agent stayed silent for ${seconds} s.`;
-    if (expects === "answer" && isTimeMissing) {
-      return "The agent spoke, but its adapter does not tell when, so `within` cannot be checked.";
-    }
     if (spokeAfter === undefined) return "The agent spoke.";
     const time = Math.abs(spokeAfter).toFixed(1);
     return spokeAfter < 0

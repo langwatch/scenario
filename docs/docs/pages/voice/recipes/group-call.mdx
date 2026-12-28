@@ -89,9 +89,8 @@ Both go by the sound, not by the text, and any sound of the agent counts, also a
 seconds, or 3 when you leave it out, so an answer that follows is in the same turn. Use a
 judge criterion for what the agent says.
 
-An agent that left the call fails both steps, unless it answered first. An adapter that
-replaces `call()` does not tell when the agent spoke, so `answer({ within })` fails on it.
-Use `answer()` without `within` there.
+An agent that left the call fails both steps, unless it answered first. Use one step
+for each user turn. A second check of the same words is an error.
 
 The script goes on after a failed check, so one run reports all of them. Failed checks are in
 `result.unmetCriteria`, and the run fails even when the judge is satisfied.
@@ -127,7 +126,7 @@ voices make a harder test.
 | Adapter | `users()`, `answer()` | `noAnswer()`, `interrupt({ cancel: false, user })` |
 |---|---|---|
 | ElevenLabs, Pipecat, Twilio | Yes | Yes |
-| Your own `VoiceAgentAdapter` | Yes | Yes |
+| Your own `VoiceAgentAdapter` | Yes, unless it replaces `call()` | Yes, unless it replaces `call()` |
 | OpenAI Realtime, Gemini Live, composable | Yes | No, they throw `UnsupportedCapabilityError`. Scenario asks for a reply after each turn on these adapters, so the agent cannot stay silent. |
 
 When your agent gets a stream per person, as in many meeting platforms, add

@@ -70,6 +70,12 @@ export class AgentPlayback {
   /** True when no sound came within `responseTimeout`. */
   timedOut = false;
 
+  /** Set by a turn of the default `call()`, which is the one that can tell. */
+  isKnown = false;
+
+  /** Seconds from the last word to the agent's first in this turn, if it spoke. */
+  spokeAfter?: number;
+
   /** Seconds from the end of the cut-in to the sound that {@link takeRest} gives. */
   restAfter?: number;
 
@@ -99,12 +105,10 @@ export class AgentPlayback {
     return isAudible(chunk.data, this.speechRms);
   }
 
-  /** Whether the agent talks somewhere in `sound`, also when most of it is quiet. */
-  hasTalk({ data }: AudioChunk): boolean {
-    for (let at = 0; at < data.length; at += FRAME_BYTES) {
-      if (isAudible(data.subarray(at, at + FRAME_BYTES), this.speechRms)) return true;
-    }
-    return false;
+  /** When the agent's first word played in this turn. */
+  get talkStart(): number | undefined {
+    for (const { start } of this.audibleFrames()) return start;
+    return undefined;
   }
 
   /** Queue a sound. Returns when it starts to play. */
@@ -263,13 +267,16 @@ function joined(pieces: PlayedPiece[]): AudioChunk {
 }
 
 /** Seconds of silence before the first sound in `chunk`. */
-export function leadingSilence(chunk: AudioChunk, threshold = AUDIBLE_RMS): number {
+export function leadingSilence(
+  chunk: AudioChunk,
+  threshold = AUDIBLE_RMS,
+): number | undefined {
   for (let at = 0; at < chunk.data.length; at += FRAME_BYTES) {
     if (isAudible(chunk.data.subarray(at, at + FRAME_BYTES), threshold)) {
       return at / BYTES_PER_SECOND;
     }
   }
-  return 0;
+  return undefined;
 }
 
 function isAudible(frame: Uint8Array, threshold = AUDIBLE_RMS): boolean {

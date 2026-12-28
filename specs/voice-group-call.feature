@@ -93,6 +93,13 @@ Feature: Test a voice agent in a call with several people
     When a second user turn comes before the agent heard the first
     Then the run fails and says which steps to put between them
     And a user turn without sound fails the run too
+    And so does a second check of words that were checked already
+
+  @integration
+  Scenario: An adapter that replaces call() cannot be checked
+    Given an adapter with a call() that does not use the one of VoiceAgentAdapter
+    When answer() runs
+    Then the run fails and names the adapter
 
   # Cutting in -----------------------------------------------------------------
 

@@ -434,7 +434,10 @@ async function runVoiceTurn(
     // shared call() path.
     if (!listening) resetAgentTurnTranscript(adapter);
   };
+  playback.isKnown = true;
+  playback.spokeAfter = undefined;
   if (!listening) await sendIncoming();
+  const lastWordAt = playbackNow();
 
   if (incoming) playback.textUnsure = false;
   const rest = playback.takeRest();
@@ -452,7 +455,7 @@ async function runVoiceTurn(
         send: sendIncoming,
         onSpeech: (inSeconds) => recorder.markAgentStart(inSeconds),
       });
-      const spoke = listening.spokeAfter !== undefined;
+      const spoke = playback.spokeAfter !== undefined;
       span.setAttribute("voice.audio.terminated_reason", spoke ? "tail_silence" : "stayed_silent");
     });
     const { data } = playback.heard();
@@ -463,6 +466,8 @@ async function runVoiceTurn(
     merged = await drainAgentResponse(adapter, speakingEvent, () => {
       recorder.markAgentStart();
     });
+    const { talkStart } = playback;
+    playback.spokeAfter = talkStart && talkStart - lastWordAt;
     if (playback.holdTurnOpen) {
       merged = playback.splitAtCutIn(adapter.responseTailSilence) ?? merged;
     }
@@ -1005,16 +1010,16 @@ export function writeUserSegment(
   fireAudioChunk(state, chunk);
   const { start, end } = layNextSegment(state, "user", chunk);
   if (voices) {
-    for (const { user, startsAt, audio } of voices) {
+    const events = voices.flatMap(({ user, startsAt, audio }): VoiceEvent[] => {
       const time = start + startsAt;
+      const stop = time + audio.durationSeconds;
       const metadata = { user };
-      appendEvent(state, { time, type: "user_start_speaking", metadata });
-      appendEvent(state, {
-        time: time + audio.durationSeconds,
-        type: "user_stop_speaking",
-        metadata,
-      });
-    }
+      return [
+        { time, type: "user_start_speaking", metadata },
+        { time: stop, type: "user_stop_speaking", metadata },
+      ];
+    });
+    events.sort((a, b) => a.time - b.time).forEach((event) => appendEvent(state, event));
     return;
   }
   appendEvent(state, { time: start, type: "user_start_speaking" });

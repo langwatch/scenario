@@ -17,6 +17,8 @@ import { sleep } from "./utils";
 
 const POLL_SECONDS = 0.25;
 const MIN_POLL_SECONDS = 0.02;
+/** A timer can fire this much before its time. */
+const CLOCK_SLACK_SECONDS = 0.005;
 /** Longest an agent is heard for, so one that never stops cannot hang a run. */
 const MAX_SECONDS = 60;
 
@@ -26,8 +28,6 @@ export interface Listening {
   seconds: number;
   /** The same, when it already made a sound while people talked. */
   secondsAfterHum: number;
-  /** Seconds from the last word to the agent's first, negative if it was sooner. */
-  spokeAfter?: number;
   /** The words that the adapter put on its sound. */
   transcript?: string;
 }
@@ -91,9 +91,9 @@ export async function listen({
       const left = Math.max(MIN_POLL_SECONDS, endsAt() - playbackNow());
       const chunk = await nextSound(adapter, Math.min(POLL_SECONDS, left));
       if (!chunk) continue;
-      const isTalk = playback.isTalk(chunk);
+      const silence = leadingSilence(chunk, adapter.speechRms);
+      const isTalk = silence !== undefined;
       if (isTalk && spokeFrom === undefined) {
-        const silence = leadingSilence(chunk, adapter.speechRms);
         const from = playbackNow() + silence;
         if (from > endsAt()) break;
         spokeFrom = from;
@@ -117,7 +117,7 @@ export async function listen({
     throw new Error("The connection to the agent closed while the call was going on");
   }
   listening.transcript = words.join(" ") || undefined;
-  if (spokeFrom !== undefined) listening.spokeAfter = spokeFrom - (lastWordAt ?? startedAt);
+  if (spokeFrom !== undefined) playback.spokeAfter = spokeFrom - (lastWordAt ?? startedAt);
 }
 
 /** The next sound, or `undefined` when there was none for a moment. */
@@ -130,9 +130,9 @@ async function nextSound(
     const chunk = await adapter.receiveAudio(seconds);
     if (chunk.data.length > 0) return chunk;
   } catch (error) {
-    // Adapters throw when no sound came in time. One that throws sooner has a
-    // real error, unless the agent hung up on purpose.
-    const cameTooSoon = playbackNow() - askedAt < seconds / 2;
+    // Adapters throw when no sound came in time, each with an error of its own.
+    // One that throws sooner has a real error, unless the agent hung up.
+    const cameTooSoon = playbackNow() - askedAt < seconds - CLOCK_SLACK_SECONDS;
     if (cameTooSoon && !adapter.agentHungUp) throw error;
   }
   await sleep(Math.max(0, seconds - (playbackNow() - askedAt)) * 1000);
