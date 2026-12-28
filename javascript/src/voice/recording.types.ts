@@ -122,7 +122,8 @@ export interface LatencyMetrics {
   timeToFirstByte?: number;
   /**
    * The shortest `timeToSilence` of the cut-ins that stopped the agent.
-   * Undefined when none did.
+   * Undefined when none did. Cut-ins with `keptTalking` are left out, and an
+   * agent that stops and answers at once counts as one that kept talking.
    */
   interruptResponseTime?: number;
   /** Mean of `measurements`; undefined when no measurements recorded. */

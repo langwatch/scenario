@@ -309,7 +309,8 @@ export class PipecatAgentAdapter extends VoiceAgentAdapter {
 
   /** Whether the Media Streams WebSocket is open (Gap #11). */
   override isConnected(): boolean {
-    return this.ws !== null;
+    if (this.ws === null) return false;
+    return !this.inbox?.closed || this.inbox.queue.length > 0;
   }
 
   override async disconnect(): Promise<void> {

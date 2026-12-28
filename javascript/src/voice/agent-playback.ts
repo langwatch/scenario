@@ -16,8 +16,8 @@ import {
   PCM16_SAMPLE_WIDTH_BYTES,
 } from "./audio-chunk";
 
-/** RMS (int16 scale) from which a frame counts as sound. Quieter is silence. */
-const AUDIBLE_RMS = 150;
+/** RMS (int16 scale) from which a frame counts as sound on a clean line. */
+export const AUDIBLE_RMS = 150;
 const FRAME_SECONDS = 0.02;
 const BYTES_PER_SECOND = PCM16_SAMPLE_RATE * PCM16_SAMPLE_WIDTH_BYTES;
 const FRAME_BYTES = FRAME_SECONDS * BYTES_PER_SECOND;
@@ -48,6 +48,9 @@ export interface Reaction {
 export const playbackNow = (): number => performance.now() / 1000;
 
 export class AgentPlayback {
+  /** @param speechRms RMS from which the agent counts as talking. */
+  constructor(private readonly speechRms = AUDIBLE_RMS) {}
+
   private pieces: PlayedPiece[] = [];
   private queueEnd = 0;
 
@@ -63,6 +66,12 @@ export class AgentPlayback {
   /** The caller's last cut-in on this turn. */
   cutIn?: CutIn;
 
+  /** The provider's text for the reply, as far as it is known. */
+  replyText?: string;
+
+  /** A late text of an earlier turn can still arrive and pass for the next one. */
+  textUnsure = false;
+
   /** What the agent said after the pause that {@link splitAtCutIn} found. */
   private rest?: AudioChunk;
 
@@ -71,6 +80,12 @@ export class AgentPlayback {
     this.queueEnd = 0;
     this.cutShort = false;
     this.cutIn = undefined;
+    this.replyText = undefined;
+  }
+
+  /** Whether the agent talks in `chunk`, and does not just send line noise. */
+  isTalk(chunk: AudioChunk): boolean {
+    return isAudible(chunk.data, this.speechRms);
   }
 
   push(chunk: AudioChunk, now = playbackNow()): void {
@@ -112,7 +127,7 @@ export class AgentPlayback {
    */
   reaction(gap: number): Reaction | undefined {
     const talk = this.talkAfterCutIn(gap);
-    if (!talk || !this.cutIn) return undefined;
+    if (!talk?.atCutIn || !this.cutIn) return undefined;
     return {
       timeToSilence: Math.max(0, (talk.pause ?? talk.end) - this.cutIn.start),
       keptTalking: talk.end > this.cutIn.end + KEPT_TALKING_SECONDS,
@@ -120,14 +135,15 @@ export class AgentPlayback {
   }
 
   /**
-   * The sound up to the pause after the cut-in. An agent can answer so soon
-   * that its answer lands in the same turn as the reply it broke off, and one
-   * that talks on has said something on both sides of the cut-in. The sound
-   * after the pause is kept for {@link takeRest}, as the next turn.
+   * The sound up to the pause after the cut-in. An answer can land in the same
+   * turn as the reply it follows, because it came soon or because quiet frames
+   * kept the turn open, and an agent that talks on has said something on both
+   * sides of the cut-in. The sound after the pause is kept for
+   * {@link takeRest}, as the next turn.
    * `undefined` when the turn is one piece that the listener heard in full.
    */
   splitAtCutIn(gap: number): AudioChunk | undefined {
-    const pause = this.talkAfterCutIn(gap)?.pause;
+    const pause = this.talkAfterCutIn(gap)?.splitAt;
     if (pause === undefined) return this.cutShort ? this.heard() : undefined;
     const before: PlayedPiece[] = [];
     const after: PlayedPiece[] = [];
@@ -154,18 +170,27 @@ export class AgentPlayback {
   /**
    * When the agent's talking ended after the cut-in and, if it went on after
    * the caller had finished, when its longest pause since the cut-in began.
+   * `splitAt` is where the next turn starts, also when it follows a silence
+   * that ended the talking. `atCutIn` is false when that silence came first.
    */
-  private talkAfterCutIn(gap: number): { end: number; pause?: number } | undefined {
+  private talkAfterCutIn(
+    gap: number,
+  ): { atCutIn: boolean; end: number; pause?: number; splitAt?: number } | undefined {
     if (!this.cutIn) return undefined;
     const { start: from, end: callerDone } = this.cutIn;
     let end: number | undefined;
     let pause: number | undefined;
     let longest = ANSWER_PAUSE_SECONDS;
+    let moreFollows = false;
     for (const frame of this.audibleFrames()) {
       if (end === undefined && frame.start > from) return undefined;
       if (frame.end > from && end !== undefined) {
         const silence = frame.start - Math.max(end, from);
-        if (silence >= gap) break;
+        const wasSilent = frame.start > from && from - end >= gap;
+        if (silence >= gap || wasSilent) {
+          moreFollows = true;
+          break;
+        }
         if (silence >= longest) {
           longest = silence;
           pause = end;
@@ -173,15 +198,21 @@ export class AgentPlayback {
       }
       end = frame.end;
     }
-    if (end === undefined || from - end >= gap) return undefined;
-    return { end, pause: end > callerDone + SLOW_STOP_SECONDS ? pause : undefined };
+    if (end === undefined) return undefined;
+    if (end <= callerDone + SLOW_STOP_SECONDS) pause = undefined;
+    return {
+      atCutIn: from - end < gap,
+      end,
+      pause,
+      splitAt: pause ?? (moreFollows ? end : undefined),
+    };
   }
 
   private *audibleFrames(): Generator<{ start: number; end: number }> {
     for (const { start, audio } of this.pieces) {
       for (let at = 0; at < audio.length; at += FRAME_BYTES) {
         const frame = audio.subarray(at, at + FRAME_BYTES);
-        if (!isAudible(frame)) continue;
+        if (!isAudible(frame, this.speechRms)) continue;
         const frameStart = start + at / BYTES_PER_SECOND;
         yield {
           start: frameStart,
@@ -214,13 +245,13 @@ export function leadingSilence(chunk: AudioChunk): number {
   return 0;
 }
 
-function isAudible(frame: Uint8Array): boolean {
+function isAudible(frame: Uint8Array, threshold = AUDIBLE_RMS): boolean {
   const samples = frame.length >> 1;
   if (samples === 0) return false;
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
   let sum = 0;
   for (let i = 0; i < samples; i++) sum += view.getInt16(i * 2, true) ** 2;
-  return Math.sqrt(sum / samples) >= AUDIBLE_RMS;
+  return Math.sqrt(sum / samples) >= threshold;
 }
 
 const playbacks = new WeakMap<VoiceAgentAdapter, AgentPlayback>();
@@ -234,7 +265,7 @@ export function forgetAgentPlayback(adapter: VoiceAgentAdapter): void {
 export function agentPlayback(adapter: VoiceAgentAdapter): AgentPlayback {
   let playback = playbacks.get(adapter);
   if (!playback) {
-    playback = new AgentPlayback();
+    playback = new AgentPlayback(adapter.speechRms);
     playbacks.set(adapter, playback);
   }
   return playback;

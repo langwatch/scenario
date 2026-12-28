@@ -11,7 +11,8 @@ import { describe, expect, it } from "vitest";
 
 import { PassingJudge } from "./fixtures/passing-judge";
 import { TalkingAgent, tone, type TalkingAgentOptions } from "./fixtures/talking-agent";
-import { AgentRole, type ScriptStep, UserSimulatorAgentAdapter } from "../../domain";
+import { CUT_IN_SECONDS, VoicedUser } from "./fixtures/voiced-user";
+import type { ScriptStep } from "../../domain";
 import { ScenarioExecution } from "../../execution/scenario-execution";
 import { agent as agentTurn, interrupt, judge, message, user } from "../../script";
 import type { InterruptOptions } from "../../script/voice-steps";
@@ -19,19 +20,6 @@ import { AudioChunk, silentChunk } from "../audio-chunk";
 import { UnsupportedCapabilityError } from "../capabilities";
 import { createAudioMessage } from "../messages";
 import { VoiceRecordingRuntime } from "../recording.runtime";
-
-const CUT_IN_SECONDS = 0.3;
-
-class VoicedUser extends UserSimulatorAgentAdapter {
-  override role = AgentRole.USER;
-  readonly voice = "openai/marin";
-  async call() {
-    return createAudioMessage(tone(CUT_IN_SECONDS, "a question"), "user");
-  }
-  async voiceifyText(text: string) {
-    return createAudioMessage(tone(CUT_IN_SECONDS, text), "user");
-  }
-}
 
 async function run(
   agentOptions: TalkingAgentOptions,
@@ -263,6 +251,49 @@ describe("interrupt({ cancel: false })", () => {
 
     expect(cutIn?.timeToSilence).toBeGreaterThan(0.2);
     expect(cutIn?.timeToSilence).toBeLessThan(0.7);
+  });
+
+  it("splits off an answer that quiet frames keep in the same turn", async () => {
+    const { result, cutIn } = await run(
+      { replySeconds: 1.5, stopsAfter: 0.2, answersAfter: 0.8, quietFrames: true },
+      { cancel: false, after: 0.3, content: "Which one is in Ghent?" },
+      [agentTurn()],
+    );
+
+    expect(cutIn?.timeToSilence).toBeLessThan(0.6);
+    expect(result.messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+    const [, , , answer] = result.audio!.segments;
+    expect(answer!.endTime - answer!.startTime).toBeGreaterThan(1.3);
+  });
+
+  it("does not take the text of the cut reply for the answer", async () => {
+    const { result } = await run(
+      {
+        replySeconds: 1.5,
+        stopsAfter: 0.2,
+        answersAfter: 0.8,
+        transcript: "the whole list",
+        answerTranscript: "Litware is in Ghent",
+      },
+      { cancel: false, after: 0.9, content: "Which one is in Ghent?" },
+      [agentTurn()],
+    );
+
+    expect(result.audio?.segments.at(-1)?.transcript).toBe("Litware is in Ghent");
+  });
+
+  it("holds the turn open while a reply over the audio ceiling plays", async () => {
+    const { cutIn } = await run(
+      { replySeconds: 4, sendsAllAtOnce: true, stopsAfter: 0.2, maxDuration: 1 },
+      { cancel: false, after: 1, content: "Stop, please" },
+    );
+
+    expect(cutIn?.timeToSilence).toBeLessThan(0.6);
   });
 
   it("lets a queued clip finish when the agent stops early", async () => {

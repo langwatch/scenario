@@ -140,7 +140,7 @@ Each `user_interrupt` event in `result.timeline` has two fields:
 | Field | Meaning |
 |---|---|
 | `timeToSilence` | Seconds from the caller's first sound until the agent falls silent. If the agent talks on, this runs to its longest pause, or to the end of its reply when it has no pause of 0.4 seconds or more. |
-| `keptTalking` | `true` when the agent was still talking one second after the caller finished. An answer that starts at once counts too, so check this only for a cut-in that needs no answer. |
+| `keptTalking` | `true` when the agent was still talking one second after the caller finished. An answer that starts at once counts too, so check this only for a cut-in that needs no answer. Sound alone does not show the difference between an agent that talks on and one that stops and answers in less than 0.4 seconds. In that case the segment has no `transcriptTruncated` either. |
 
 Both are undefined when the agent was not talking at the cut-in.
 
@@ -173,7 +173,7 @@ The agent must hear the caller while it talks and decide by itself to stop.
 | Adapter | `cancel: false` |
 |---|---|
 | ElevenLabs, Pipecat, Twilio | Yes |
-| Your own `VoiceAgentAdapter` | Yes. Call `this.agentStoppedTalking()` when your agent reports that it stopped for the caller, so sound that did not play yet is dropped. Add `callerSoundPlayed()` when your `sendAudio` returns before the caller's sound has played. |
+| Your own `VoiceAgentAdapter` | Yes. Call `this.agentStoppedTalking()` when your agent reports that it stopped for the caller, so sound that did not play yet is dropped. Add `callerSoundPlayed()` when your `sendAudio` returns before the caller's sound has played. Raise `speechRms` (default 150) when your line carries noise, so the noise does not count as talking. |
 | OpenAI Realtime, Gemini Live, composable | No, it throws `UnsupportedCapabilityError`. Scenario opens and closes the turns on these adapters. |
 
 ### Worked example

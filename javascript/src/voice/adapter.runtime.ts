@@ -25,7 +25,7 @@ import { context } from "@opentelemetry/api";
 import type { Span } from "@opentelemetry/api";
 import type { VoiceAgentAdapter } from "./adapter";
 import { PendingTransportError } from "./adapters/pending-transport-error";
-import { agentPlayback, forgetAgentPlayback } from "./agent-playback";
+import { type AgentPlayback, agentPlayback, forgetAgentPlayback } from "./agent-playback";
 import { AudioChunk, silentChunk } from "./audio-chunk";
 import { createAudioMessage, extractAudio } from "./messages";
 import { VoiceRecordingRuntime } from "./recording.runtime";
@@ -422,6 +422,7 @@ async function runVoiceTurn(
   }
 
   const playback = agentPlayback(adapter);
+  if (incoming) playback.textUnsure = false;
   const rest = playback.takeRest();
   let merged: AudioChunk;
   if (rest) {
@@ -439,6 +440,7 @@ async function runVoiceTurn(
   // part of it, the text is left out and speech-to-text writes that part down.
   const partOfReply =
     rest !== undefined ||
+    playback.textUnsure ||
     (playback.holdTurnOpen && (playback.cutShort || playback.hasRest));
   // #734 — bounded grace-wait for the pending transcript BEFORE the back-fill
   // reads it. Audio silence closed the turn above (`responseTailSilence`), but a
@@ -474,6 +476,9 @@ async function runVoiceTurn(
       merged.data.length > 0 ? merged.data.length : undefined,
   });
   const spoken = partOfReply ? merged : attachAgentTurnTranscript(adapter, merged);
+  if (rest || (playback.holdTurnOpen && playback.cutIn)) {
+    leaveReplyTextBehind({ adapter, playback, used: !partOfReply, answered: !!rest });
+  }
   recorder.recordAgent(spoken);
   // Single shared encoder (messages.ts) — the canonical AI-SDK `file` audio
   // part (EDR §4.2). createAudioMessage returns AudioMessage (= ModelMessage),
@@ -574,6 +579,38 @@ function resetAgentTurnTranscript(adapter: VoiceAgentAdapter): void {
     (adapter as { lastAgentTranscript?: string | null }).lastAgentTranscript =
       null;
   }
+}
+
+/** The adapter's text for the current turn, when it has one. */
+function nativeTranscript(adapter: VoiceAgentAdapter): string | undefined {
+  const { lastAgentTranscript } = adapter as { lastAgentTranscript?: string | null };
+  return lastAgentTranscript || undefined;
+}
+
+/**
+ * The turn after a cut-in has no caller sound of its own, so nothing else
+ * clears the text of the reply that was cut. A text that came after that
+ * reply's own text belongs to the answer and stays. When the reply had no text
+ * yet, a late one could pass for the answer's, so speech-to-text writes the
+ * answer down instead.
+ */
+function leaveReplyTextBehind({
+  adapter,
+  playback,
+  used,
+  answered,
+}: {
+  adapter: VoiceAgentAdapter;
+  playback: AgentPlayback;
+  used: boolean;
+  answered: boolean;
+}): void {
+  const text = nativeTranscript(adapter);
+  const { replyText } = playback;
+  const isNext =
+    !used && !answered && !playback.hasRest && replyText !== undefined && text !== replyText;
+  if (!isNext) resetAgentTurnTranscript(adapter);
+  playback.textUnsure = !used && !isNext && (answered || replyText === undefined);
 }
 
 /**
@@ -762,6 +799,10 @@ async function drainInner(
   }
   const playback = agentPlayback(adapter);
   playback.push(first);
+  const noteReplyText = (chunk: AudioChunk): void => {
+    if (playback.isTalk(chunk)) playback.replyText = nativeTranscript(adapter);
+  };
+  noteReplyText(first);
   speakingEvent.set();
 
   const chunks: AudioChunk[] = [first];
@@ -809,10 +850,12 @@ async function drainInner(
       break;
     }
     playback.push(next);
+    noteReplyText(next);
     chunks.push(next);
     accumulated += next.durationSeconds;
     maybeWarnSoftCap();
   }
+  while (await stillPlaying());
   if (accumulated >= hardCeiling) {
     // Reached the absolute ceiling without a tail-silence / terminal signal — a
     // transport that never signalled end-of-stream. Bounded + warned, never a

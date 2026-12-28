@@ -6,7 +6,7 @@
  */
 import { AgentRole } from "../../../domain/agents";
 import { VoiceAgentAdapter } from "../../adapter";
-import { AudioChunk, PCM16_SAMPLE_RATE } from "../../audio-chunk";
+import { AudioChunk, PCM16_SAMPLE_RATE, silentChunk } from "../../audio-chunk";
 import { AdapterCapabilities } from "../../capabilities";
 
 const PIECE_SECONDS = 0.1;
@@ -29,6 +29,12 @@ export interface TalkingAgentOptions {
   hearsWhileTalking?: boolean;
   /** Text the provider reports for the whole reply. */
   transcript?: string;
+  /** Send silence between the last sound and the answer, as a phone line does. */
+  quietFrames?: boolean;
+  /** Text the provider reports for the answer, 0.2 seconds after its sound. */
+  answerTranscript?: string;
+  /** Sets `responseMaxDuration`. */
+  maxDuration?: number;
   /** Ends the call right after its answer to the cut-in. */
   hangsUpAfterAnswer?: boolean;
   /** Rejects the cut-in as a dropped connection would. */
@@ -63,6 +69,8 @@ export class TalkingAgent extends VoiceAgentAdapter {
   constructor(private readonly options: TalkingAgentOptions) {
     super();
     this.responseTailSilence = options.tailSilence ?? 0.25;
+    this.responseMaxDuration = options.maxDuration ?? this.responseMaxDuration;
+    if (options.answerTranscript) this.transcriptGraceWait = 1;
     this.hearsWhileTalking = options.hearsWhileTalking ?? true;
     if (options.queuesCallerSound) {
       this.callerSoundPlayed = async () => {
@@ -104,7 +112,11 @@ export class TalkingAgent extends VoiceAgentAdapter {
     setTimeout(() => {
       this.stop();
       if (answersAfter !== undefined) {
-        setTimeout(() => this.startReply(), answersAfter * 1000);
+        if (this.options.quietFrames) {
+          const quiet = () => this.deliver(silentChunk(PIECE_SECONDS));
+          this.pacer = setInterval(quiet, PIECE_SECONDS * 1000);
+        }
+        setTimeout(() => this.startAnswer(), answersAfter * 1000);
         if (this.options.hangsUpAfterAnswer) {
           const end = answersAfter + this.options.replySeconds + 0.1;
           setTimeout(() => (this.agentHungUp = true), end * 1000);
@@ -134,10 +146,16 @@ export class TalkingAgent extends VoiceAgentAdapter {
     });
   }
 
-  private startReply(): void {
-    const { replySeconds, sendsAllAtOnce, transcript } = this.options;
-    // Providers send the text on its own event, after the first sound.
-    setTimeout(() => (this.lastAgentTranscript = transcript ?? null), 50);
+  private startAnswer(): void {
+    clearInterval(this.pacer);
+    const { answerTranscript, replySeconds } = this.options;
+    this.startReply(answerTranscript, replySeconds + 0.2);
+  }
+
+  /** Providers send the text on its own event, after the first sound. */
+  private startReply(text = this.options.transcript, textAfter = 0.05): void {
+    const { replySeconds, sendsAllAtOnce } = this.options;
+    if (text) setTimeout(() => (this.lastAgentTranscript = text), textAfter * 1000);
     this.talkingUntil = performance.now() + replySeconds * 1000;
     let left = Math.round(replySeconds / PIECE_SECONDS);
     const sendPiece = () => {

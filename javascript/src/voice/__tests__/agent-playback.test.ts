@@ -52,13 +52,47 @@ describe("AgentPlayback", () => {
     expect(playback.reaction(GAP)?.timeToSilence).toBeCloseTo(1.8, 1);
   });
 
-  it("ignores what comes after a silence that ends the turn", () => {
+  it("splits off what comes after a silence that ends the talking", () => {
     const playback = playbackWith({ start: 10.5, end: 11 });
     playback.push(tone(1), 10);
     playback.push(tone(1), 12);
 
     expect(playback.reaction(GAP)?.timeToSilence).toBeCloseTo(0.5, 1);
-    expect(playback.splitAtCutIn(GAP)).toBeUndefined();
+    expect(playback.reaction(GAP)?.keptTalking).toBe(false);
+    expect(playback.splitAtCutIn(GAP)?.durationSeconds).toBeCloseTo(1, 1);
+    expect(playback.takeRest()?.durationSeconds).toBeCloseTo(1, 1);
+  });
+
+  it("splits at an early answer when a longer silence follows it", () => {
+    const playback = playbackWith({ start: 10.5, end: 11 });
+    playback.push(tone(1), 10);
+    playback.push(tone(1), 11.5);
+    playback.push(tone(1), 13.5);
+
+    expect(playback.splitAtCutIn(GAP)?.durationSeconds).toBeCloseTo(1, 1);
+    expect(playback.takeRest()?.durationSeconds).toBeCloseTo(2, 1);
+  });
+
+  it("splits off an answer to a cut-in that came after the reply", () => {
+    const playback = playbackWith({ start: 12, end: 12.3 });
+    playback.push(tone(1), 10);
+    playback.push(tone(1), 12.4);
+
+    expect(playback.reaction(GAP)).toBeUndefined();
+    expect(playback.splitAtCutIn(GAP)?.durationSeconds).toBeCloseTo(1, 1);
+    expect(playback.hasRest).toBe(true);
+  });
+
+  it("does not count line noise below the adapter's limit as talking", () => {
+    const noise = new AudioChunk({
+      data: new Uint8Array(new Int16Array(24_000 * 0.4).fill(700).buffer),
+    });
+    const playback = new AgentPlayback(800);
+    playback.cutIn = { start: 10.5, end: 11 };
+    playback.push(tone(1), 10);
+    playback.push(noise, 11);
+
+    expect(playback.reaction(GAP)?.timeToSilence).toBeCloseTo(0.5, 1);
   });
 
   it("treats silent frames from an open line as silence", () => {

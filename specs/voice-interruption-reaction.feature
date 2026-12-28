@@ -32,6 +32,39 @@ Feature: Test how a voice agent reacts when the caller speaks over it
     And agent() does not wait for a second answer
 
   @integration
+  Scenario: A late answer on an open line is its own turn
+    Given an agent on a line that sends silence between its words
+    When it answers the cut-in later than responseTailSilence
+    Then the conversation holds the cut reply, the cut-in and the answer in that order
+    And timeToSilence runs to the end of the cut reply
+    And agent() does not wait for a second answer
+
+  @integration
+  Scenario: The answer has its own text
+    Given a provider that sends the text of each reply on its own event
+    When the agent breaks off its reply and answers the cut-in
+    Then the answer is not judged with the text of the cut reply
+
+  @integration
+  Scenario: A cut-in reaches a reply longer than responseMaxDuration
+    Given a reply that arrives faster than it plays and reaches responseMaxDuration
+    When interrupt({ cancel: false, after: 1, content: "Wait" }) runs
+    Then the cut-in still lands one second into the reply
+
+  @integration
+  Scenario: A connection lost during the cut-in is an error
+    Given a Pipecat bot that crashes when the caller speaks over it
+    When interrupt({ cancel: false, content: "Wait" }) runs
+    Then the run fails and says that the connection closed
+    And no timeToSilence is reported
+
+  @unit
+  Scenario: Line noise is not talking
+    Given an adapter that raises speechRms
+    When the agent stops and the line sends noise below that limit
+    Then timeToSilence ends at the agent's last word
+
+  @integration
   Scenario: An answer before a hang-up is kept
     Given an agent that answers the cut-in and then ends the call
     When interrupt({ cancel: false, content: "Which one is in Ghent?" }) runs

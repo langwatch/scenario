@@ -2446,7 +2446,16 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
 
       // The agent can stop before the caller has finished. The rest of the clip
       // still has to go out before the next step or the end of the run.
-      if (!cancel) await adapter.callerSoundPlayed?.();
+      if (!cancel) {
+        await adapter.callerSoundPlayed?.();
+        // A lost connection sounds like an agent that stopped.
+        if (!adapter.isConnected() && !adapter.agentHungUp && !playback.hasRest) {
+          throw new Error(
+            "interrupt({ cancel: false }): the connection to the agent closed " +
+              "during the cut-in",
+          );
+        }
+      }
 
       reaction = playback.reaction(adapter.responseTailSilence) ?? {};
 

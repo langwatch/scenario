@@ -74,6 +74,7 @@ import type { LanguageModel } from "ai";
 import { AgentRole } from "../../domain/agents";
 import { Logger } from "../../utils/logger";
 import { VoiceAgentAdapter } from "../adapter";
+import { agentPlayback } from "../agent-playback";
 import { AudioChunk } from "../audio-chunk";
 import { AdapterCapabilities } from "../capabilities";
 import {
@@ -688,6 +689,7 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
       callbackAgentResponseCorrection: (_original: string, corrected: string) => {
         // Post-barge-in correction replaces the agent transcript.
         this.lastAgentTranscript = corrected;
+        agentPlayback(this).replyText = corrected;
       },
       // Fires for EVERY inbound message (ping included) AFTER the SDK has routed it
       // — our universal liveness + terminal-turn hook. See onMessage.

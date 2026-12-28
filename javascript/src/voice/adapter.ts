@@ -16,7 +16,7 @@
 import type { Context } from "@opentelemetry/api";
 
 import { defaultVoiceCall } from "./adapter.runtime";
-import { agentPlayback } from "./agent-playback";
+import { agentPlayback, AUDIBLE_RMS } from "./agent-playback";
 import { AudioChunk } from "./audio-chunk";
 import { AdapterCapabilities, UnsupportedCapabilityError } from "./capabilities";
 import { AgentAdapter, type AgentInput } from "../domain/agents";
@@ -74,6 +74,12 @@ export abstract class VoiceAgentAdapter extends AgentAdapter {
    * `true`, otherwise it would test Scenario and not the agent.
    */
   readonly hearsWhileTalking: boolean = true;
+
+  /**
+   * RMS (int16 scale) from which the agent counts as talking. Raise it on a
+   * noisy line, so the noise after its last word does not count.
+   */
+  readonly speechRms: number = AUDIBLE_RMS;
 
   /**
    * For an adapter whose `sendAudio` returns at once and that then plays the
