@@ -91,6 +91,11 @@ import {
   stopVoiceAdapters,
   writeUserSegment,
 } from "../voice/adapter.runtime";
+import {
+  agentPlayback,
+  leadingSilence,
+  playbackNow,
+} from "../voice/agent-playback";
 import { AudioChunk } from "../voice/audio-chunk";
 import {
   resolveVoiceConfig,
@@ -347,6 +352,12 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * re-thrown after the promise settles (rather than silently swallowed).
    */
   private pendingAgentTask: AgentTaskEntry | null = null;
+
+  /**
+   * The agent's answer to a `cancel: false` cut-in. While it is the last
+   * message, the next {@link agent} step has nothing to wait for.
+   */
+  private cutInAnswer?: ModelMessage;
 
   /**
    * Snapshot of voice adapters for the in-flight execution. Captured at
@@ -1443,43 +1454,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     // ModelMessage (already audio, or a deliberate text turn) passes straight
     // through.
     if (typeof content === "string") {
-      // (1) Realtime USER agent (e.g. OpenAI Realtime, role=USER) → speak the
-      //     scripted line on the realtime session AND drain the spoken audio
-      //     the model synthesizes for it (#705). The realtime model generates
-      //     the voice natively (no TTS, §7.2); we capture that real audio and
-      //     route it — as an AUDIO ModelMessage carrying the model's spoken
-      //     transcript — to the agent under test (e.g. hosted ElevenLabs).
-      //
-      //     Why an audio message and not the old text-only record: the agent
-      //     under test's voice adapter only "hears" a turn that carries audio
-      //     (defaultVoiceCall extracts audio from the incoming message). The
-      //     hosted EL transport additionally commits the turn from the chunk's
-      //     transcript (turnCommitMode:"text"). Recording text alone left EL
-      //     with nothing to commit, so its next agent() drained an unprompted
-      //     response and timed out (#638). Speaking + bridging the audio is the
-      //     realtime→realtime path "through the scenario API as is".
-      const realtimeUser = this.findRealtimeUserAgent();
-      if (realtimeUser) {
-        const spoken = await realtimeUser.speakUserTurn(content);
-        const audioMessage = createAudioMessage(
-          new AudioChunk({
-            data: spoken.data,
-            transcript: spoken.transcript ?? content,
-          }),
-          "user",
-        );
-        // Barge-in parity with the voice-sim branch: if an agent({wait:false})
-        // turn is in flight, THIS user turn is the interrupt.
-        if (await this.maybeFireUserInterrupt(audioMessage)) return;
-        await this.scriptCallAgent(AgentRole.USER, audioMessage);
-        return;
-      }
-      // (2) Voice-capable user simulator → TTS the scripted text so the agent
-      //     under test receives AUDIO. Route the resulting audio ModelMessage
-      //     through the normal scriptCallAgent path (add + broadcast).
-      const sim = this.findVoiceUserSim();
-      if (sim) {
-        const audioMessage = await sim.voiceifyText(content, this.config.voice);
+      const audioMessage = await this.voiceScriptedLine(content);
+      if (audioMessage) {
         // Interruption path: when an `agent({ wait: false })` turn is in flight,
         // THIS user() call IS the barge-in. `agent({wait:false}) + user("...")`
         // reads as "agent starts replying; user interrupts" — no sleep needed.
@@ -1488,8 +1464,109 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
         return;
       }
     }
-    // (3) Default: text path (or a pre-built ModelMessage / generated turn).
+    // Default: text path (or a pre-built ModelMessage / generated turn).
     await this.scriptCallAgent(AgentRole.USER, content);
+  }
+
+  /**
+   * Turn a scripted user line into sound, or return `null` when no user agent
+   * in the scenario can speak it.
+   *
+   * @internal Also used by the `interrupt()` script step.
+   */
+  async voiceScriptedLine(content: string): Promise<ModelMessage | null> {
+    // (1) Realtime USER agent (e.g. OpenAI Realtime, role=USER) → speak the
+    //     scripted line on the realtime session AND drain the spoken audio
+    //     the model synthesizes for it (#705). The realtime model generates
+    //     the voice natively (no TTS, §7.2); we capture that real audio and
+    //     route it — as an AUDIO ModelMessage carrying the model's spoken
+    //     transcript — to the agent under test (e.g. hosted ElevenLabs).
+    //
+    //     Why an audio message and not the old text-only record: the agent
+    //     under test's voice adapter only "hears" a turn that carries audio
+    //     (defaultVoiceCall extracts audio from the incoming message). The
+    //     hosted EL transport additionally commits the turn from the chunk's
+    //     transcript (turnCommitMode:"text"). Recording text alone left EL
+    //     with nothing to commit, so its next agent() drained an unprompted
+    //     response and timed out (#638). Speaking + bridging the audio is the
+    //     realtime→realtime path "through the scenario API as is".
+    const realtimeUser = this.findRealtimeUserAgent();
+    if (realtimeUser) {
+      const spoken = await realtimeUser.speakUserTurn(content);
+      const audioMessage = createAudioMessage(
+        new AudioChunk({
+          data: spoken.data,
+          transcript: spoken.transcript ?? content,
+        }),
+        "user",
+      );
+      return audioMessage;
+    }
+    // (2) Voice-capable user simulator → TTS the scripted text so the agent
+    //     under test receives AUDIO. Route the resulting audio ModelMessage
+    //     through the normal scriptCallAgent path (add + broadcast).
+    const sim = this.findVoiceUserSim();
+    if (sim) return sim.voiceifyText(content, this.config.voice);
+    return null;
+  }
+
+  /**
+   * Start an agent turn in the background that stays open until its sound has
+   * played, so {@link talkOverAgent} can speak over it.
+   *
+   * @internal Used by `interrupt({ cancel: false })`.
+   */
+  async agentHeldOpen(): Promise<void> {
+    const adapter = this.findVoiceAgentAdapter();
+    if (!adapter) throw new Error("interrupt({ cancel: false }) needs a voice agent");
+    const running = this.pendingAgentTask;
+    if (running && !running.done) {
+      // Let it end first, so it does not write to a finished run.
+      await running.promise;
+      this.pendingAgentTask = null;
+      throw new Error(
+        "interrupt({ cancel: false }) starts the agent's turn itself, but one is " +
+          "already running. Leave out the agent({ wait: false }) step before it.",
+      );
+    }
+    const playback = agentPlayback(adapter);
+    playback.holdTurnOpen = true;
+    this.pendingAgentTask = makeTaskEntry(() =>
+      this.scriptCallAgent(AgentRole.AGENT).finally(() => {
+        playback.holdTurnOpen = false;
+      }),
+    );
+  }
+
+  /**
+   * Send the caller's sound while the agent talks, without cancelling the
+   * reply. Throws when the agent already finished, because then nothing was
+   * interrupted and the test would prove nothing.
+   *
+   * @internal Used by `interrupt({ cancel: false })`.
+   */
+  async talkOverAgent(voicedMessage: ModelMessage): Promise<void> {
+    const pending = this.pendingAgentTask;
+    if (!pending || pending.done) {
+      this.pendingAgentTask = null;
+      if (pending?.error) throw pending.error;
+      throw new Error(
+        "interrupt({ cancel: false }): the agent finished its reply before the " +
+          "cut-in. Ask for a longer answer, or lower `after` or `afterWords`.",
+      );
+    }
+    await this.fireUserInterrupt(voicedMessage, { cancel: false });
+    this.state.addMessage(voicedMessage);
+    this.broadcastMessage(voicedMessage);
+    // The agent heard it already. Left in its queue, the next agent() step
+    // would play it to the agent a second time.
+    const adapter = this.findVoiceAgentAdapter();
+    if (!adapter) return;
+    this.clearAdapterPendingMessages(adapter);
+    if (agentPlayback(adapter).hasRest) {
+      await this.scriptCallAgent(AgentRole.AGENT);
+      this.cutInAnswer = this.state.messages.at(-1);
+    }
   }
 
   /**
@@ -1669,6 +1746,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * ```
    */
   async agent(content?: string | ModelMessage): Promise<void> {
+    const { cutInAnswer } = this;
+    this.cutInAnswer = undefined;
+    const answered = cutInAnswer && cutInAnswer === this.state.messages.at(-1);
+    if (answered && content === undefined) return;
     await this.scriptCallAgent(AgentRole.AGENT, content);
   }
 
@@ -2200,6 +2281,9 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * so there is no `pending_done` outcome here (the guard lives at the single
    * call site, not duplicated).
    *
+   * With `cancel: false` the native cancel is left out, so only the caller's
+   * sound reaches the agent and the agent decides whether to stop.
+   *
    * Records `metadata.outcome`:
    *  - `no_adapter` — text-only path, nothing to barge in on;
    *  - `fired_after_speech` — the agent had started speaking (true mid-stream);
@@ -2215,7 +2299,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * is why we no longer carry a clock-agnostic last-segment workaround AND a
    * cross-clock post-hoc pass (review BLOCKER): one cursor-based mechanism.
    */
-  private async fireUserInterrupt(voicedMessage: ModelMessage): Promise<void> {
+  private async fireUserInterrupt(
+    voicedMessage: ModelMessage,
+    { cancel = true }: { cancel?: boolean } = {},
+  ): Promise<void> {
     // Consume the per-barge-in wait override up front (cleared so a later
     // raw `user()` barge-in can't inherit a stale `interrupt()` budget).
     // Priority: per-barge-in field (set by interrupt() step) → override bag
@@ -2242,6 +2329,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     let interruptTime = this.voiceAudioCursor ?? 0;
     let outcome: string;
     let nativeFired = false;
+    let reaction: { timeToSilence?: number; keptTalking?: boolean } = {};
 
     if (adapter === null) {
       outcome = "no_adapter";
@@ -2254,7 +2342,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       // is the step's `waitForSpeechTimeout` when threaded by `interrupt()`,
       // else the module default.
       const speaking = adapter.agentSpeakingEvent;
-      if (speaking && !speaking.isSet()) {
+      // Without a cancel the `interrupt()` step has waited already.
+      if (cancel && speaking && !speaking.isSet()) {
         await Promise.race([speaking.wait(), sleep(waitMs)]);
       }
       const agentWasSpeaking = Boolean(speaking?.isSet());
@@ -2280,7 +2369,9 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       interruptTime = this.voiceAudioCursor ?? 0;
 
       // 1. Native cancel first (Twilio clear / OpenAI Realtime response.cancel).
-      if (adapter.capabilities.interruption) {
+      const playback = agentPlayback(adapter);
+      const cutInAt = playbackNow();
+      if (cancel && adapter.capabilities.interruption) {
         try {
           // voice.adapter.interrupt — executor-owned base span (mirrors
           // startVoiceAdapters / stopVoiceAdapters). Rule: executor-invoked + no
@@ -2296,6 +2387,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
             },
           );
           nativeFired = true;
+          playback.dropUnplayed();
         } catch {
           // Best-effort: step 2 (push audio) is the load-bearing barge-in.
         }
@@ -2309,11 +2401,33 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       const chunk = extractAudio(voicedMessage);
       let audioSent = false;
       if (chunk) {
+        const sendStart = playbackNow();
+        const cutInFrom = (start: number) => ({
+          start,
+          end: cutInAt + chunk.durationSeconds,
+        });
+        playback.cutIn = cutInFrom(cutInAt);
         try {
           await adapter.sendAudio(chunk);
           audioSent = true;
-        } catch {
-          // Best-effort: the adapter may have torn down mid-flight.
+        } catch (error) {
+          // Best-effort: the adapter may have torn down mid-flight. Without a
+          // cancel the sound is the whole cut-in, so a lost one is an error.
+          // The turn ends first, so it does not write to a finished run.
+          if (!cancel) {
+            playback.holdTurnOpen = false;
+            await pending.promise;
+            this.pendingAgentTask = null;
+            throw error;
+          }
+        }
+        // At speaking pace the silence at the start of the clip goes out before
+        // the caller's voice does. An adapter that sends at once skips it.
+        const sentAtSpeakingPace =
+          adapter.callerSoundPlayed !== undefined ||
+          playbackNow() - sendStart > chunk.durationSeconds / 2;
+        if (sentAtSpeakingPace) {
+          playback.cutIn = cutInFrom(cutInAt + leadingSilence(chunk));
         }
         if (audioSent) {
           // The audio went out of band (hand-delivered), so drop it from this
@@ -2330,6 +2444,21 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       this.pendingAgentTask = null;
       if (pending.error) throw pending.error;
 
+      // The agent can stop before the caller has finished. The rest of the clip
+      // still has to go out before the next step or the end of the run.
+      if (!cancel) {
+        await adapter.callerSoundPlayed?.();
+        // A lost connection sounds like an agent that stopped.
+        if (!adapter.isConnected() && !adapter.agentHungUp && !playback.hasRest) {
+          throw new Error(
+            "interrupt({ cancel: false }): the connection to the agent closed " +
+              "during the cut-in",
+          );
+        }
+      }
+
+      reaction = playback.reaction(adapter.responseTailSilence) ?? {};
+
       // 4. Now record the interrupting user turn on the byte cursor — AFTER the
       //    agent segment so the manifest reads agent-(truncated)→user-barge-in
       //    (issue #466 — Gemini emitted the event but no user segment without
@@ -2343,7 +2472,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     appendEvent(this, {
       time: interruptTime,
       type: "user_interrupt",
-      metadata: { source: "barge-in", outcome, native: nativeFired },
+      ...reaction,
+      metadata: { source: "barge-in", outcome, native: nativeFired, cancel },
     });
   }
 

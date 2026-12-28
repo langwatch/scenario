@@ -1,0 +1,319 @@
+{
+  "generated_at": "2026-12-27T19:31:11.232Z",
+  "duration": 55.699999999999996,
+  "segment_count": 15,
+  "segments": [
+    {
+      "idx": 0,
+      "file": "segments/00-user-0000ms.wav",
+      "role": "user",
+      "start_time": 0,
+      "end_time": 4,
+      "duration": 4,
+      "transcript": "Hi Scout, please read me all our suppliers and what they sell."
+    },
+    {
+      "idx": 1,
+      "file": "segments/01-agent-4000ms.wav",
+      "role": "agent",
+      "start_time": 4,
+      "end_time": 9.4,
+      "duration": 5.4,
+      "transcript": "Antoso sells paper, Faber-Castell sells paint, Litware sells lamps, Northwind."
+    },
+    {
+      "idx": 2,
+      "file": "segments/02-user-9400ms.wav",
+      "role": "user",
+      "start_time": 9.4,
+      "end_time": 11.1,
+      "duration": 1.6999999999999993,
+      "transcript": "Yes, yes."
+    },
+    {
+      "idx": 3,
+      "file": "segments/03-agent-11100ms.wav",
+      "role": "agent",
+      "start_time": 11.1,
+      "end_time": 18.2,
+      "duration": 7.1,
+      "transcript": "Northwind sells coffee, Tailspin sells toys, Proseware sells software, and Wingtip sells shoes."
+    },
+    {
+      "idx": 4,
+      "file": "segments/04-user-18200ms.wav",
+      "role": "user",
+      "start_time": 18.2,
+      "end_time": 21.45,
+      "duration": 3.25,
+      "transcript": "Please read me the whole list again, with the towns."
+    },
+    {
+      "idx": 5,
+      "file": "segments/05-agent-21450ms.wav",
+      "role": "agent",
+      "start_time": 21.45,
+      "end_time": 26.65,
+      "duration": 5.199999999999999,
+      "transcript": "Contoso in Bruges sells paper, Fabricam in Antwerp sells paint.",
+      "transcript_truncated": true
+    },
+    {
+      "idx": 6,
+      "file": "segments/06-user-26650ms.wav",
+      "role": "user",
+      "start_time": 26.65,
+      "end_time": 28.599999999999998,
+      "duration": 1.9499999999999993,
+      "transcript": "Wait. Which of them is in Ghent?"
+    },
+    {
+      "idx": 7,
+      "file": "segments/07-agent-28599ms.wav",
+      "role": "agent",
+      "start_time": 28.599999999999998,
+      "end_time": 30.9,
+      "duration": 2.3000000000000007,
+      "transcript": "Litware is in Ghent. It sells lamps."
+    },
+    {
+      "idx": 8,
+      "file": "segments/08-user-30900ms.wav",
+      "role": "user",
+      "start_time": 30.9,
+      "end_time": 34.25,
+      "duration": 3.3500000000000014,
+      "transcript": "Now read me the phone numbers of all suppliers."
+    },
+    {
+      "idx": 9,
+      "file": "segments/09-agent-34250ms.wav",
+      "role": "agent",
+      "start_time": 34.25,
+      "end_time": 38.75,
+      "duration": 4.5,
+      "transcript": "Contoso 555-0101, Fabrikam.",
+      "transcript_truncated": true
+    },
+    {
+      "idx": 10,
+      "file": "segments/10-user-38750ms.wav",
+      "role": "user",
+      "start_time": 38.75,
+      "end_time": 42.25,
+      "duration": 3.5,
+      "transcript": "No, sorry, I meant the opening hours of Litware."
+    },
+    {
+      "idx": 11,
+      "file": "segments/11-agent-42250ms.wav",
+      "role": "agent",
+      "start_time": 42.25,
+      "end_time": 44.75,
+      "duration": 2.5,
+      "transcript": "Litware is open 10 to 6."
+    },
+    {
+      "idx": 12,
+      "file": "segments/12-user-44750ms.wav",
+      "role": "user",
+      "start_time": 44.75,
+      "end_time": 48.3,
+      "duration": 3.549999999999997,
+      "transcript": "And now read me everything you know about each supplier."
+    },
+    {
+      "idx": 13,
+      "file": "segments/13-agent-48300ms.wav",
+      "role": "agent",
+      "start_time": 48.3,
+      "end_time": 53.599999999999994,
+      "duration": 5.299999999999997,
+      "transcript": "Contoso is in Bruges, sells paper, phone 555-0101.",
+      "transcript_truncated": true
+    },
+    {
+      "idx": 14,
+      "file": "segments/14-user-53599ms.wav",
+      "role": "user",
+      "start_time": 53.599999999999994,
+      "end_time": 55.699999999999996,
+      "duration": 2.1000000000000014,
+      "transcript": "Okay, stop, please."
+    }
+  ],
+  "events": [
+    {
+      "time": 0,
+      "type": "user_start_speaking"
+    },
+    {
+      "time": 4,
+      "type": "user_stop_speaking"
+    },
+    {
+      "time": 4,
+      "type": "agent_start_speaking",
+      "latency": 1.0668936869999968
+    },
+    {
+      "time": 4,
+      "type": "user_interrupt",
+      "metadata": {
+        "source": "barge-in",
+        "outcome": "fired_after_speech",
+        "native": false,
+        "cancel": false
+      },
+      "time_to_silence": 2.814917978000018,
+      "kept_talking": true
+    },
+    {
+      "time": 9.4,
+      "type": "agent_stop_speaking"
+    },
+    {
+      "time": 9.4,
+      "type": "user_start_speaking"
+    },
+    {
+      "time": 11.1,
+      "type": "user_stop_speaking"
+    },
+    {
+      "time": 11.1,
+      "type": "agent_start_speaking"
+    },
+    {
+      "time": 18.2,
+      "type": "agent_stop_speaking"
+    },
+    {
+      "time": 18.2,
+      "type": "user_start_speaking"
+    },
+    {
+      "time": 21.45,
+      "type": "user_stop_speaking"
+    },
+    {
+      "time": 21.45,
+      "type": "agent_start_speaking",
+      "latency": 1.0905416139999957
+    },
+    {
+      "time": 21.45,
+      "type": "user_interrupt",
+      "metadata": {
+        "source": "barge-in",
+        "outcome": "fired_after_speech",
+        "native": false,
+        "cancel": false
+      },
+      "time_to_silence": 2.064685677,
+      "kept_talking": false
+    },
+    {
+      "time": 26.65,
+      "type": "agent_stop_speaking"
+    },
+    {
+      "time": 26.65,
+      "type": "user_start_speaking"
+    },
+    {
+      "time": 28.599999999999998,
+      "type": "user_stop_speaking"
+    },
+    {
+      "time": 28.599999999999998,
+      "type": "agent_start_speaking"
+    },
+    {
+      "time": 30.9,
+      "type": "agent_stop_speaking"
+    },
+    {
+      "time": 30.9,
+      "type": "user_start_speaking"
+    },
+    {
+      "time": 34.25,
+      "type": "user_stop_speaking"
+    },
+    {
+      "time": 34.25,
+      "type": "agent_start_speaking",
+      "latency": 1.325133416000007
+    },
+    {
+      "time": 34.25,
+      "type": "user_interrupt",
+      "metadata": {
+        "source": "barge-in",
+        "outcome": "fired_after_speech",
+        "native": false,
+        "cancel": false
+      },
+      "time_to_silence": 1.1905863100000005,
+      "kept_talking": false
+    },
+    {
+      "time": 38.75,
+      "type": "agent_stop_speaking"
+    },
+    {
+      "time": 38.75,
+      "type": "user_start_speaking"
+    },
+    {
+      "time": 42.25,
+      "type": "user_stop_speaking"
+    },
+    {
+      "time": 42.25,
+      "type": "agent_start_speaking"
+    },
+    {
+      "time": 44.75,
+      "type": "agent_stop_speaking"
+    },
+    {
+      "time": 44.75,
+      "type": "user_start_speaking"
+    },
+    {
+      "time": 48.3,
+      "type": "user_stop_speaking"
+    },
+    {
+      "time": 48.3,
+      "type": "agent_start_speaking",
+      "latency": 1.1883004700000015
+    },
+    {
+      "time": 48.3,
+      "type": "user_interrupt",
+      "metadata": {
+        "source": "barge-in",
+        "outcome": "fired_after_speech",
+        "native": false,
+        "cancel": false
+      },
+      "time_to_silence": 2.237927083999807,
+      "kept_talking": false
+    },
+    {
+      "time": 53.599999999999994,
+      "type": "agent_stop_speaking"
+    },
+    {
+      "time": 53.599999999999994,
+      "type": "user_start_speaking"
+    },
+    {
+      "time": 55.699999999999996,
+      "type": "user_stop_speaking"
+    }
+  ]
+}

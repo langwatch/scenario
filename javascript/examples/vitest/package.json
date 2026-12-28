@@ -15,6 +15,7 @@
   "license": "ISC",
   "devDependencies": {
     "@amiceli/vitest-cucumber": "^7.0.0",
+    "@types/ws": "^8.18.1",
     "concurrently": "^10.0.5",
     "dotenv": "^17.2.3",
     "dotenv-cli": "^11.0.0",
@@ -31,6 +32,7 @@
     "openai": "^6.9.1",
     "vite": "^8.2.1",
     "vitest": "^4.1.12",
+    "ws": "^8.23.4",
     "zod": "^4.1.13"
   }
 }

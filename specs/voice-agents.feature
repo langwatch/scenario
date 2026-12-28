@@ -896,6 +896,20 @@ Feature: Voice agent testing in Scenario SDK
     When the demo script runs via scenario.run()
     Then the agent's reply was cut off and it pivoted to the new topic
 
+  @e2e @ts-interruption-reactions-demo
+  Scenario Outline: Demo: how an agent reacts when the caller speaks over it
+    # The turn-taking model stops for every sound, a full duplex one does not.
+    Given a voice agent on <model> that reads out a list
+    When the caller says yes, asks, corrects and stops it with cancel: false
+    Then the agent keeps talking through the yes: <keeps_talking>
+    And it falls silent in time for the question, the correction and the stop
+    And its answers fit what the caller asked last
+
+    Examples:
+      | model            | keeps_talking |
+      | gpt-live-1.2     | true          |
+      | gpt-realtime-2.1 | false         |
+
   @e2e @ts-gemini-live-interruption-demo
   Scenario: Demo — Gemini Live interruption (server VAD barge-in)
     # Covers: Gemini Live has no client cancel — server VAD detects the overlap
