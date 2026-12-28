@@ -25,8 +25,15 @@ import { context } from "@opentelemetry/api";
 import type { Span } from "@opentelemetry/api";
 import type { VoiceAgentAdapter } from "./adapter";
 import { PendingTransportError } from "./adapters/pending-transport-error";
-import { type AgentPlayback, agentPlayback, forgetAgentPlayback } from "./agent-playback";
+import {
+  type AgentPlayback,
+  agentPlayback,
+  forgetAgentPlayback,
+  playbackNow,
+} from "./agent-playback";
 import { AudioChunk, silentChunk } from "./audio-chunk";
+import { type PersonVoice, sendUserSound, voicesOf } from "./group-call";
+import { listen } from "./listen";
 import { createAudioMessage, extractAudio } from "./messages";
 import { VoiceRecordingRuntime } from "./recording.runtime";
 import type {
@@ -329,7 +336,10 @@ export async function defaultVoiceCall(
   // PendingTransportError across every leaf, not a transport-specific
   // null-deref or silent hang.
   // Sound the caller heard before a hang-up still becomes a turn.
-  if (!adapter.isConnected() && !agentPlayback(adapter).hasRest) {
+  const playback = agentPlayback(adapter);
+  playback.isKnown = true;
+  playback.spokeAfter = undefined;
+  if (!adapter.isConnected() && !playback.hasRest) {
     if (adapter.agentHungUp) {
       // The AGENT ended the call on purpose (#839) — hosted agents routinely
       // invoke a hangup tool right after their farewell, which closes the
@@ -386,7 +396,13 @@ async function runVoiceTurn(
   const recorder = new AdapterRecorder(state);
 
   const incoming = extractIncomingAudio(input.newMessages);
-  if (incoming) {
+  const voices = voicesOf(input.newMessages.at(-1));
+  const playback = agentPlayback(adapter);
+  const { listening } = playback;
+  const sendIncoming = async (): Promise<void> => {
+    if (!incoming) return;
+    // An adapter can take the sound sooner than it plays for the agent.
+    const soundEnd = listening && playbackNow() + incoming.durationSeconds;
     // #747 — BEFORE committing this user turn, reconcile any audio still queued
     // from the PRIOR agent turn. At this instant (the user is replying; the
     // hosted agent has not begun its next reply) queued agent audio can only be
@@ -401,11 +417,12 @@ async function runVoiceTurn(
       "voice.audio.send",
       { "voice.audio.bytes": incoming.data.length },
       async () => {
-        await adapter.sendAudio(incoming);
+        await sendUserSound(adapter, incoming, voices);
+        if (listening) await adapter.callerSoundPlayed?.();
       },
     );
     feedVad(adapter, incoming);
-    recorder.recordUser(incoming);
+    recorder.recordUser(incoming, voices, soundEnd && soundEnd - playbackNow());
     // This agent turn REPLIES to a user turn → turn-scope the transcript the
     // back-fill below reads: null any value the adapter still holds from a PRIOR
     // turn, so attachAgentTurnTranscript picks up only what THIS reply produces
@@ -418,20 +435,40 @@ async function runVoiceTurn(
     // greeting, whose transcript is legitimately set on connect BEFORE this
     // drain — is NOT wiped. Single owner of per-turn transcript scoping for the
     // shared call() path.
-    resetAgentTurnTranscript(adapter);
-  }
+    if (!listening) resetAgentTurnTranscript(adapter);
+  };
+  if (!listening) await sendIncoming();
+  const lastWordAt = playbackNow();
 
-  const playback = agentPlayback(adapter);
   if (incoming) playback.textUnsure = false;
   const rest = playback.takeRest();
   let merged: AudioChunk;
   if (rest) {
     merged = rest;
+  } else if (listening) {
+    resetAgentTurnTranscript(adapter);
+    await voiceSpan("voice.audio.receive", {}, async (span) => {
+      await listen({
+        adapter,
+        playback,
+        listening,
+        soundSeconds: incoming?.durationSeconds ?? 0,
+        send: sendIncoming,
+        onSpeech: (inSeconds) => recorder.markAgentStart(inSeconds),
+      });
+      const spoke = playback.spokeAfter !== undefined;
+      span.setAttribute("voice.audio.terminated_reason", spoke ? "tail_silence" : "stayed_silent");
+    });
+    const { data } = playback.heard();
+    if (data.length === 0) return [];
+    merged = new AudioChunk({ data, transcript: listening.transcript });
   } else {
     playback.startTurn();
     merged = await drainAgentResponse(adapter, speakingEvent, () => {
       recorder.markAgentStart();
     });
+    const { talkStart } = playback;
+    playback.spokeAfter = talkStart && talkStart - lastWordAt;
     if (playback.holdTurnOpen) {
       merged = playback.splitAtCutIn(adapter.responseTailSilence) ?? merged;
     }
@@ -787,6 +824,8 @@ async function drainInner(
   try {
     first = await adapter.receiveAudio(responseTimeout);
   } catch (err) {
+    const waited = (performance.now() - receiveStart) / 1000;
+    agentPlayback(adapter).timedOut = waited >= responseTimeout * 0.9;
     span.setAttribute("voice.audio.terminated_reason", "first_chunk_timeout");
     throw err;
   }
@@ -916,17 +955,18 @@ export class AdapterRecorder {
   private agentStartWall: number | null = null;
   constructor(private readonly state: VoiceExecutorState | null) {}
 
-  recordUser(chunk: AudioChunk): void {
+  /** @param endsIn Seconds until the sound has played, when it was sent sooner. */
+  recordUser(chunk: AudioChunk, voices?: PersonVoice[], endsIn = 0): void {
     if (!this.state || chunk.data.length === 0) return;
     // Wall-clock end of the user turn — kept for the latency measurement, NOT
     // for the segment timestamps (those are byte-accurate, see below).
-    this.userEndWall = nowOffset(this.state);
-    writeUserSegment(this.state, chunk);
+    this.userEndWall = nowOffset(this.state) + Math.max(0, endsIn);
+    writeUserSegment(this.state, chunk, voices);
   }
 
-  markAgentStart(): void {
+  markAgentStart(inSeconds = 0): void {
     if (!this.state) return;
-    this.agentStartWall = nowOffset(this.state);
+    this.agentStartWall = nowOffset(this.state) + inSeconds;
   }
 
   recordAgent(chunk: AudioChunk): void {
@@ -965,10 +1005,24 @@ export class AdapterRecorder {
 export function writeUserSegment(
   state: VoiceExecutorState,
   chunk: AudioChunk,
+  voices?: PersonVoice[],
 ): void {
   if (chunk.data.length === 0) return;
   fireAudioChunk(state, chunk);
   const { start, end } = layNextSegment(state, "user", chunk);
+  if (voices) {
+    const events = voices.flatMap(({ user, startsAt, audio }): VoiceEvent[] => {
+      const time = start + startsAt;
+      const stop = time + audio.durationSeconds;
+      const metadata = { user };
+      return [
+        { time, type: "user_start_speaking", metadata },
+        { time: stop, type: "user_stop_speaking", metadata },
+      ];
+    });
+    events.sort((a, b) => a.time - b.time).forEach((event) => appendEvent(state, event));
+    return;
+  }
   appendEvent(state, { time: start, type: "user_start_speaking" });
   appendEvent(state, { time: end, type: "user_stop_speaking" });
 }

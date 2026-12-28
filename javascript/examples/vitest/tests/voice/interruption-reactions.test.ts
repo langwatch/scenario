@@ -95,6 +95,7 @@ describeFeature(
     Bind(
       "Demo: how an agent reacts when the caller speaks over it",
       ({ Given, When, Then, And }, { model, keeps_talking }) => {
+        let call: Promise<ScenarioResult> | undefined;
         let result: ScenarioResult;
         const cutIns = () =>
           (result.timeline ?? []).filter((event) => event.type === "user_interrupt");
@@ -102,7 +103,9 @@ describeFeature(
         Given("a voice agent on <model> that reads out a list", () => {});
 
         When("the caller says yes, asks, corrects and stops it with cancel: false", async () => {
-          result = await callAgent(model);
+          // A failed step is tried again, which must not pay for a second call.
+          call ??= callAgent(model);
+          result = await call;
           const name = String(model).split("/").pop()!.replace(/\W/g, "_");
           saveDemoRecording(result.audio, `interruption_reactions_${name}`, {
             downsampleHz: 8000,

@@ -3,7 +3,8 @@
  * synthesis and every run hears the same voice.
  *
  * A line's clip is `caller-clips/<its words, joined by dashes>.wav`, PCM16 mono
- * at 24 kHz. To add a line, save a clip under that name.
+ * at 24 kHz. To add a line, save a clip under that name. A caller with a name has
+ * a folder of its own there, `caller-clips/ada/` for `new RecordedCaller("Ada")`.
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -35,6 +36,14 @@ function readClip(path: string): Uint8Array {
 
 export class RecordedCaller extends UserSimulatorAgentAdapter {
   readonly voice = "recorded";
+  private readonly clips: string = CLIPS;
+
+  constructor(name?: string) {
+    super();
+    if (!name) return;
+    this.name = name;
+    this.clips = resolve(CLIPS, name.toLowerCase());
+  }
 
   async call(): Promise<never> {
     throw new Error("RecordedCaller only speaks the lines of a script");
@@ -45,7 +54,7 @@ export class RecordedCaller extends UserSimulatorAgentAdapter {
       .toLowerCase()
       .replace(/[^a-z]+/g, "-")
       .replace(/^-|-$/g, "");
-    const data = readClip(resolve(CLIPS, `${name}.wav`));
+    const data = readClip(resolve(this.clips, `${name}.wav`));
     return voice.createAudioMessage(
       new voice.AudioChunk({ data, transcript: line }),
       "user",

@@ -15,6 +15,7 @@ import {
   PCM16_SAMPLE_RATE,
   PCM16_SAMPLE_WIDTH_BYTES,
 } from "./audio-chunk";
+import type { Listening } from "./listen";
 
 /** RMS (int16 scale) from which a frame counts as sound on a clean line. */
 export const AUDIBLE_RMS = 150;
@@ -23,7 +24,7 @@ const BYTES_PER_SECOND = PCM16_SAMPLE_RATE * PCM16_SAMPLE_WIDTH_BYTES;
 const FRAME_BYTES = FRAME_SECONDS * BYTES_PER_SECOND;
 
 /** Shortest pause that can lie between a reply and the answer to a cut-in. */
-const ANSWER_PAUSE_SECONDS = 0.4;
+export const ANSWER_PAUSE_SECONDS = 0.4;
 /** Sound this long after the caller finished is more than a slow stop. */
 const SLOW_STOP_SECONDS = 0.3;
 /** An agent still talking this long after a cut-in ended did not stop for it. */
@@ -63,6 +64,21 @@ export class AgentPlayback {
   /** True once the agent stopped with sound still waiting to be played. */
   cutShort = false;
 
+  /** Set when the next turn may stay silent, and holds what was heard. */
+  listening?: Listening;
+
+  /** True when no sound came within `responseTimeout`. */
+  timedOut = false;
+
+  /** Set by a turn of the default `call()`, which is the one that can tell. */
+  isKnown = false;
+
+  /** Seconds from the last word to the agent's first in this turn, if it spoke. */
+  spokeAfter?: number;
+
+  /** Seconds from the end of the cut-in to the sound that {@link takeRest} gives. */
+  restAfter?: number;
+
   /** The caller's last cut-in on this turn. */
   cutIn?: CutIn;
 
@@ -79,6 +95,7 @@ export class AgentPlayback {
     this.pieces = [];
     this.queueEnd = 0;
     this.cutShort = false;
+    this.timedOut = false;
     this.cutIn = undefined;
     this.replyText = undefined;
   }
@@ -88,11 +105,19 @@ export class AgentPlayback {
     return isAudible(chunk.data, this.speechRms);
   }
 
-  push(chunk: AudioChunk, now = playbackNow()): void {
-    if (chunk.data.length === 0) return;
+  /** When the agent's first word played in this turn. */
+  get talkStart(): number | undefined {
+    for (const { start } of this.audibleFrames()) return start;
+    return undefined;
+  }
+
+  /** Queue a sound. Returns when it starts to play. */
+  push(chunk: AudioChunk, now = playbackNow()): number {
     const start = Math.max(this.queueEnd, now);
+    if (chunk.data.length === 0) return start;
     this.pieces.push({ start, audio: chunk.data });
     this.queueEnd = start + chunk.durationSeconds;
+    return start;
   }
 
   isPlaying(now = playbackNow()): boolean {
@@ -154,6 +179,12 @@ export class AgentPlayback {
       if (cut < audio.length) after.push({ start, audio: audio.subarray(cut) });
     }
     this.rest = joined(after);
+    this.restAfter = undefined;
+    for (const { start } of this.audibleFrames()) {
+      if (start < pause || !this.cutIn) continue;
+      this.restAfter = start - this.cutIn.end;
+      break;
+    }
     return joined(before);
   }
 
@@ -236,13 +267,16 @@ function joined(pieces: PlayedPiece[]): AudioChunk {
 }
 
 /** Seconds of silence before the first sound in `chunk`. */
-export function leadingSilence(chunk: AudioChunk): number {
+export function leadingSilence(
+  chunk: AudioChunk,
+  threshold = AUDIBLE_RMS,
+): number | undefined {
   for (let at = 0; at < chunk.data.length; at += FRAME_BYTES) {
-    if (isAudible(chunk.data.subarray(at, at + FRAME_BYTES))) {
+    if (isAudible(chunk.data.subarray(at, at + FRAME_BYTES), threshold)) {
       return at / BYTES_PER_SECOND;
     }
   }
-  return 0;
+  return undefined;
 }
 
 function isAudible(frame: Uint8Array, threshold = AUDIBLE_RMS): boolean {

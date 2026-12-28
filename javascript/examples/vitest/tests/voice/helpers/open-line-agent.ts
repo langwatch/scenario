@@ -2,9 +2,9 @@
  * Voice agent on an open line: the microphone never stops, as in a phone call,
  * and the model alone decides when to speak and when to stop.
  *
- * Works with a full duplex model (`gpt-live-*`), which listens while it talks,
- * and with a turn-taking model (`gpt-realtime-*`), which stops as soon as its
- * voice activity detection hears a sound.
+ * Works with a full duplex model (`gpt-live-*`, `gemini-live-duplex-*`), which
+ * listens while it talks, and with a turn-taking model (`gpt-realtime-*`), which
+ * stops as soon as its voice activity detection hears a sound.
  */
 import { AgentRole, voice } from "@langwatch/scenario";
 import { WebSocket } from "ws";
@@ -17,30 +17,46 @@ const AUDIBLE_RMS = 150;
 /** Pauses up to this long are passed on, longer ones end the turn. */
 const PAUSE_MS = 300;
 const CONNECT_TIMEOUT_MS = 30_000;
+/** The rate Google listens at. It speaks at 24 kHz, as OpenAI does. */
+const GOOGLE_MICROPHONE_RATE = 16_000;
 
 const FORMAT = { type: "audio/pcm", rate: RATE };
 
 interface ServerEvent {
-  type: string;
+  /** OpenAI. */
+  type?: string;
   delta?: string;
+  /** Google. */
+  event_type?: string;
+  data?: string;
   delegation?: { id: string };
   error?: { message?: string };
 }
 
-/** Where the two APIs differ. */
+/** Where the APIs differ. */
 interface Protocol {
-  path: (model: string) => string;
+  url: (model: string) => string;
+  headers: () => Record<string, string>;
+  voice: string;
   open: (init: Required<OpenLineAgentInit>) => object;
   ready: string;
-  microphone: string;
+  microphone: (frame: Buffer) => object;
   sound: string;
   /** The server heard the caller, so sound that did not play yet is dropped. */
   callerSpoke?: string;
   close?: object;
 }
 
-const fullDuplex: Protocol = {
-  path: () => "/live/sessions",
+const openai = {
+  url: (path: string) =>
+    (process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/^http/, "ws") + path,
+  headers: () => ({ Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }),
+  voice: "marin",
+};
+
+const gptLive: Protocol = {
+  ...openai,
+  url: () => openai.url("/live/sessions"),
   open: ({ model, instructions, voice }) => ({
     type: "session.start",
     session: {
@@ -52,13 +68,17 @@ const fullDuplex: Protocol = {
     },
   }),
   ready: "session.started",
-  microphone: "session.input_audio.append",
+  microphone: (frame) => ({
+    type: "session.input_audio.append",
+    audio: frame.toString("base64"),
+  }),
   sound: "session.output_audio.delta",
   close: { type: "session.close" },
 };
 
-const turnTaking: Protocol = {
-  path: (model) => `/realtime?model=${encodeURIComponent(model)}`,
+const gptRealtime: Protocol = {
+  ...openai,
+  url: (model) => openai.url(`/realtime?model=${encodeURIComponent(model)}`),
   open: ({ instructions, voice }) => ({
     type: "session.update",
     session: {
@@ -75,10 +95,44 @@ const turnTaking: Protocol = {
     },
   }),
   ready: "session.updated",
-  microphone: "input_audio_buffer.append",
+  microphone: (frame) => ({
+    type: "input_audio_buffer.append",
+    audio: frame.toString("base64"),
+  }),
   sound: "response.output_audio.delta",
   callerSpoke: "input_audio_buffer.speech_started",
 };
+
+const geminiDuplex: Protocol = {
+  url: () =>
+    `${process.env.GEMINI_LIVE_URL ?? "wss://generativelanguage.googleapis.com"}/v1beta/interactions/live`,
+  headers: () => ({
+    "x-goog-api-key": process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY ?? "",
+  }),
+  voice: "Fola",
+  open: ({ model, instructions, voice }) => ({
+    event_type: "interaction.create",
+    model,
+    store: false,
+    system_instruction: instructions,
+    generation_config: {
+      speech_config: [{ voice }],
+      audio_config: { input_stream: `audio/pcm;rate=${GOOGLE_MICROPHONE_RATE}` },
+    },
+  }),
+  ready: "interaction.created",
+  microphone: (frame) => ({
+    event_type: "input.audio.append",
+    data: resample(frame, GOOGLE_MICROPHONE_RATE).toString("base64"),
+  }),
+  sound: "output.audio.append",
+  close: { event_type: "interaction.complete" },
+};
+
+function protocolOf(model: string): Protocol {
+  if (model.includes("gemini-live-duplex")) return geminiDuplex;
+  return model.includes("gpt-live") ? gptLive : gptRealtime;
+}
 
 export interface OpenLineAgentInit {
   model: string;
@@ -108,17 +162,13 @@ export class OpenLineAgent extends voice.VoiceAgentAdapter {
 
   constructor(init: OpenLineAgentInit) {
     super();
-    this.init = { voice: "marin", ...init };
-    this.protocol = init.model.includes("gpt-live") ? fullDuplex : turnTaking;
+    this.protocol = protocolOf(init.model);
+    this.init = { voice: this.protocol.voice, ...init };
   }
 
   async connect(): Promise<void> {
-    const { path, open, ready } = this.protocol;
-    const baseUrl = process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
-    const socket = new WebSocket(
-      baseUrl.replace(/^http/, "ws") + path(this.init.model),
-      { headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` } },
-    );
+    const { url, headers, open, ready } = this.protocol;
+    const socket = new WebSocket(url(this.init.model), { headers: headers() });
     this.socket = socket;
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -137,10 +187,11 @@ export class OpenLineAgent extends voice.VoiceAgentAdapter {
       socket.on("open", () => this.send(open(this.init)));
       socket.on("message", (raw) => {
         const event = JSON.parse(raw.toString()) as ServerEvent;
-        if (event.type === ready) {
+        const type = event.type ?? event.event_type;
+        if (type === ready) {
           clearTimeout(timer);
           resolve();
-        } else if (event.type === "error") fail(new Error(event.error?.message));
+        } else if (type === "error") fail(new Error(event.error?.message));
         else this.onEvent(event);
       });
     });
@@ -186,12 +237,13 @@ export class OpenLineAgent extends voice.VoiceAgentAdapter {
   }
 
   private onEvent(event: ServerEvent): void {
-    if (event.type === this.protocol.sound) {
-      this.onSound(Buffer.from(event.delta ?? "", "base64"));
-    } else if (event.type === this.protocol.callerSpoke) {
+    const type = event.type ?? event.event_type;
+    if (type === this.protocol.sound) {
+      this.onSound(Buffer.from(event.delta ?? event.data ?? "", "base64"));
+    } else if (type === this.protocol.callerSpoke) {
       this.inbox = [];
       this.agentStoppedTalking();
-    } else if (event.type === "session.delegation.created") {
+    } else if (type === "session.delegation.created") {
       this.send({
         type: "session.commentary.append",
         delegation_id: event.delegation?.id,
@@ -214,10 +266,7 @@ export class OpenLineAgent extends voice.VoiceAgentAdapter {
     this.microphone = setInterval(() => {
       while (frames * FRAME_MS < performance.now() - openedAt) {
         frames += 1;
-        this.send({
-          type: this.protocol.microphone,
-          audio: this.nextFrame().toString("base64"),
-        });
+        this.send(this.protocol.microphone(this.nextFrame()));
       }
     }, FRAME_MS / 2);
   }
@@ -241,6 +290,19 @@ export class OpenLineAgent extends voice.VoiceAgentAdapter {
       this.socket.send(JSON.stringify(event));
     }
   }
+}
+
+/** PCM16 at `rate`, with samples in between read off a straight line. */
+function resample(frame: Buffer, rate: number): Buffer {
+  const last = frame.length / 2 - 1;
+  const out = Buffer.alloc(Math.round((frame.length / 2) * (rate / RATE)) * 2);
+  for (let i = 0; i < out.length / 2; i++) {
+    const at = (i * RATE) / rate;
+    const left = frame.readInt16LE(Math.floor(at) * 2);
+    const right = frame.readInt16LE(Math.min(last, Math.floor(at) + 1) * 2);
+    out.writeInt16LE(Math.round(left + (right - left) * (at % 1)), i * 2);
+  }
+  return out;
 }
 
 /** The faint noise of a quiet room. */

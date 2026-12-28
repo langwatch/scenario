@@ -26,6 +26,8 @@ export {
 // ./adapter stays internal (the adapter's `agentSpeakingEvent?` field type).
 export { VoiceAgentAdapter } from "./adapter";
 
+export type { PersonVoice } from "./group-call";
+
 // Per-run voice config (Gap #7) — replaces the removed STT global + configure({stt}).
 export {
   resolveVoiceConfig,
