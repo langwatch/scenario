@@ -79,7 +79,7 @@ beforeAll(async () => {
         } catch (error) {
           console.error(error);
           res.writeHead(500, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "Internal server error" }));
+          res.end(JSON.stringify({ error: String(error) }));
         }
       });
     } else {
@@ -122,7 +122,7 @@ describe("Testing Remote Agents - Judging on Remote Traces", () => {
           body: JSON.stringify({ messages: input.messages }),
         });
         if (!response.ok) {
-          throw new Error(`Remote agent returned HTTP ${response.status}`);
+          throw new Error(`Remote agent returned HTTP ${response.status}: ${await response.text()}`);
         }
         return ((await response.json()) as { response: string }).response;
       },

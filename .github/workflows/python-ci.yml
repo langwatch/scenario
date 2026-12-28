@@ -85,6 +85,8 @@ jobs:
           filters: |
             relevant:
               - 'python/**'
+              # python/tests/voice/test_feature_file_contract.py pins its counts.
+              - 'specs/voice-agents.feature'
               - '.github/workflows/python-ci.yml'
             examples:
               - 'python/examples/**'
@@ -191,6 +193,9 @@ jobs:
         run: ../scripts/ci/examples-suite-gate.sh uv run pytest examples/ -v --tb=short --timeout=300 --junitxml="$EXAMPLES_REPORT"
         env:
           EXAMPLES_TOUCHED: ${{ needs.changes.outputs.examples }}
+          # A release pull request and every run outside a pull request (main)
+          # stay red when the budget stopped the suite.
+          EXAMPLES_MUST_RUN: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--') }}
           EXAMPLES_REPORT: ${{ runner.temp }}/examples-junit.xml
           LANGWATCH_API_KEY: ${{ secrets.LANGWATCH_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

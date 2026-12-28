@@ -92,6 +92,8 @@ for name in ("python-ci.yml", "javascript-ci.yml"):
             print(f"{name}|raw|'{step.get('name')}' runs the suite directly, so a shared-budget outage blocks every unrelated PR")
         elif "EXAMPLES_TOUCHED" not in env:
             print(f"{name}|noenv|'{step.get('name')}' calls the gate without EXAMPLES_TOUCHED, and the gate refuses to guess")
+        elif "release-please--" not in str(env.get("EXAMPLES_MUST_RUN", "")):
+            print(f"{name}|norelease|'{step.get('name')}' does not set EXAMPLES_MUST_RUN for release pull requests, so a release could go green untested")
         elif "EXAMPLES_REPORT" not in env:
             print(f"{name}|noreport|'{step.get('name')}' calls the gate without EXAMPLES_REPORT, so it cannot classify failures per test")
         elif "$EXAMPLES_REPORT" not in run:

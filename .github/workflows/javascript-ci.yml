@@ -154,6 +154,9 @@ jobs:
         run: ../scripts/ci/examples-suite-gate.sh pnpm -F vitest-examples test --reporter=junit --outputFile="$EXAMPLES_REPORT"
         env:
           EXAMPLES_TOUCHED: ${{ needs.changes.outputs.examples }}
+          # A release pull request and every run outside a pull request (main)
+          # stay red when the budget stopped the suite.
+          EXAMPLES_MUST_RUN: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--') }}
           EXAMPLES_REPORT: ${{ runner.temp }}/examples-junit.xml
           LANGWATCH_API_KEY: ${{ secrets.LANGWATCH_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
