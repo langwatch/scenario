@@ -27,7 +27,11 @@ from openai.types.chat import ChatCompletionMessageParam
 from scenario.cache import scenario_cache
 from scenario.agent_adapter import AgentAdapter
 from scenario.config import ModelConfig, ScenarioConfig
-from scenario.config.model import is_langwatch_model, resolve_langwatch_model
+from scenario.config.model import (
+    LangWatchModelParams,
+    is_langwatch_model,
+    resolve_langwatch_model,
+)
 
 from ._error_messages import agent_not_configured_error_message
 from ._utils.provider_compat import ProviderCompat
@@ -576,12 +580,10 @@ class JudgeAgent(AgentAdapter):
             raise Exception(agent_not_configured_error_message("JudgeAgent"))
 
         if is_langwatch_model(self.model):
-            if api_key or api_base:
-                raise ValueError(
-                    f"{self.model} takes its key from LANGWATCH_API_KEY and its address from "
-                    "LANGWATCH_ENDPOINT; remove api_key and api_base from this JudgeAgent."
-                )
             self._use_langwatch_model(
+                resolve_langwatch_model(
+                    self.model, has_provider_override=bool(api_key or api_base)
+                ),
                 own_extra_params=extra_params,
                 own_temperature=temperature,
                 own_max_tokens=max_tokens,
@@ -589,12 +591,12 @@ class JudgeAgent(AgentAdapter):
 
     def _use_langwatch_model(
         self,
+        params: LangWatchModelParams,
         own_extra_params: dict,
         own_temperature: float,
         own_max_tokens: Optional[int],
     ) -> None:
         """Point the judge at LangWatch Judge (preview) with the LangWatch API key."""
-        params = resolve_langwatch_model(self.model)
         self.model = params.model
         self.api_base = params.api_base
         self.api_key = params.api_key
@@ -1177,8 +1179,6 @@ Your goal is to decide if the conversation has collected enough information to e
         digest, is_large_span_trace = self._build_trace_digest(spans)
         is_large_trace = is_large_span_trace or view.is_large_transcript
 
-        logger.debug(f"OpenTelemetry traces built: {digest[:200]}...")
-
         content_for_judge = _render_judge_content(
             transcript=view.transcript_for_prompt,
             traces_digest=digest,
@@ -1453,6 +1453,8 @@ mark a criterion inconclusive when the conversation ended before the evidence fo
         logger.debug(
             "Trace digest built",
             extra={
+                "span_count": len(spans),
+                "digest_chars": len(digest),
                 "is_large_trace": is_large_trace,
                 "estimated_tokens": estimate_tokens(full_digest),
             },

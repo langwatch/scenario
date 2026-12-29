@@ -1,6 +1,8 @@
 """Tests for JudgeAgent progressive trace discovery."""
 
 import json
+import logging
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -121,6 +123,38 @@ class TestBuildTraceDigestSmallTrace:
             # Content should include full attributes
             user_msg = call_kwargs["messages"][1]
             assert "gen_ai.prompt" in user_msg["content"]
+
+    @pytest.mark.asyncio
+    async def test_verdict_keeps_span_contents_out_of_debug_logs(
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only the verdict request should contain span attributes and events."""
+        monkeypatch.setenv("LANGWATCH_API_KEY", "sk-lw-test")
+        span = create_mock_span(
+            span_id=1,
+            name="llm.call",
+            attributes={"gen_ai.prompt": "private-prompt"},
+            events=[SimpleNamespace(name="private-event", attributes={})],
+        )
+        judge = JudgeAgent(
+            criteria=["Test"],
+            model="langwatch/judge-preview",
+            span_collector=create_mock_collector([span]),
+        )
+        request = create_base_input()
+        request.judgment_request = JudgmentRequest()
+        verdict = {"criteria": {"test": "true"}, "reasoning": "OK", "verdict": "success"}
+        with caplog.at_level(logging.DEBUG, logger="scenario"), patch(
+            "scenario.judge_agent.litellm.completion",
+            return_value=mock_litellm_response("finish_test", verdict),
+        ) as completion:
+            await judge.call(request)
+
+        records = [record for record in caplog.records if record.name == "scenario"]
+        for value in ("private-prompt", "private-event"):
+            assert value in completion.call_args.kwargs["messages"][1]["content"]
+            assert all(value not in str(vars(record)) for record in records)
+        assert any(vars(record).get("span_count") == 1 for record in records)
 
     @pytest.mark.asyncio
     async def test_no_progressive_tools_for_small_trace(self) -> None:
