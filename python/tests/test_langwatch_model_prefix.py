@@ -202,10 +202,13 @@ def test_missing_langwatch_api_key_fails_before_any_call(monkeypatch):
         JudgeAgent(criteria=["is polite"], model="langwatch/judge-preview")
 
 
-def test_another_langwatch_model_names_the_judge_model():
+@pytest.mark.parametrize(
+    "own", [{}, {"api_key": "sk-mine"}, {"api_base": "https://mine.example.com"}]
+)
+def test_another_langwatch_model_names_the_judge_model(own: dict[str, Any]) -> None:
     """@scenario Another langwatch/ model fails before any call and names the judge model"""
     with pytest.raises(ValueError, match="langwatch/judge-preview"):
-        JudgeAgent(criteria=["is polite"], model="langwatch/evals-preview")
+        JudgeAgent(criteria=["is polite"], model="langwatch/evals-preview", **own)
 
 
 def test_user_simulator_refuses_a_langwatch_model():

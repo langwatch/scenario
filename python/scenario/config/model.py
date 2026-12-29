@@ -90,7 +90,9 @@ def is_langwatch_model(model: Optional[str]) -> bool:
     return isinstance(model, str) and model.startswith(LANGWATCH_MODEL_PREFIX)
 
 
-def resolve_langwatch_model(model: str) -> LangWatchModelParams:
+def resolve_langwatch_model(
+    model: str, *, has_provider_override: bool = False
+) -> LangWatchModelParams:
     """
     Resolve a `langwatch/` model id for the judge from LANGWATCH_API_KEY, LANGWATCH_ENDPOINT
     and LANGWATCH_PROJECT_ID. Raises ValueError, before any call, when it cannot judge.
@@ -101,6 +103,11 @@ def resolve_langwatch_model(model: str) -> LangWatchModelParams:
         raise ValueError(
             f"{model} cannot judge scenarios. The judge takes {LANGWATCH_JUDGE_MODEL}, "
             "LangWatch Judge (preview)."
+        )
+    if has_provider_override:
+        raise ValueError(
+            f"{model} takes its key from LANGWATCH_API_KEY and its address from "
+            "LANGWATCH_ENDPOINT; remove api_key and api_base from this JudgeAgent."
         )
     settings = LangWatchSettings()
     if not settings.api_key:
