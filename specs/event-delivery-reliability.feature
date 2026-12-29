@@ -66,7 +66,7 @@ Feature: Event delivery reliability
   Scenario: A permanently failing endpoint never fails the scenario run
     Given an event endpoint that always fails
     When an event is published to the event bus and the bus drains
-    Then the event is dropped with a warning after the retry limit
+    Then the event is dropped after the retry limit and counted as one event not stored
     And the drain returns without raising
 
   @integration
@@ -88,3 +88,42 @@ Feature: Event delivery reliability
     Given a bus that already delivered an event and drained
     When a new event stream is subscribed and a second event is published
     Then the second event is delivered after the second drain
+
+  @integration
+  Scenario: A run whose every event is refused says so once at its end
+    Given an event endpoint that refuses every event with a reason
+    When a scenario run's events are published and the bus drains
+    Then one line says LangWatch stored none of the run's events, so the run is not in LangWatch
+    And the line gives the server's reason
+    And each refusal on its own is logged only at debug level
+
+  @integration
+  Scenario: A run with some events refused says how many at its end
+    Given an event endpoint that refuses some of a run's events
+    When the run's events are published and the bus drains
+    Then one line says how many of the run's events LangWatch did not store, and why
+
+  @integration
+  Scenario: A run whose every event is stored prints nothing extra
+    Given an event endpoint that stores every event
+    When a scenario run's events are published and the bus drains
+    Then no line about events not stored is written
+
+  @integration
+  Scenario: A drain that gives up says only what it knows, and a later refusal shows on its own
+    Given an event endpoint that answers only after the drain deadline
+    When the bus drains and gives up waiting
+    Then the line counts only the events refused so far and does not say the run is not in LangWatch
+    And a refusal that arrives later is logged on its own, never counted in the next run
+
+  @integration
+  Scenario: Two runs on one bus are counted apart
+    Given two scenario runs that share one event bus
+    When one run's events are refused and the other's are stored
+    Then only the refused run gets a line
+
+  @integration
+  Scenario: A passing run under pytest shows the line in its report
+    Given a passing scenario run under pytest whose events are all refused
+    When pytest prints the scenario report at the end
+    Then the report shows the line once, after the transcripts

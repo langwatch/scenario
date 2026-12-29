@@ -161,6 +161,8 @@ class ScenarioEventBus:
         # Per scenario run: a bus can be reused, or shared by runs at the same
         # time, so the counts are kept apart and reported at drain.
         self._deliveries: Dict[str, _RunDelivery] = {}
+        # The line each run showed, kept for a report printed later (the pytest plugin's).
+        self._shown_lines: Dict[str, str] = {}
         self._deliveries_lock = threading.Lock()
         # Runs queued since the last drain, and runs whose drain gave up waiting: a refusal for
         # one of those is shown on its own, whatever run the bus serves next.
@@ -409,13 +411,23 @@ class ScenarioEventBus:
             if not drained:
                 self._gave_up_runs |= self._queued_runs
             self._queued_runs = set()
-        messages = [_undelivered_events_message(d, drained=drained) for d in deliveries.values()]
-        if not any(messages):
+        messages = {
+            run_id: message
+            for run_id, delivery in deliveries.items()
+            if (message := _undelivered_events_message(delivery, drained=drained)) is not None
+        }
+        if not messages:
             return
+        with self._deliveries_lock:
+            self._shown_lines.update(messages)
         _flush_stdout()
-        for message in messages:
-            if message is not None:
-                self.logger.warning(message)
+        for message in messages.values():
+            self.logger.warning(message)
+
+    def undelivered_events_line(self, scenario_run_id: str) -> Optional[str]:
+        """The line a drained run showed because LangWatch did not store its events, if any."""
+        with self._deliveries_lock:
+            return self._shown_lines.get(scenario_run_id)
 
     def subscribe_to_events(self, event_stream: Observable) -> None:
         """

@@ -35,12 +35,23 @@ type RunDelivery = { posted: number; notStored: number; reason?: string };
 
 /**
  * The reason to show for an event that was not stored: the reason the
- * reporter read from the server, else the error itself.
+ * reporter read from the server, else the error itself, with its cause.
  */
 function deliveryFailureReason(error: unknown): string {
   const reason = (error as { reason?: unknown } | null)?.reason;
   if (typeof reason === "string" && reason.length > 0) return reason;
-  return error instanceof Error ? error.message : String(error);
+  if (!(error instanceof Error)) return String(error);
+  // Node's fetch says only "fetch failed"; what went wrong is in its cause.
+  const cause = causeOf(error);
+  return cause ? `${error.message} (${cause})` : error.message;
+}
+
+/** An error cause's code, else its message. */
+function causeOf(error: Error): string | undefined {
+  const cause = error.cause as { code?: unknown; message?: unknown } | undefined;
+  if (typeof cause?.code === "string" && cause.code.length > 0) return cause.code;
+  if (typeof cause?.message === "string" && cause.message.length > 0) return cause.message;
+  return undefined;
 }
 
 /** The one line a run shows when LangWatch did not store some of its events. */

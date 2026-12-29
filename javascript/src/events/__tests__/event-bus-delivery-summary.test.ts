@@ -91,6 +91,7 @@ describe("EventBus delivery summary", () => {
     vi.restoreAllMocks();
   });
 
+  /** @scenario "A run whose every event is refused says so once at its end" */
   it("says once that the run is not in LangWatch when every event is refused", async () => {
     await run(() => new Response(REFUSAL_BODY, { status: 403 }));
 
@@ -99,6 +100,7 @@ describe("EventBus delivery summary", () => {
     ]);
   });
 
+  /** @scenario "A run with some events refused says how many at its end" */
   it("says how many were not stored when some events are refused", async () => {
     await run((body) =>
       body.includes("SCENARIO_RUN_STARTED")
@@ -119,6 +121,7 @@ describe("EventBus delivery summary", () => {
     ]);
   });
 
+  /** @scenario "A run whose every event is stored prints nothing extra" */
   it("prints nothing extra when every event is stored", async () => {
     await run(() => new Response("{}", { status: 200 }));
 
@@ -133,6 +136,7 @@ describe("EventBus delivery summary", () => {
     ]);
   });
 
+  /** @scenario "A drain that gives up says only what it knows, and a later refusal shows on its own" */
   it("says what it knows when drain gives up waiting, and shows a later refusal on its own", async () => {
     let refuseLate: (() => void) | undefined;
     vi.stubGlobal(
@@ -166,6 +170,33 @@ describe("EventBus delivery summary", () => {
     );
   });
 
+  /** @scenario "A permanently failing endpoint never fails the scenario run" */
+  it("counts an event tried three times as one event not stored", async () => {
+    const answer = vi.fn(() => new Response("oops", { status: 500 }));
+    await run(answer, runEvents().slice(0, 1));
+
+    expect(answer).toHaveBeenCalledTimes(3);
+    expect(shownLines()).toEqual([
+      "[scenario.events.EventBus] LangWatch did not store the one event of this scenario run, so the run is not in LangWatch. Reason: HTTP 500",
+    ]);
+  });
+
+  it("gives the cause when LangWatch cannot be reached", async () => {
+    const unreachable = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:9"), {
+        code: "ECONNREFUSED",
+      }),
+    });
+    await run(() => {
+      throw unreachable;
+    }, runEvents().slice(0, 1));
+
+    expect(shownLines()).toEqual([
+      "[scenario.events.EventBus] LangWatch did not store the one event of this scenario run, so the run is not in LangWatch. Reason: fetch failed (ECONNREFUSED)",
+    ]);
+  });
+
+  /** @scenario "Two runs on one bus are counted apart" */
   it("counts two runs on one bus apart", async () => {
     const [a, b] = [runEvents("run-refused"), runEvents("run-stored")];
     await run(

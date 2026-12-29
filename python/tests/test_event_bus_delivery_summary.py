@@ -109,6 +109,7 @@ def _quiet_greeting(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_all_events_refused_says_once_that_the_run_is_not_in_langwatch(
     caplog: LogCaptureFixture,
 ) -> None:
+    """Scenario: A run whose every event is refused says so once at its end."""
     respx.post(EVENTS_URL).mock(return_value=httpx.Response(403, json=REFUSAL_BODY))
 
     shown = _run(caplog)
@@ -121,6 +122,7 @@ def test_all_events_refused_says_once_that_the_run_is_not_in_langwatch(
 
 @respx.mock
 def test_some_events_refused_says_how_many(caplog: LogCaptureFixture) -> None:
+    """Scenario: A run with some events refused says how many at its end."""
     def answer(request: httpx.Request) -> httpx.Response:
         if b"SCENARIO_RUN_STARTED" in request.content:
             return httpx.Response(200, json={})
@@ -152,6 +154,7 @@ def test_refusal_without_a_json_reason_names_the_status(
 
 @respx.mock
 def test_all_events_stored_prints_nothing_extra(caplog: LogCaptureFixture) -> None:
+    """Scenario: A run whose every event is stored prints nothing extra."""
     respx.post(EVENTS_URL).mock(return_value=httpx.Response(200, json={}))
 
     shown = _run(caplog)
@@ -181,6 +184,7 @@ def test_a_reused_bus_counts_each_run_on_its_own(caplog: LogCaptureFixture) -> N
 
 @respx.mock
 def test_two_runs_on_one_bus_are_counted_apart(caplog: LogCaptureFixture) -> None:
+    """Scenario: Two runs on one bus are counted apart."""
     def answer(request: httpx.Request) -> httpx.Response:
         if b"run-refused" in request.content:
             return httpx.Response(403, json=REFUSAL_BODY)
@@ -205,6 +209,7 @@ def test_two_runs_on_one_bus_are_counted_apart(caplog: LogCaptureFixture) -> Non
 def test_a_drain_that_gives_up_waiting_says_what_it_knows_and_later_refusals_still_show(
     monkeypatch: pytest.MonkeyPatch, caplog: LogCaptureFixture
 ) -> None:
+    """Scenario: A drain that gives up says only what it knows, and a later refusal shows on its own."""
     import asyncio
     from typing import Any, Dict
 
@@ -245,6 +250,7 @@ def test_a_drain_that_gives_up_waiting_says_what_it_knows_and_later_refusals_sti
 def test_a_late_refusal_of_a_run_that_gave_up_is_not_counted_in_the_next_run(
     monkeypatch: pytest.MonkeyPatch, caplog: LogCaptureFixture
 ) -> None:
+    """Scenario: A drain that gives up says only what it knows, and a later refusal shows on its own."""
     import asyncio
     from typing import Any, Dict
 

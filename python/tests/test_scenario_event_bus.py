@@ -225,7 +225,9 @@ def _drain_with_deadline(bus: ScenarioEventBus, timeout: float = 10.0) -> None:
 
 @pytest.mark.asyncio
 async def test_permanently_failing_endpoint_drops_event_and_never_raises(caplog):
-    """When every attempt fails, the event is dropped after max_retries, drain()
+    """Scenario: A permanently failing endpoint never fails the scenario run.
+
+    When every attempt fails, the event is dropped after max_retries, drain()
     says once that it was not stored, and still returns: transport failures must never fail
     or hang the scenario run."""
 

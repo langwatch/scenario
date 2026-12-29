@@ -306,6 +306,11 @@ class ScenarioExecutor:
         self.event_bus.subscribe_to_events(self._events)
 
     @property
+    def scenario_run_id(self) -> str:
+        """The id this scenario's run gives its events."""
+        return self._scenario_run_id
+
+    @property
     def events(self) -> Observable:
         """Expose event stream for subscribers like the event bus."""
         return self._events
