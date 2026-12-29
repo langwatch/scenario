@@ -4,10 +4,11 @@ its end, instead of logging one error per event and ending as if the run had
 been stored. The run's own result is not touched.
 """
 
+import io
 import logging
 import time
 import threading
-from typing import List
+from typing import Any, Callable, List
 
 import httpx
 import pytest
@@ -309,3 +310,42 @@ def test_the_conversation_is_written_out_before_the_summary(
 
     assert "summary" in order
     assert "stdout flushed" in order[: order.index("summary")]
+
+
+def _closed_stdout() -> io.TextIOWrapper:
+    """A closed text stream whose flush raises, as a closed sys.stdout does."""
+    closed = io.TextIOWrapper(io.BytesIO())
+    closed.close()
+    return closed
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "stdout", [lambda: None, _closed_stdout], ids=["stdout is None", "stdout is closed"]
+)
+def test_a_missing_or_closed_stdout_does_not_make_drain_raise(
+    caplog: LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, stdout: Callable[[], Any]
+) -> None:
+    """drain() runs in the runners' finally; raising there would replace the scenario's result."""
+    route = respx.post(EVENTS_URL)
+    route.mock(return_value=httpx.Response(403, json=REFUSAL_BODY))
+    monkeypatch.setattr("sys.stdout", stdout())
+    bus = ScenarioEventBus(
+        event_reporter=EventReporter(endpoint=ENDPOINT, api_key="sk-lw-dummy"),
+        max_retries=3,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        bus.subscribe_to_events(from_iterable(_run_events("run-1")))
+        _drain(bus)
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == [
+        "LangWatch did not store any of the 3 events of this scenario run, "
+        f"so the run is not in LangWatch. Reason: {SERVER_REASON}"
+    ]
+
+    route.mock(return_value=httpx.Response(200, json={}))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        bus.subscribe_to_events(from_iterable(_run_events("run-2")))
+        _drain(bus)
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []

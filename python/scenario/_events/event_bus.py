@@ -44,6 +44,18 @@ class _RunDelivery:
     reason: Optional[str] = None
 
 
+def _flush_stdout() -> None:
+    """A piped stdout still holds the conversation; let it out first, so the line stands after it.
+
+    Best effort: drain() runs in the runners' finally, so a missing or closed stdout must not raise.
+    """
+    try:
+        if sys.stdout is not None:
+            sys.stdout.flush()
+    except (OSError, ValueError):
+        pass
+
+
 def _undelivered_events_message(
     delivery: _RunDelivery, drained: bool = True
 ) -> Optional[str]:
@@ -400,8 +412,7 @@ class ScenarioEventBus:
         messages = [_undelivered_events_message(d, drained=drained) for d in deliveries.values()]
         if not any(messages):
             return
-        # A piped stdout still holds the conversation; let it out first, so the line stands after it.
-        sys.stdout.flush()
+        _flush_stdout()
         for message in messages:
             if message is not None:
                 self.logger.warning(message)
