@@ -229,3 +229,35 @@ def test_a_drain_that_gives_up_waiting_says_what_it_knows_and_later_refusals_sti
         "LangWatch did not store a SCENARIO_MESSAGE_SNAPSHOT event of a scenario run that "
         f"already ended. Reason: {SERVER_REASON}"
     ]
+
+
+@respx.mock
+def test_the_conversation_is_written_out_before_the_summary(
+    caplog: LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Piped stdout holds the conversation in a buffer; the summary must not jump ahead of it."""
+    respx.post(EVENTS_URL).mock(return_value=httpx.Response(403, json=REFUSAL_BODY))
+    order: List[str] = []
+
+    class PipedStdout:
+        def write(self, text: str) -> int:
+            return len(text)
+
+        def flush(self) -> None:
+            order.append("stdout flushed")
+
+    class Recorder(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if record.levelno >= logging.WARNING:
+                order.append("summary")
+
+    monkeypatch.setattr("sys.stdout", PipedStdout())
+    recorder = Recorder()
+    logging.getLogger("scenario").addHandler(recorder)
+    try:
+        _run(caplog)
+    finally:
+        logging.getLogger("scenario").removeHandler(recorder)
+
+    assert "summary" in order
+    assert "stdout flushed" in order[: order.index("summary")]

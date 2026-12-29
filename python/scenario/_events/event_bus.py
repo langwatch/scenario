@@ -9,6 +9,7 @@ import asyncio
 import dataclasses
 import inspect
 import queue
+import sys
 import threading
 import time
 import logging
@@ -392,8 +393,12 @@ class ScenarioEventBus:
         with self._deliveries_lock:
             deliveries, self._deliveries = self._deliveries, {}
             self._drain_gave_up = not drained
-        for delivery in deliveries.values():
-            message = _undelivered_events_message(delivery, drained=drained)
+        messages = [_undelivered_events_message(d, drained=drained) for d in deliveries.values()]
+        if not any(messages):
+            return
+        # A piped stdout still holds the conversation; let it out first, so the line stands after it.
+        sys.stdout.flush()
+        for message in messages:
             if message is not None:
                 self.logger.warning(message)
 
