@@ -47,12 +47,12 @@ class _RunDelivery:
 def _flush_stdout() -> None:
     """A piped stdout still holds the conversation; let it out first, so the line stands after it.
 
-    Best effort: drain() runs in the runners' finally, so a missing or closed stdout must not raise.
+    Best effort: drain() runs in the runners' finally, so no stdout, however missing or replaced,
+    may make it raise.
     """
     try:
-        if sys.stdout is not None:
-            sys.stdout.flush()
-    except (OSError, ValueError):
+        sys.stdout.flush()
+    except Exception:  # noqa: BLE001 - any failure of a replaced stdout must stay out of drain
         pass
 
 

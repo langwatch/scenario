@@ -319,11 +319,28 @@ def _closed_stdout() -> io.TextIOWrapper:
     return closed
 
 
+class _StdoutWithoutFlush:
+    def write(self, text: str) -> int:
+        return len(text)
+
+
+class _StdoutWhoseFlushFails(_StdoutWithoutFlush):
+    def flush(self) -> None:
+        raise RuntimeError("flush failed")
+
+
 @respx.mock
 @pytest.mark.parametrize(
-    "stdout", [lambda: None, _closed_stdout], ids=["stdout is None", "stdout is closed"]
+    "stdout",
+    [lambda: None, _closed_stdout, _StdoutWithoutFlush, _StdoutWhoseFlushFails],
+    ids=[
+        "stdout is None",
+        "stdout is closed",
+        "stdout has no flush",
+        "stdout's flush raises",
+    ],
 )
-def test_a_missing_or_closed_stdout_does_not_make_drain_raise(
+def test_a_missing_or_broken_stdout_does_not_make_drain_raise(
     caplog: LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, stdout: Callable[[], Any]
 ) -> None:
     """drain() runs in the runners' finally; raising there would replace the scenario's result."""
