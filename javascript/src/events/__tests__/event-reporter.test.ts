@@ -306,7 +306,10 @@ describe("EventReporter", () => {
       .fn()
       .mockResolvedValue(new Response("boom", { status: 500 }));
     vi.stubGlobal("fetch", fetchMock);
-    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    // The failure details are logged at debug: the event bus says once per
+    // run that events were not stored.
+    vi.stubEnv("LOG_LEVEL", "debug");
+    const debugLog = vi.spyOn(console, "log").mockImplementation(() => {});
     const reporter = new EventReporter({
       endpoint: "https://app.langwatch.ai",
       apiKey: "test-api-key",
@@ -314,12 +317,18 @@ describe("EventReporter", () => {
 
     await expect(
       reporter.postEvent(makeLongAudioSnapshotEvent()),
-    ).rejects.toMatchObject({ status: 500 });
+    ).rejects.toMatchObject({ status: 500, reason: "HTTP 500" });
 
-    const logged = JSON.stringify(errorLog.mock.calls);
+    const logged = JSON.stringify(
+      debugLog.mock.calls.filter((call) =>
+        String(call[0]).includes("Event POST failed"),
+      ),
+    );
+    expect(logged).toContain("Event POST failed");
     expect(logged).not.toContain(LONG_BASE64_AUDIO);
     expect(logged).toContain("b64 chars elided");
-    errorLog.mockRestore();
+    debugLog.mockRestore();
+    vi.unstubAllEnvs();
   });
 
   it("returns setUrl from a successful response", async () => {

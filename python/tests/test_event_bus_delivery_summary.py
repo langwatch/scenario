@@ -1,0 +1,231 @@
+"""
+When LangWatch refuses the events of a scenario run, the run says so once, at
+its end, instead of logging one error per event and ending as if the run had
+been stored. The run's own result is not touched.
+"""
+
+import logging
+import time
+import threading
+from typing import List
+
+import httpx
+import pytest
+import respx
+from _pytest.logging import LogCaptureFixture
+from rx import from_iterable  # type: ignore
+
+from scenario._events import ScenarioEventBus
+from scenario._events.event_reporter import EventReporter
+from scenario._events.events import (
+    ScenarioEvent,
+    ScenarioMessageSnapshotEvent,
+    ScenarioRunFinishedEvent,
+    ScenarioRunFinishedEventResults,
+    ScenarioRunFinishedEventStatus,
+    ScenarioRunFinishedEventVerdict,
+    ScenarioRunStartedEvent,
+    ScenarioRunStartedEventMetadata,
+)
+from scenario._events.messages import UserMessage
+
+ENDPOINT = "https://langwatch.example.test"
+EVENTS_URL = f"{ENDPOINT}/api/scenario-events"
+SERVER_REASON = (
+    "This is a personal project's own key, so it can only send traces, logs, "
+    "metrics and tracked events. For anything else, create a personal key in "
+    "Settings > API Keys and use that."
+)
+REFUSAL_BODY = {
+    "type": "permission_denied",
+    "code": "legacy_project_key_ingestion_only",
+    "message": SERVER_REASON,
+}
+
+
+def _run_events(run_id: str = "run-1") -> List[ScenarioEvent]:
+    now = int(time.time() * 1000)
+    common = dict(batch_run_id="batch-1", scenario_id="scenario-1", scenario_run_id=run_id)
+    return [
+        ScenarioRunStartedEvent(
+            **common,
+            metadata=ScenarioRunStartedEventMetadata(name="greeting", description="d"),
+            timestamp=now,
+        ),
+        ScenarioMessageSnapshotEvent(
+            **common,
+            messages=[UserMessage(id="1", role="user", content="hi")],
+            timestamp=now,
+        ),
+        ScenarioRunFinishedEvent(
+            **common,
+            status=ScenarioRunFinishedEventStatus.SUCCESS,
+            results=ScenarioRunFinishedEventResults(
+                verdict=ScenarioRunFinishedEventVerdict.SUCCESS,
+                met_criteria=[],
+                unmet_criteria=[],
+                reasoning="ok",
+            ),
+            timestamp=now,
+        ),
+    ]
+
+
+def _drain(bus: ScenarioEventBus, timeout: float = 10.0) -> None:
+    thread = threading.Thread(target=bus.drain, daemon=True)
+    thread.start()
+    thread.join(timeout=timeout)
+    assert not thread.is_alive(), "drain() deadlocked"
+
+
+def _run(caplog: LogCaptureFixture, run_id: str = "run-1") -> List[logging.LogRecord]:
+    bus = ScenarioEventBus(
+        event_reporter=EventReporter(endpoint=ENDPOINT, api_key="sk-lw-dummy"),
+        max_retries=3,
+    )
+    with caplog.at_level(logging.DEBUG):
+        bus.subscribe_to_events(from_iterable(_run_events(run_id)))
+        _drain(bus)
+    return [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+@pytest.fixture(autouse=True)
+def _quiet_greeting(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCENARIO_DISABLE_SIMULATION_REPORT_INFO", "1")
+
+
+@respx.mock
+def test_all_events_refused_says_once_that_the_run_is_not_in_langwatch(
+    caplog: LogCaptureFixture,
+) -> None:
+    respx.post(EVENTS_URL).mock(return_value=httpx.Response(403, json=REFUSAL_BODY))
+
+    shown = _run(caplog)
+
+    assert [r.getMessage() for r in shown] == [
+        "LangWatch did not store any of the 3 events of this scenario run, "
+        f"so the run is not in LangWatch. Reason: {SERVER_REASON}"
+    ]
+
+
+@respx.mock
+def test_some_events_refused_says_how_many(caplog: LogCaptureFixture) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if b"SCENARIO_RUN_STARTED" in request.content:
+            return httpx.Response(200, json={})
+        return httpx.Response(403, json=REFUSAL_BODY)
+
+    respx.post(EVENTS_URL).mock(side_effect=answer)
+
+    shown = _run(caplog)
+
+    assert [r.getMessage() for r in shown] == [
+        "LangWatch did not store 2 of the 3 events of this scenario run. "
+        f"Reason: {SERVER_REASON}"
+    ]
+
+
+@respx.mock
+def test_refusal_without_a_json_reason_names_the_status(
+    caplog: LogCaptureFixture,
+) -> None:
+    respx.post(EVENTS_URL).mock(return_value=httpx.Response(403, text="Forbidden"))
+
+    shown = _run(caplog)
+
+    assert [r.getMessage() for r in shown] == [
+        "LangWatch did not store any of the 3 events of this scenario run, "
+        "so the run is not in LangWatch. Reason: HTTP 403"
+    ]
+
+
+@respx.mock
+def test_all_events_stored_prints_nothing_extra(caplog: LogCaptureFixture) -> None:
+    respx.post(EVENTS_URL).mock(return_value=httpx.Response(200, json={}))
+
+    shown = _run(caplog)
+
+    assert shown == []
+
+
+@respx.mock
+def test_a_reused_bus_counts_each_run_on_its_own(caplog: LogCaptureFixture) -> None:
+    route = respx.post(EVENTS_URL)
+    route.mock(return_value=httpx.Response(403, json=REFUSAL_BODY))
+    bus = ScenarioEventBus(
+        event_reporter=EventReporter(endpoint=ENDPOINT, api_key="sk-lw-dummy"),
+        max_retries=3,
+    )
+    bus.subscribe_to_events(from_iterable(_run_events("run-1")))
+    _drain(bus)
+
+    route.mock(return_value=httpx.Response(200, json={}))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        bus.subscribe_to_events(from_iterable(_run_events("run-2")))
+        _drain(bus)
+
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+@respx.mock
+def test_two_runs_on_one_bus_are_counted_apart(caplog: LogCaptureFixture) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if b"run-refused" in request.content:
+            return httpx.Response(403, json=REFUSAL_BODY)
+        return httpx.Response(200, json={})
+
+    respx.post(EVENTS_URL).mock(side_effect=answer)
+    bus = ScenarioEventBus(
+        event_reporter=EventReporter(endpoint=ENDPOINT, api_key="sk-lw-dummy"),
+        max_retries=3,
+    )
+    mixed = [e for pair in zip(_run_events("run-refused"), _run_events("run-stored")) for e in pair]
+    with caplog.at_level(logging.WARNING):
+        bus.subscribe_to_events(from_iterable(mixed))
+        _drain(bus)
+
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == [
+        "LangWatch did not store any of the 3 events of this scenario run, "
+        f"so the run is not in LangWatch. Reason: {SERVER_REASON}"
+    ]
+
+
+def test_a_drain_that_gives_up_waiting_says_what_it_knows_and_later_refusals_still_show(
+    monkeypatch: pytest.MonkeyPatch, caplog: LogCaptureFixture
+) -> None:
+    import asyncio
+    from typing import Any, Dict
+
+    from scenario._events import event_bus as event_bus_module
+
+    monkeypatch.setattr(event_bus_module, "QUEUE_DRAIN_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(event_bus_module, "WORKER_HANDOVER_TIMEOUT_SECONDS", 0.2)
+
+    class SlowSecondRefusalReporter(EventReporter):
+        async def post_event(self, event: ScenarioEvent, http_client: Any = None) -> Dict[str, Any]:
+            if event.type_ != "SCENARIO_RUN_STARTED":
+                await asyncio.sleep(1.0)
+            request = httpx.Request("POST", EVENTS_URL)
+            raise httpx.HTTPStatusError(
+                "refused", request=request, response=httpx.Response(403, json=REFUSAL_BODY, request=request)
+            )
+
+    bus = ScenarioEventBus(event_reporter=SlowSecondRefusalReporter(endpoint=ENDPOINT, api_key="sk-lw-dummy"))
+    with caplog.at_level(logging.WARNING):
+        bus.subscribe_to_events(from_iterable(_run_events()[:2]))
+        _drain(bus)
+        at_drain = [r.getMessage() for r in caplog.records if "LangWatch did not store" in r.getMessage()]
+        worker = bus._worker_thread
+        assert worker is not None
+        worker.join(timeout=10.0)
+
+    assert at_drain == [
+        "LangWatch did not store 1 of the 1 events of this scenario run sent so far. "
+        f"Reason: {SERVER_REASON}"
+    ]
+    late = [r.getMessage() for r in caplog.records if "LangWatch did not store" in r.getMessage()]
+    assert late[1:] == [
+        "LangWatch did not store a SCENARIO_MESSAGE_SNAPSHOT event of a scenario run that "
+        f"already ended. Reason: {SERVER_REASON}"
+    ]

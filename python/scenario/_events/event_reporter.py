@@ -66,6 +66,22 @@ def _resolve_langwatch_client_api_key() -> str:
     return Client._api_key or ""
 
 
+def delivery_failure_reason(error: BaseException) -> str:
+    """
+    The reason to show for an event that was not stored: the `message` the
+    server gave, else its HTTP status, else the error itself.
+    """
+    if isinstance(error, httpx.HTTPStatusError):
+        try:
+            body = error.response.json()
+        except Exception:
+            body = None
+        if isinstance(body, dict) and isinstance(body.get("message"), str) and body["message"]:
+            return body["message"]
+        return f"HTTP {error.response.status_code}"
+    return str(error) or type(error).__name__
+
+
 class EventReporter:
     """
     Handles HTTP posting of scenario events to external endpoints.
@@ -209,7 +225,9 @@ class EventReporter:
                         timeout=httpx.Timeout(30.0),
                     )
         except Exception as error:
-            self.logger.error(
+            # Debug only: the event bus says once, at the end of the run, how
+            # many events were not stored and why.
+            self.logger.debug(
                 f"[{event_type}] Event POST error: {repr(error)}, event={_redacted_event_repr(event)}, endpoint={self.endpoint}"
             )
             raise
@@ -240,7 +258,7 @@ class EventReporter:
             return result
 
         error_text = response.text
-        self.logger.error(
+        self.logger.debug(
             f"[{event_type}] Event POST failed: status={response.status_code}, "
             f"reason={response.reason_phrase}, error={error_text}, "
             f"event={_redacted_event_repr(event)}"

@@ -8,6 +8,7 @@ import {
   Subject,
   Observable,
   Subscription,
+  tap,
   timer,
 } from "rxjs";
 import { EventAlertMessageLogger } from "./event-alert-message-logger";
@@ -29,6 +30,38 @@ function isPermanentClientError(status: number | undefined): boolean {
   );
 }
 
+/** How many events of one scenario run were posted, and how many LangWatch did not store. */
+type RunDelivery = { posted: number; notStored: number; reason?: string };
+
+/**
+ * The reason to show for an event that was not stored: the reason the
+ * reporter read from the server, else the error itself.
+ */
+function deliveryFailureReason(error: unknown): string {
+  const reason = (error as { reason?: unknown } | null)?.reason;
+  if (typeof reason === "string" && reason.length > 0) return reason;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** The one line a run shows when LangWatch did not store some of its events. */
+export function undeliveredEventsMessage(
+  delivery: RunDelivery,
+  { drained }: { drained: boolean } = { drained: true },
+): string | undefined {
+  if (delivery.notStored === 0) return undefined;
+  // While events are still in flight, say only what is known so far.
+  if (!drained) {
+    return `LangWatch did not store ${delivery.notStored} of the ${delivery.posted} events of this scenario run sent so far. Reason: ${delivery.reason}`;
+  }
+  if (delivery.posted === 1 && delivery.notStored === 1) {
+    return `LangWatch did not store the one event of this scenario run, so the run is not in LangWatch. Reason: ${delivery.reason}`;
+  }
+  if (delivery.notStored === delivery.posted) {
+    return `LangWatch did not store any of the ${delivery.posted} events of this scenario run, so the run is not in LangWatch. Reason: ${delivery.reason}`;
+  }
+  return `LangWatch did not store ${delivery.notStored} of the ${delivery.posted} events of this scenario run. Reason: ${delivery.reason}`;
+}
+
 /**
  * Manages scenario event publishing, subscription, and processing pipeline.
  */
@@ -45,6 +78,10 @@ export class EventBus {
     projectId?: string;
   };
   private processingPromise: Promise<void> | null = null;
+  /** Per scenario run, reported once at drain. */
+  private deliveries = new Map<string, RunDelivery>();
+  /** Set when drain gave up waiting: a refusal after that is shown on its own. */
+  private drainGaveUp = false;
   private logger = new Logger("scenario.events.EventBus");
   private static globalListeners: Array<(bus: EventBus) => void> = [];
 
@@ -106,18 +143,22 @@ export class EventBus {
                     // succeed; fail straight through to the drop below.
                     throw error;
                   }
-                  this.logger.warn(
+                  this.logger.debug(
                     `[${event.type}] Event delivery failed (attempt ${retryCount}/${EventBus.maxRetries}), retrying`,
                     error
                   );
                   return timer(100 * 2 ** (retryCount - 1));
                 },
               }),
+              tap(() => this.recordDelivery(event)),
               catchError((error: unknown) => {
-                this.logger.error(
+                // Debug only: drain says once per run how many events were
+                // not stored and why.
+                this.logger.debug(
                   `[${event.type}] Dropping event after failed delivery`,
                   error
                 );
+                this.recordDelivery(event, error);
                 return of(void 0);
               }),
               map(() => event)
@@ -174,6 +215,39 @@ export class EventBus {
     }
   }
 
+  /** Counts one posted event for its run, and keeps the first reason one was not stored. */
+  private recordDelivery(event: ScenarioEvent, failure?: unknown): void {
+    if (this.drainGaveUp) {
+      if (failure !== undefined) {
+        this.logger.warn(
+          `LangWatch did not store a ${event.type} event of a scenario run that already ended. Reason: ${deliveryFailureReason(failure)}`,
+        );
+      }
+      return;
+    }
+    const delivery = this.deliveries.get(event.scenarioRunId) ?? { posted: 0, notStored: 0 };
+    delivery.posted += 1;
+    if (failure !== undefined) {
+      delivery.notStored += 1;
+      delivery.reason ??= deliveryFailureReason(failure);
+    }
+    this.deliveries.set(event.scenarioRunId, delivery);
+  }
+
+  /**
+   * One line per run whose events LangWatch did not all store. A drain that
+   * gave up waiting says only what is known so far, and refusals still to
+   * come show one by one.
+   */
+  private reportUndeliveredEvents({ drained }: { drained: boolean }): void {
+    this.drainGaveUp = !drained;
+    for (const delivery of this.deliveries.values()) {
+      const message = undeliveredEventsMessage(delivery, { drained });
+      if (message) this.logger.warn(message);
+    }
+    this.deliveries.clear();
+  }
+
   /**
    * Stops accepting new events and drains the processing queue.
    * Times out after the specified duration to prevent blocking indefinitely
@@ -185,6 +259,7 @@ export class EventBus {
     // Complete the stream, but don't unsubscribe the Subject itself!!!
     this.events$.complete();
 
+    let drained = true;
     if (this.processingPromise) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -192,6 +267,7 @@ export class EventBus {
           this.processingPromise,
           new Promise<void>((resolve) => {
             timer = setTimeout(() => {
+              drained = false;
               this.logger.warn(
                 `LangWatch did not receive every event within ${timeoutMs} ms`
               );
@@ -203,6 +279,8 @@ export class EventBus {
         clearTimeout(timer);
       }
     }
+
+    this.reportUndeliveredEvents({ drained });
 
     // A drained bus is finished: drop it from the registry so completed runs
     // do not accumulate for the process lifetime.

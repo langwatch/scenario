@@ -348,7 +348,9 @@ async def test_post_event_failure_log_redacts_base64_audio(
         respx.post("https://example.test/api/scenario-events").mock(
             return_value=httpx.Response(500, text="boom")
         )
-        with caplog.at_level(logging.ERROR):
+        # Failure details are logged at debug: the bus says once per run that
+        # events were not stored.
+        with caplog.at_level(logging.DEBUG):
             # post_event now raises on failure so the bus can retry; this
             # event's raw-dict messages make serialization itself fail, which
             # is the in-flight exception path the redaction must also cover.
@@ -500,7 +502,7 @@ async def test_post_event_raises_on_server_error(
         respx.post("https://example.test/api/scenario-events").mock(
             return_value=httpx.Response(500, text="boom")
         )
-        with caplog.at_level(logging.ERROR):
+        with caplog.at_level(logging.DEBUG):
             with pytest.raises(httpx.HTTPStatusError):
                 await reporter.post_event(event)
 

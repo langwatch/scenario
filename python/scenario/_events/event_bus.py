@@ -1,11 +1,12 @@
 from rx.core.observable.observable import Observable
 from typing import Optional, Any, Dict
 from .events import ScenarioEvent
-from .event_reporter import EventReporter
+from .event_reporter import EventReporter, delivery_failure_reason
 from .event_alert_message_logger import EventAlertMessageLogger
 from ..config.scenario import ScenarioConfig
 
 import asyncio
+import dataclasses
 import inspect
 import queue
 import threading
@@ -31,6 +32,45 @@ WORKER_HANDOVER_TIMEOUT_SECONDS = 5.0
 
 # How long drain waits for every queued event to be processed.
 QUEUE_DRAIN_TIMEOUT_SECONDS = 30.0
+
+
+@dataclasses.dataclass
+class _RunDelivery:
+    """How many events of one scenario run were posted, and how many LangWatch did not store."""
+
+    posted: int = 0
+    not_stored: int = 0
+    reason: Optional[str] = None
+
+
+def _undelivered_events_message(
+    delivery: _RunDelivery, drained: bool = True
+) -> Optional[str]:
+    """The one line a run shows when LangWatch did not store some of its events.
+
+    While events are still in flight it says only what is known so far.
+    """
+    if delivery.not_stored == 0:
+        return None
+    if not drained:
+        return (
+            f"LangWatch did not store {delivery.not_stored} of the {delivery.posted} "
+            f"events of this scenario run sent so far. Reason: {delivery.reason}"
+        )
+    if delivery.posted == 1 and delivery.not_stored == 1:
+        return (
+            "LangWatch did not store the one event of this scenario run, so the "
+            f"run is not in LangWatch. Reason: {delivery.reason}"
+        )
+    if delivery.not_stored == delivery.posted:
+        return (
+            f"LangWatch did not store any of the {delivery.posted} events of this "
+            f"scenario run, so the run is not in LangWatch. Reason: {delivery.reason}"
+        )
+    return (
+        f"LangWatch did not store {delivery.not_stored} of the {delivery.posted} "
+        f"events of this scenario run. Reason: {delivery.reason}"
+    )
 
 
 def _accepts_http_client(post_event: Any) -> bool:
@@ -104,6 +144,13 @@ class ScenarioEventBus:
         self._subscription: Optional[Any] = None
         self._worker_thread: Optional[threading.Thread] = None
         self._shutdown_event = threading.Event()  # Signal worker to shutdown
+
+        # Per scenario run: a bus can be reused, or shared by runs at the same
+        # time, so the counts are kept apart and reported at drain.
+        self._deliveries: Dict[str, _RunDelivery] = {}
+        self._deliveries_lock = threading.Lock()
+        # Set when drain gave up waiting: a refusal after that is shown on its own.
+        self._drain_gave_up = False
 
     def _get_or_create_worker(self) -> None:
         """Lazily create worker thread when first event arrives"""
@@ -239,7 +286,9 @@ class ScenarioEventBus:
         Handle the result of event processing, including logging and watch messages.
         """
         if result is None:
-            self.logger.warning(
+            # Debug only: drain says once per run how many events were not
+            # stored and why.
+            self.logger.debug(
                 f"Failed to process event {event.type_} after {self._max_retries} attempts"
             )
             return
@@ -294,21 +343,59 @@ class ScenarioEventBus:
         try:
             if self._event_reporter:
                 if http_client is not None:
-                    return await self._event_reporter.post_event(
+                    result = await self._event_reporter.post_event(
                         event, http_client=http_client
                     )
-                return await self._event_reporter.post_event(event)
+                else:
+                    result = await self._event_reporter.post_event(event)
+                self._record_delivery(event, failure=None)
+                return result
             return {}
         except Exception as e:
             if attempt >= self._max_retries or _is_permanent_client_error(e):
+                self._record_delivery(event, failure=e)
                 return None
-            self.logger.warning(
+            self.logger.debug(
                 f"Error processing event (attempt {attempt}/{self._max_retries}): {e}"
             )
             await asyncio.sleep(0.1 * (2 ** (attempt - 1)))  # Exponential backoff
             return await self._process_event_with_retry(
                 event, attempt + 1, http_client=http_client
             )
+
+    def _record_delivery(
+        self, event: ScenarioEvent, failure: Optional[BaseException]
+    ) -> None:
+        """Counts one posted event for its run, and keeps the first reason one was not stored."""
+        run_id = str(getattr(event, "scenario_run_id", ""))
+        with self._deliveries_lock:
+            if self._drain_gave_up:
+                if failure is not None:
+                    self.logger.warning(
+                        f"LangWatch did not store a {event.type_} event of a scenario run "
+                        f"that already ended. Reason: {delivery_failure_reason(failure)}"
+                    )
+                return
+            delivery = self._deliveries.setdefault(run_id, _RunDelivery())
+            delivery.posted += 1
+            if failure is not None:
+                delivery.not_stored += 1
+                if delivery.reason is None:
+                    delivery.reason = delivery_failure_reason(failure)
+
+    def _report_undelivered_events(self, drained: bool) -> None:
+        """One line per run whose events LangWatch did not all store; the counts start over.
+
+        A drain that gave up waiting says only what is known so far, and refusals still to come
+        show one by one.
+        """
+        with self._deliveries_lock:
+            deliveries, self._deliveries = self._deliveries, {}
+            self._drain_gave_up = not drained
+        for delivery in deliveries.values():
+            message = _undelivered_events_message(delivery, drained=drained)
+            if message is not None:
+                self.logger.warning(message)
 
     def subscribe_to_events(self, event_stream: Observable) -> None:
         """
@@ -318,6 +405,8 @@ class ScenarioEventBus:
         if self._subscription is not None:
             self.logger.debug("Already subscribed to event stream")
             return
+        with self._deliveries_lock:
+            self._drain_gave_up = False
 
         def handle_event(event: ScenarioEvent) -> None:
             self.logger.debug(
@@ -386,7 +475,8 @@ class ScenarioEventBus:
         # merely slow keeps delivering the queue after the caller is released,
         # and the process waits for it at exit because the thread is not a
         # daemon.
-        if not self._join_queue(timeout=QUEUE_DRAIN_TIMEOUT_SECONDS):
+        drained = self._join_queue(timeout=QUEUE_DRAIN_TIMEOUT_SECONDS)
+        if not drained:
             self.logger.warning(
                 "Event queue did not drain within "
                 f"{QUEUE_DRAIN_TIMEOUT_SECONDS}s; the worker keeps delivering "
@@ -405,6 +495,8 @@ class ScenarioEventBus:
                 self.logger.warning("Worker thread did not shutdown within timeout")
             else:
                 self.logger.debug("Worker thread shutdown complete")
+
+        self._report_undelivered_events(drained=drained)
 
         # Reset so a reused bus can subscribe to a fresh stream and spin up a
         # new worker. The reference to a worker that has not ended is kept:
