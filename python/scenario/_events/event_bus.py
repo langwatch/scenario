@@ -1,5 +1,5 @@
 from rx.core.observable.observable import Observable
-from typing import Optional, Any, Dict
+from typing import Optional, Any, Dict, Set
 from .events import ScenarioEvent
 from .event_reporter import EventReporter, delivery_failure_reason
 from .event_alert_message_logger import EventAlertMessageLogger
@@ -150,8 +150,10 @@ class ScenarioEventBus:
         # time, so the counts are kept apart and reported at drain.
         self._deliveries: Dict[str, _RunDelivery] = {}
         self._deliveries_lock = threading.Lock()
-        # Set when drain gave up waiting: a refusal after that is shown on its own.
-        self._drain_gave_up = False
+        # Runs queued since the last drain, and runs whose drain gave up waiting: a refusal for
+        # one of those is shown on its own, whatever run the bus serves next.
+        self._queued_runs: Set[str] = set()
+        self._gave_up_runs: Set[str] = set()
 
     def _get_or_create_worker(self) -> None:
         """Lazily create worker thread when first event arrives"""
@@ -370,7 +372,7 @@ class ScenarioEventBus:
         """Counts one posted event for its run, and keeps the first reason one was not stored."""
         run_id = str(getattr(event, "scenario_run_id", ""))
         with self._deliveries_lock:
-            if self._drain_gave_up:
+            if run_id in self._gave_up_runs:
                 if failure is not None:
                     self.logger.warning(
                         f"LangWatch did not store a {event.type_} event of a scenario run "
@@ -392,7 +394,9 @@ class ScenarioEventBus:
         """
         with self._deliveries_lock:
             deliveries, self._deliveries = self._deliveries, {}
-            self._drain_gave_up = not drained
+            if not drained:
+                self._gave_up_runs |= self._queued_runs
+            self._queued_runs = set()
         messages = [_undelivered_events_message(d, drained=drained) for d in deliveries.values()]
         if not any(messages):
             return
@@ -410,13 +414,12 @@ class ScenarioEventBus:
         if self._subscription is not None:
             self.logger.debug("Already subscribed to event stream")
             return
-        with self._deliveries_lock:
-            self._drain_gave_up = False
-
         def handle_event(event: ScenarioEvent) -> None:
             self.logger.debug(
                 f"Event received, queuing: {event.type_} ({event.scenario_run_id})"
             )
+            with self._deliveries_lock:
+                self._queued_runs.add(str(getattr(event, "scenario_run_id", "")))
             self._get_or_create_worker()
             self._event_queue.put(event)
             self.logger.debug(f"Event queued: {event.type_} ({event.scenario_run_id})")

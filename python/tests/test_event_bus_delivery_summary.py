@@ -13,7 +13,7 @@ import httpx
 import pytest
 import respx
 from _pytest.logging import LogCaptureFixture
-from rx import from_iterable  # type: ignore
+from rx import from_iterable
 
 from scenario._events import ScenarioEventBus
 from scenario._events.event_reporter import EventReporter
@@ -72,10 +72,20 @@ def _run_events(run_id: str = "run-1") -> List[ScenarioEvent]:
 
 
 def _drain(bus: ScenarioEventBus, timeout: float = 10.0) -> None:
-    thread = threading.Thread(target=bus.drain, daemon=True)
+    raised: List[BaseException] = []
+
+    def run() -> None:
+        try:
+            bus.drain()
+        except BaseException as error:  # handed to the test thread below
+            raised.append(error)
+
+    thread = threading.Thread(target=run, daemon=True)
     thread.start()
     thread.join(timeout=timeout)
     assert not thread.is_alive(), "drain() deadlocked"
+    if raised:
+        raise raised[0]
 
 
 def _run(caplog: LogCaptureFixture, run_id: str = "run-1") -> List[logging.LogRecord]:
@@ -228,6 +238,44 @@ def test_a_drain_that_gives_up_waiting_says_what_it_knows_and_later_refusals_sti
     assert late[1:] == [
         "LangWatch did not store a SCENARIO_MESSAGE_SNAPSHOT event of a scenario run that "
         f"already ended. Reason: {SERVER_REASON}"
+    ]
+
+
+def test_a_late_refusal_of_a_run_that_gave_up_is_not_counted_in_the_next_run(
+    monkeypatch: pytest.MonkeyPatch, caplog: LogCaptureFixture
+) -> None:
+    import asyncio
+    from typing import Any, Dict
+
+    from scenario._events import event_bus as event_bus_module
+
+    monkeypatch.setattr(event_bus_module, "QUEUE_DRAIN_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(event_bus_module, "WORKER_HANDOVER_TIMEOUT_SECONDS", 0.2)
+
+    class SlowFirstRunReporter(EventReporter):
+        async def post_event(self, event: ScenarioEvent, http_client: Any = None) -> Dict[str, Any]:
+            if event.scenario_run_id == "run-1" and event.type_ != "SCENARIO_RUN_STARTED":
+                await asyncio.sleep(1.0)
+            request = httpx.Request("POST", EVENTS_URL)
+            raise httpx.HTTPStatusError(
+                "refused", request=request, response=httpx.Response(403, json=REFUSAL_BODY, request=request)
+            )
+
+    bus = ScenarioEventBus(event_reporter=SlowFirstRunReporter(endpoint=ENDPOINT, api_key="sk-lw-dummy"))
+    with caplog.at_level(logging.WARNING):
+        bus.subscribe_to_events(from_iterable(_run_events("run-1")[:2]))
+        _drain(bus)
+        caplog.clear()
+        monkeypatch.setattr(event_bus_module, "QUEUE_DRAIN_TIMEOUT_SECONDS", 10.0)
+        bus.subscribe_to_events(from_iterable(_run_events("run-2")[:2]))
+        _drain(bus)
+
+    shown = [r.getMessage() for r in caplog.records if "LangWatch did not store" in r.getMessage()]
+    assert shown == [
+        "LangWatch did not store a SCENARIO_MESSAGE_SNAPSHOT event of a scenario run that "
+        f"already ended. Reason: {SERVER_REASON}",
+        "LangWatch did not store any of the 2 events of this scenario run, "
+        f"so the run is not in LangWatch. Reason: {SERVER_REASON}",
     ]
 
 

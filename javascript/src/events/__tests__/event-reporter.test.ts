@@ -247,6 +247,21 @@ describe("EventReporter", () => {
     });
   });
 
+  it("keeps the status when the refusal's body cannot be read", async () => {
+    const unreadable = new Response(null, { status: 403 });
+    vi.spyOn(unreadable, "text").mockRejectedValue(new Error("body stream broke"));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(unreadable));
+    const reporter = new EventReporter({
+      endpoint: "https://app.langwatch.ai",
+      apiKey: "test-api-key",
+    });
+
+    await expect(reporter.postEvent(makeEvent())).rejects.toMatchObject({
+      status: 403,
+      reason: "HTTP 403",
+    });
+  });
+
   it("throws on a network failure so the bus can retry", async () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error("connection refused"));
     vi.stubGlobal("fetch", fetchMock);

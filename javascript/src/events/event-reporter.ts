@@ -144,7 +144,8 @@ export class EventReporter {
       return result;
     }
 
-    const errorText = await response.text();
+    // An unreadable body still leaves the status, which decides whether to retry.
+    const errorText = await response.text().catch(() => "");
     this.logger.debug(`[${event.type}] Event POST failed:`, {
       endpoint: this.eventsEndpoint.href,
       status: response.status,
