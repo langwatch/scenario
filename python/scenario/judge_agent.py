@@ -74,15 +74,22 @@ REMOTE_TRACES_JUDGE_RULE = (
     "reason: when no agent spans arrived, mark criteria that depend on "
     "internal behavior as inconclusive, never passed. When the trace is "
     "incomplete, criteria proven by the spans that are present may pass, and "
-    "criteria whose evidence is missing stay inconclusive. When agent spans "
-    "are present, no such span is, and no <trace_status> says that spans may "
-    "still be arriving, the trace is complete: a tool call, lookup or write "
+    "criteria whose evidence is missing stay inconclusive. When "
+    "<trace_status> says that the trace is complete, this goes before the "
+    "rule on evidence that is not available: a tool call, lookup or write "
     "that has no span did not happen, so a criterion that needs it is failed, "
     "not inconclusive. Criteria about the conversation itself are unaffected "
     "by missing traces: judge them from the transcript as normal. Never mark "
     "internal-behavior criteria as passed based on the transcript alone."
 )
 """Rule appended to the verdict system prompt when fetch_remote_traces is on."""
+
+
+COMPLETE_TRACE_NOTE = (
+    "The trace is complete: all the spans the agent recorded have arrived."
+)
+"""Tells the judge that a call without a span did not happen. Only sent when a
+wrapping agent span confirms every trace. The JS SDK uses the same text."""
 
 
 DECISION_PHASE_RULE = (
@@ -1182,10 +1189,20 @@ Your goal is to decide if the conversation has collected enough information to e
 
         logger.debug(f"OpenTelemetry traces built: {digest[:200]}...")
 
+        is_trace_complete = bool(
+            remote_trace_ids
+        ) and self._remote_trace_fetcher.all_complete(
+            thread_id=input.thread_id, trace_ids=remote_trace_ids
+        )
+        trace_status_section = (
+            f"\n<trace_status>\n{COMPLETE_TRACE_NOTE}\n</trace_status>"
+            if is_trace_complete
+            else ""
+        )
         content_for_judge = _render_judge_content(
             transcript=view.transcript_for_prompt,
             traces_digest=digest,
-            extra_context_section=view.extra_context_section,
+            extra_context_section=view.extra_context_section + trace_status_section,
         )
 
         criteria_str = "\n".join(
