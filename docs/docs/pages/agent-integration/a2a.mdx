@@ -56,6 +56,8 @@ Each turn opens a client span `invoke_agent <card name>` and sends its W3C `trac
 
 Both examples run a small A2A agent locally and test it through `A2AAgent`: [Python](https://github.com/langwatch/scenario/blob/main/python/examples/test_a2a_agent.py) and [TypeScript](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/a2a-agent.test.ts). The server continues the trace from `traceparent`, so its spans sit under the scenario trace.
 
+The [offline Python example](https://github.com/langwatch/scenario/blob/main/python/examples/test_a2a_deliverables.py) uses a scripted assertion to check whether two artifacts cover both requested roles. The adapter returns text, so the example supplies the possible role assignments separately. The same completed task can have sufficient, missing or inconclusive evidence of delivery.
+
 ## Limits
 
 The adapter speaks A2A v1.0 only. A v0.3 Agent Card (one with `protocolVersion` 0.x or `preferredTransport` and no `supportedInterfaces`) fails with an `A2AError` that says so, and v0.x interfaces in a v1.0 card are skipped. The adapter does not support gRPC, streaming (`SendStreamingMessage`) or push notifications yet. It sends text parts only and reads text parts and artifacts from the reply.
