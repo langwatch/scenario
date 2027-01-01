@@ -240,6 +240,13 @@ class ScenarioReporter:
                     )
                 )
 
+            # pytest keeps a passing test's log warnings to itself, so the report says it.
+            undelivered = scenario.event_bus.undelivered_events_line(
+                scenario.scenario_run_id
+            )
+            if undelivered is not None:
+                print(colored(f"   {undelivered}", "yellow"))
+
 
 # Store the original run method
 original_run = ScenarioExecutor.run

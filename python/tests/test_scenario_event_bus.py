@@ -225,8 +225,10 @@ def _drain_with_deadline(bus: ScenarioEventBus, timeout: float = 10.0) -> None:
 
 @pytest.mark.asyncio
 async def test_permanently_failing_endpoint_drops_event_and_never_raises(caplog):
-    """When every attempt fails, the event is dropped with a warning after
-    max_retries and drain() still returns: transport failures must never fail
+    """Scenario: A permanently failing endpoint never fails the scenario run.
+
+    When every attempt fails, the event is dropped after max_retries, drain()
+    says once that it was not stored, and still returns: transport failures must never fail
     or hang the scenario run."""
 
     class AlwaysFailingReporter(EventReporter):
@@ -249,9 +251,10 @@ async def test_permanently_failing_endpoint_drops_event_and_never_raises(caplog)
         _drain_with_deadline(bus)
 
     assert reporter.attempts == 3
-    assert any(
-        "Failed to process event" in r.getMessage() for r in caplog.records
-    )
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == [
+        "LangWatch did not store the one event of this scenario run, "
+        "so the run is not in LangWatch. Reason: endpoint is down"
+    ]
 
 
 @pytest.mark.asyncio

@@ -34,6 +34,28 @@ export function redactedEventSummary(event: unknown): string {
 }
 
 /**
+ * The reason to show for an event that was not stored: the `message` the
+ * server gave, else its HTTP status.
+ */
+function refusalReason(status: number, body: string): string {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (
+      parsed !== null &&
+      typeof parsed === "object" &&
+      "message" in parsed &&
+      typeof parsed.message === "string" &&
+      parsed.message.length > 0
+    ) {
+      return parsed.message;
+    }
+  } catch {
+    // Not JSON: the status is the reason.
+  }
+  return `HTTP ${status}`;
+}
+
+/**
  * Handles HTTP posting of scenario events to external endpoints.
  *
  * Single responsibility: Send events via HTTP to configured endpoints
@@ -91,7 +113,9 @@ export class EventReporter {
         headers,
       });
     } catch (error) {
-      this.logger.error(`[${event.type}] Event POST error:`, {
+      // Debug only: the event bus says once, at the end of the run, how many
+      // events were not stored and why.
+      this.logger.debug(`[${event.type}] Event POST error:`, {
         error,
         scenarioRunId: event.scenarioRunId,
         event: redactedEventSummary(processedEvent),
@@ -120,8 +144,9 @@ export class EventReporter {
       return result;
     }
 
-    const errorText = await response.text();
-    this.logger.error(`[${event.type}] Event POST failed:`, {
+    // An unreadable body still leaves the status, which decides whether to retry.
+    const errorText = await response.text().catch(() => "");
+    this.logger.debug(`[${event.type}] Event POST failed:`, {
       endpoint: this.eventsEndpoint.href,
       status: response.status,
       statusText: response.statusText,
@@ -133,7 +158,7 @@ export class EventReporter {
       new Error(
         `[${event.type}] Event POST failed with status ${response.status}`
       ),
-      { status: response.status }
+      { status: response.status, reason: refusalReason(response.status, errorText) }
     );
   }
 
