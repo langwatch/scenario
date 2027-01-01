@@ -245,7 +245,7 @@ export interface JudgeAgentConfig extends TestingAgentConfig {
  * sync.
  */
 const REMOTE_TRACE_JUDGING_RULE =
-  "Criteria about the agent's internal behavior (tool calls, database writes, API calls, retrievals) must be verified against the <opentelemetry_traces> section, not against claims in the transcript. If a span named langwatch.span_collection.error is present, read its reason: when no agent spans arrived, mark criteria that depend on internal behavior as inconclusive, never passed. When the trace is incomplete, criteria proven by the spans that are present may pass, and criteria whose evidence is missing stay inconclusive. Criteria about the conversation itself are unaffected by missing traces: judge them from the transcript as normal. Never mark internal-behavior criteria as passed based on the transcript alone.";
+  "Criteria about the agent's internal behavior (tool calls, database writes, API calls, retrievals) must be verified against the <opentelemetry_traces> section, not against claims in the transcript. If a span named langwatch.span_collection.error is present, read its reason: when no agent spans arrived, mark criteria that depend on internal behavior as inconclusive, never passed. When the trace is incomplete, criteria proven by the spans that are present may pass, and criteria whose evidence is missing stay inconclusive. When <trace_status> says that the trace is complete, this goes before the rule on evidence that is not available: a tool call, lookup or write that has no span did not happen, so a criterion that needs it is failed, not inconclusive. Criteria about the conversation itself are unaffected by missing traces: judge them from the transcript as normal. Never mark internal-behavior criteria as passed based on the transcript alone.";
 
 /**
  * Re-asks the criteria a finish_test call left without a verdict. The
@@ -261,6 +261,13 @@ const MISSING_VERDICT_PROMPT =
  */
 const UNCONFIRMED_TRACE_NOTE =
   "The remote trace stopped changing, but nothing proves it is complete: spans may still be arriving, since exporters send spans in batches every few seconds. If a criterion depends on spans that are not shown, call wait_for_traces once before judging it.";
+
+/**
+ * Tells the judge that a call without a span did not happen. Only sent when a
+ * wrapping agent span confirms every trace. The Python SDK uses the same text.
+ */
+const COMPLETE_TRACE_NOTE =
+  "The trace is complete: all the spans the agent recorded have arrived.";
 
 /**
  * Appended to a custom system prompt on decision calls, so custom judge
@@ -1087,6 +1094,14 @@ export class JudgeAgent extends JudgeAgentAdapter {
       const spans = this.spanCollector.getSpansForThread(input.threadId);
       const { digest, isLargeTrace } = this.buildTraceDigest(spans);
 
+      const isTraceComplete =
+        remoteTraceIds.length > 0 && allSettled && !unconfirmed;
+      const traceStatus = isTraceComplete
+        ? COMPLETE_TRACE_NOTE
+        : waitExtensionAvailable && unconfirmed
+          ? UNCONFIRMED_TRACE_NOTE
+          : undefined;
+
       const extraContext =
         input.judgmentRequest?.additionalContext ??
         input.judgmentRequest?.context;
@@ -1094,8 +1109,8 @@ export class JudgeAgent extends JudgeAgentAdapter {
         (extraContext
           ? `\n    <additional_context>\n    ${extraContext}\n    </additional_context>`
           : "") +
-        (waitExtensionAvailable && unconfirmed
-          ? `\n    <trace_status>\n    ${UNCONFIRMED_TRACE_NOTE}\n    </trace_status>`
+        (traceStatus
+          ? `\n    <trace_status>\n    ${traceStatus}\n    </trace_status>`
           : "");
 
       const contentForJudge = buildJudgeContent({
@@ -1196,7 +1211,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
         );
         waitExtensionAvailable = false;
         waitedOnce = true;
-        ({ unconfirmed } = await traceFetcher.extendSettle({
+        ({ allSettled, unconfirmed } = await traceFetcher.extendSettle({
           ...settleTarget,
           timeoutMs: traceWaitExtensionMs,
         }));

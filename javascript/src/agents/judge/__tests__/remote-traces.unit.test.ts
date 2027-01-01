@@ -82,7 +82,7 @@ const TRACE_B = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2";
 const TRACE_C = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3";
 
 const REMOTE_TRACE_RULE =
-  "Criteria about the agent's internal behavior (tool calls, database writes, API calls, retrievals) must be verified against the <opentelemetry_traces> section, not against claims in the transcript. If a span named langwatch.span_collection.error is present, read its reason: when no agent spans arrived, mark criteria that depend on internal behavior as inconclusive, never passed. When the trace is incomplete, criteria proven by the spans that are present may pass, and criteria whose evidence is missing stay inconclusive. Criteria about the conversation itself are unaffected by missing traces: judge them from the transcript as normal. Never mark internal-behavior criteria as passed based on the transcript alone.";
+  "Criteria about the agent's internal behavior (tool calls, database writes, API calls, retrievals) must be verified against the <opentelemetry_traces> section, not against claims in the transcript. If a span named langwatch.span_collection.error is present, read its reason: when no agent spans arrived, mark criteria that depend on internal behavior as inconclusive, never passed. When the trace is incomplete, criteria proven by the spans that are present may pass, and criteria whose evidence is missing stay inconclusive. When <trace_status> says that the trace is complete, this goes before the rule on evidence that is not available: a tool call, lookup or write that has no span did not happen, so a criterion that needs it is failed, not inconclusive. Criteria about the conversation itself are unaffected by missing traces: judge them from the transcript as normal. Never mark internal-behavior criteria as passed based on the transcript alone.";
 
 function toolSpan(traceId: string, spanId: string): LangWatchApiSpan {
   return {
@@ -896,6 +896,55 @@ describeFeature(
           () => {
             expect(systemMessageContent(capturedParams)).toContain(
               REMOTE_TRACE_RULE
+            );
+          }
+        );
+      }
+    );
+
+    // -----------------------------------------------------------------------
+    Scenario(
+      "A complete trace without the span shows that the call did not happen",
+      ({ Given, When, Then, And }) => {
+        let judge: ReturnType<typeof judgeAgent>;
+        let prompt: string | undefined;
+
+        Given("remote trace fetching is enabled", () => {
+          const fetcher = new RemoteTraceFetcher({
+            fetchFn: fakeTraceApi({}).fetchFn,
+            pollIntervalMs: 1,
+          });
+          judge = makeJudge({ collector: new JudgeSpanCollector(), fetcher });
+          judge.invokeLLM = async (params) => {
+            prompt = systemMessageContent(params);
+            return finishTest("success");
+          };
+        });
+
+        When("the judge issues its verdict", async () => {
+          await judge.call(
+            judgeInput({
+              messages: [tracedMessage("user", "write the order")],
+              currentTurn: 1,
+              judgmentRequest: {} as AgentInput["judgmentRequest"],
+            })
+          );
+        });
+
+        Then(
+          "the judge system prompt instructs that a call without a span fails its criterion when the trace is complete",
+          () => {
+            expect(prompt).toContain(
+              "a tool call, lookup or write that has no span did not happen, so a criterion that needs it is failed, not inconclusive"
+            );
+          }
+        );
+
+        And(
+          "it ties that to the trace status note, not to the absence of a warning",
+          () => {
+            expect(prompt).toContain(
+              "When <trace_status> says that the trace is complete"
             );
           }
         );
@@ -1911,6 +1960,7 @@ describeFeature(
       });
 
     const MAY_STILL_ARRIVE = "spans may still be arriving";
+    const TRACE_COMPLETE = "The trace is complete";
 
     Scenario(
       "A flat trace that settled on the quiet period alone may still be arriving",
@@ -1964,6 +2014,49 @@ describeFeature(
         });
         And("the judge is not told that spans may still be arriving", () => {
           expect(userMessageContent(calls[0])).not.toContain(MAY_STILL_ARRIVE);
+        });
+        And("the judge is told that the trace is complete", () => {
+          expect(userMessageContent(calls[0])).toContain(TRACE_COMPLETE);
+        });
+      }
+    );
+
+    Scenario("A flat trace is never called complete", ({ Given, When, Then }) => {
+      let calls: InvokeLLMParams[] = [];
+      let judge: ReturnType<typeof judgeAgent>;
+      Given("a remote trace with one agent span that has no children", () => {
+        ({ judge, calls } = scriptedJudge([[toolSpan(TRACE_A, "e000000000000001")]]));
+        judge.invokeLLM = async (params) => {
+          calls.push(params);
+          return finishTest("success");
+        };
+      });
+      When("the judge issues its verdict", async () => {
+        await judge.call(verdictInput());
+      });
+      Then("the judge is not told that the trace is complete", () => {
+        expect(userMessageContent(calls[0])).not.toContain(TRACE_COMPLETE);
+      });
+    });
+
+    Scenario(
+      "A flat trace that stays flat after the extra wait is not called complete",
+      ({ Given, When, Then }) => {
+        let calls: InvokeLLMParams[] = [];
+        let judge: ReturnType<typeof judgeAgent>;
+        Given("a flat remote trace settled on the quiet period alone", () => {
+          ({ judge, calls } = scriptedJudge([[toolSpan(TRACE_A, "e000000000000001")]]));
+        });
+        When("the judge calls wait_for_traces and no other span arrives", async () => {
+          judge.invokeLLM = async (params) => {
+            calls.push(params);
+            return calls.length === 1 ? mockLLMResult("wait_for_traces", {}) : finishTest("success");
+          };
+          await judge.call(verdictInput());
+        });
+        Then("the judge is not told that the trace is complete on the second call", () => {
+          expect(calls).toHaveLength(2);
+          expect(userMessageContent(calls[1])).not.toContain(TRACE_COMPLETE);
         });
       }
     );
