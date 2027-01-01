@@ -433,7 +433,10 @@ async def test_voluntary_inconclusive_verdict_is_terminal_when_no_trace_ever_set
 
 @pytest.mark.asyncio
 async def test_judge_system_prompt_carries_the_trace_verification_rule():
-    """@scenario Fetch failure produces a synthetic error span and inconclusive criteria guidance"""
+    """
+    @scenario Fetch failure produces a synthetic error span and inconclusive criteria guidance
+    @scenario A complete trace without the span shows that the call did not happen
+    """
     fetcher = RecordingFetcher()
     judge = JudgeAgent(
         criteria=["Test criterion"],
@@ -461,6 +464,10 @@ async def test_judge_system_prompt_carries_the_trace_verification_rule():
     system_message = completion.call_args.kwargs["messages"][0]
     assert system_message["role"] == "system"
     assert REMOTE_TRACES_JUDGE_RULE in system_message["content"]
+    assert (
+        "has no span did not happen, so a criterion that needs it is failed"
+        in system_message["content"]
+    )
 
 
 @pytest.mark.asyncio

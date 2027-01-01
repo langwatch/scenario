@@ -78,6 +78,13 @@ Feature: Remote trace fetching for judge evaluation
     And the judge system prompt instructs that trace-dependent criteria must not pass on transcript claims alone
 
   @unit
+  Scenario: A complete trace without the span shows that the call did not happen
+    Given remote trace fetching is enabled
+    When the judge issues its verdict
+    Then the judge system prompt instructs that a call without a span fails its criterion when the trace is complete
+    And it names a span collection error and a trace that may still be arriving as the exceptions
+
+  @unit
   Scenario: A fractional wait budget does not break the fetch
     Given the settle-wait budget is a fractional number of milliseconds
     When the judge settle-waits for the remote trace

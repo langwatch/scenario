@@ -74,10 +74,13 @@ REMOTE_TRACES_JUDGE_RULE = (
     "reason: when no agent spans arrived, mark criteria that depend on "
     "internal behavior as inconclusive, never passed. When the trace is "
     "incomplete, criteria proven by the spans that are present may pass, and "
-    "criteria whose evidence is missing stay inconclusive. Criteria about "
-    "the conversation itself are unaffected by missing traces: judge them "
-    "from the transcript as normal. Never mark internal-behavior criteria "
-    "as passed based on the transcript alone."
+    "criteria whose evidence is missing stay inconclusive. When agent spans "
+    "are present, no such span is, and no <trace_status> says that spans may "
+    "still be arriving, the trace is complete: a tool call, lookup or write "
+    "that has no span did not happen, so a criterion that needs it is failed, "
+    "not inconclusive. Criteria about the conversation itself are unaffected "
+    "by missing traces: judge them from the transcript as normal. Never mark "
+    "internal-behavior criteria as passed based on the transcript alone."
 )
 """Rule appended to the verdict system prompt when fetch_remote_traces is on."""
 
