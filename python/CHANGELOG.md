@@ -1,5 +1,30 @@
 # Changelog
 
+## [2.2.0](https://github.com/langwatch/scenario/compare/python/v2.1.1...python/v2.2.0) (2027-01-02)
+
+
+### Features
+
+* **voice:** instrument judge STT pre-pass ([#880](https://github.com/langwatch/scenario/issues/880)) ([6b44cee](https://github.com/langwatch/scenario/commit/6b44ceea350f241d8d8072066625b8bf2c2adc9b))
+* **voice:** test an agent with existing audio files ([#1143](https://github.com/langwatch/scenario/issues/1143)) ([07757df](https://github.com/langwatch/scenario/commit/07757dfcdd8684e6e94ca4b54b38c17ea200812e))
+
+
+### Bug Fixes
+
+* evaluation score should be passed / total, not passed / failed ([#906](https://github.com/langwatch/scenario/issues/906)) ([588e349](https://github.com/langwatch/scenario/commit/588e349a39f6324bb72237f6e89cfad4be669071))
+* **judge:** fail a criterion when a complete trace lacks the call it needs ([#1138](https://github.com/langwatch/scenario/issues/1138)) ([e589073](https://github.com/langwatch/scenario/commit/e5890735ff004a7afb131c4ae9a26bd14c80e1e6))
+* **judge:** retry when providers omit a required tool call ([#1092](https://github.com/langwatch/scenario/issues/1092)) ([028e9d2](https://github.com/langwatch/scenario/commit/028e9d2f9b52a27ba2e7c2a77bb2eec352575bf0))
+* **py:** include keyword arguments in cache keys ([#927](https://github.com/langwatch/scenario/issues/927)) ([a4a02da](https://github.com/langwatch/scenario/commit/a4a02dadeb7795cc91db77eedfe5ff6dafbe8550))
+* **python:** consolidate pytest config into pyproject.toml ([#985](https://github.com/langwatch/scenario/issues/985)) ([#1000](https://github.com/langwatch/scenario/issues/1000)) ([1960d88](https://github.com/langwatch/scenario/commit/1960d886006edc2142f3f01edb1a9269fc75b00b))
+* **python:** keep cache keys stable for objects, odd dictionary keys and ignored kwargs ([#1145](https://github.com/langwatch/scenario/issues/1145)) ([f77c9b2](https://github.com/langwatch/scenario/commit/f77c9b257ee0d77d8ab5827645d9206b03c4ee3d))
+* **python:** stop pydantic serialization warnings on the judge verdict ([#1091](https://github.com/langwatch/scenario/issues/1091)) ([7cd6eba](https://github.com/langwatch/scenario/commit/7cd6eba1f101801238b9d8bdd0b3172d6d27a3bd))
+* **voice:** decode Google TTS WAV responses into PCM frames ([#1048](https://github.com/langwatch/scenario/issues/1048)) ([11ec734](https://github.com/langwatch/scenario/commit/11ec734ef70a0cb645a704d72404b1da2579c969))
+
+
+### Documentation
+
+* **python:** replace the retired Realtime preview model in voice and tracing examples ([#1104](https://github.com/langwatch/scenario/issues/1104)) ([1ff21ac](https://github.com/langwatch/scenario/commit/1ff21aceb918202986128607ff7b65ddb66110ab))
+
 ## [2.1.1](https://github.com/langwatch/scenario/compare/python/v2.1.0...python/v2.1.1) (2026-12-27)
 
 
