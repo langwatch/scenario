@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.0](https://github.com/langwatch/scenario/compare/javascript/v2.2.0...javascript/v2.3.0) (2027-01-02)
+
+
+### Features
+
+* **voice:** instrument judge STT pre-pass ([#880](https://github.com/langwatch/scenario/issues/880)) ([6b44cee](https://github.com/langwatch/scenario/commit/6b44ceea350f241d8d8072066625b8bf2c2adc9b))
+
 ## [2.2.0](https://github.com/langwatch/scenario/compare/javascript/v2.1.1...javascript/v2.2.0) (2027-01-02)
 
 
