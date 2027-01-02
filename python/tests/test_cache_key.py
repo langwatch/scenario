@@ -46,6 +46,11 @@ class Tags(set[str]):
         self.owner = owner
 
 
+class ReducedTags(set[str]):
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (ReducedTags, (list(self),))
+
+
 @dataclass
 class Filter:
     names: Any
@@ -70,6 +75,12 @@ def second_tool() -> None: ...
 
 @functools.lru_cache
 def cached_tool() -> None: ...
+
+
+def make_local_tags() -> set[str]:
+    class LocalTags(set[str]): ...
+
+    return LocalTags(["a"])
 
 
 def make_cached_tool(answer: str) -> Callable[[], str]:
@@ -307,6 +318,8 @@ def test_contents_of_an_object_are_not_written_into_the_key(keys: list[str]) -> 
         lambda: Client("small", parent=object()),
         lambda: {("a", 1): threading.Lock()},
         lambda: make_cached_tool("a"),
+        lambda: ReducedTags(["a"]),
+        make_local_tags,
     ],
 )
 def test_call_runs_uncached_without_a_stable_description(

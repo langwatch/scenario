@@ -138,7 +138,12 @@ def _contents(value: Any, seen: dict[int, tuple[int, Any]]) -> Any:
         items = sorted(json.dumps(_contents(item, dict(seen))) for item in value)
         if kind in (set, frozenset):
             return [name, items]
-        return [name, items, _contents(value.__reduce__()[2], seen)]
+        if (
+            kind.__reduce_ex__ is not object.__reduce_ex__
+            or kind.__reduce__ not in (set.__reduce__, frozenset.__reduce__)
+        ):
+            raise NoStableDescriptionError(value)
+        return [_importable_name(kind), items, _contents(value.__reduce__()[2], seen)]
     if kind is object:
         raise NoStableDescriptionError(value)
 
