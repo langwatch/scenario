@@ -1496,8 +1496,27 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
         return;
       }
     }
+    if (typeof content === "object" && extractAudio(content)) {
+      await this.playRecordedTurn(content);
+      return;
+    }
     // Default: text path (or a pre-built ModelMessage / generated turn).
     await this.scriptCallAgent(AgentRole.USER, content);
+  }
+
+  /**
+   * Take a message with sound as the user's turn. The sound is the whole turn, so
+   * this also works in a scenario without a user simulator. During an
+   * `agent({ wait: false })` turn it is the barge-in, as a scripted line is.
+   */
+  private async playRecordedTurn(message: ModelMessage): Promise<void> {
+    if (await this.maybeFireUserInterrupt(message)) return;
+    if (this.agents.some(({ role }) => role === AgentRole.USER)) {
+      await this.scriptCallAgent(AgentRole.USER, message);
+      return;
+    }
+    this.state.addMessage(message);
+    this.broadcastMessage(message);
   }
 
   /**

@@ -22,6 +22,7 @@ import { AgentRole } from "../../domain/agents";
 import {
   AdapterCapabilities,
   AudioChunk,
+  extractAudio,
   resolveFfmpegPath,
   UnsupportedCapabilityError,
   VoiceAgentAdapter,
@@ -95,6 +96,7 @@ function makeExecutor(adapter?: TestVoiceAdapter, options: {
     onStep?: unknown;
   }> = [];
 
+  const heard: AudioChunk[] = [];
   const executor = {
     messages: [] as ModelMessage[],
     threadId: "test-thread",
@@ -103,6 +105,8 @@ function makeExecutor(adapter?: TestVoiceAdapter, options: {
       trace.push("message");
     },
     async user(content?: string | ModelMessage) {
+      const sound = extractAudio(content);
+      if (sound) heard.push(sound);
       trace.push(`user:${typeof content === "string" ? content : "(default)"}`);
     },
     async agent(content?: string | ModelMessage) {
@@ -137,7 +141,7 @@ function makeExecutor(adapter?: TestVoiceAdapter, options: {
   };
 
   const state = {} as never;
-  return { executor, state, trace, proceedCalls };
+  return { executor, state, trace, proceedCalls, heard };
 }
 
 function makeStateStub() {
@@ -290,16 +294,15 @@ describeFeature(
         Then(
           "the file is loaded, converted to the transport format, and sent as user input",
           () => {
-            expect(adapter.sentAudio).toHaveLength(1);
-            expect(adapter.sentAudio[0]).toBeInstanceOf(AudioChunk);
-            expect(adapter.sentAudio[0].data.length).toBeGreaterThan(0);
+            expect(ctx.heard).toHaveLength(1);
+            expect(ctx.heard[0]!.durationSeconds).toBeCloseTo(0.05);
           },
         );
 
         And("the user simulator is bypassed for that turn", () => {
-          // The audio step never calls executor.user, so the trace has no
-          // user-message entry.
-          expect(ctx.trace).not.toContain("user:(default)");
+          // The turn has content, so the simulator has nothing to write or say.
+          expect(ctx.trace).toEqual(["user:(default)"]);
+          expect(ctx.heard).toHaveLength(1);
         });
       },
     );
@@ -324,8 +327,8 @@ describeFeature(
         Then(
           "the bytes are converted to the transport format and sent as user input",
           () => {
-            expect(adapter.sentAudio).toHaveLength(1);
-            expect(adapter.sentAudio[0].data.length).toBeGreaterThan(0);
+            expect(ctx.heard).toHaveLength(1);
+            expect(ctx.heard[0]!.durationSeconds).toBeCloseTo(0.05);
           },
         );
       },
@@ -365,8 +368,8 @@ describeFeature(
         Then(
           "the file is auto-converted to the transport's format via ffmpeg (bundled)",
           () => {
-            expect(adapter.sentAudio).toHaveLength(expectedFormats.length);
-            for (const chunk of adapter.sentAudio) {
+            expect(ctx.heard).toHaveLength(expectedFormats.length);
+            for (const chunk of ctx.heard) {
               expect(chunk.data.length).toBeGreaterThan(0);
             }
           },

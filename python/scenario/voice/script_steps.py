@@ -15,7 +15,7 @@ import math
 import re
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Callable, List, Optional, Union
 
 from ..types import ScriptStep
 from .audio_chunk import AudioChunk, silent_chunk
@@ -27,6 +27,16 @@ if TYPE_CHECKING:
 
 
 _URL_LIKE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+\-.]*://")
+_AUDIO_EXTENSIONS = (
+    ".wav",
+    ".mp3",
+    ".m4a",
+    ".ogg",
+    ".opus",
+    ".flac",
+    ".aac",
+    ".webm",
+)
 
 
 def sleep(seconds: float) -> ScriptStep:
@@ -63,10 +73,21 @@ def silence(duration: float) -> ScriptStep:
     return _step
 
 
-def audio(path_or_bytes: Union[str, Path, bytes]) -> ScriptStep:
+def audio(
+    path_or_bytes: Union[str, Path, bytes],
+    *,
+    audio_effects: Optional[List[Callable[[bytes], bytes]]] = None,
+) -> ScriptStep:
     """
-    Inject a pre-recorded audio file (WAV/MP3/OGG/FLAC) or raw bytes as the
-    user's next turn. Bypasses the user simulator and TTS entirely.
+    Play a pre-recorded audio file (WAV, MP3, M4A, OGG, FLAC) or the bytes of one
+    as the user's next turn. Bypasses the user simulator and TTS entirely, and
+    needs no user simulator in the scenario.
+
+    It is a user turn like ``user("...")``: the next ``agent()`` step sends it, it
+    is part of the conversation the judge reads and of ``result.audio``, and during
+    an ``agent(wait=False)`` turn it interrupts the agent.
+
+    ``audio_effects`` are applied to the recording, in order.
 
     Files are auto-converted to PCM16 @ 24kHz mono via the bundled ffmpeg.
     Remote URL-like strings (``http://``, ``rtmp://``, etc.) are rejected to
@@ -75,11 +96,9 @@ def audio(path_or_bytes: Union[str, Path, bytes]) -> ScriptStep:
 
     async def _step(state: "ScenarioState") -> None:
         chunk = await asyncio.to_thread(_load_audio_to_chunk, path_or_bytes)
-        adapter = _voice_adapter(state)
-        if adapter is None:
-            state.messages.append(create_audio_message(chunk, role="user"))  # type: ignore[arg-type]
-            return
-        await adapter.send_audio(chunk)
+        for effect in audio_effects or []:
+            chunk = AudioChunk(data=effect(chunk.data))
+        await state._executor.user(create_audio_message(chunk))
 
     return _step
 
@@ -127,8 +146,9 @@ def interrupt(
     ``content`` routing:
         - str that does NOT end with an audio extension: treated as user text
           (routed through TTS / user simulator).
-        - str that ends with .wav/.mp3/.ogg/.flac, bytes, or Path: treated as
-          audio and injected via ``scenario.audio(...)``.
+        - str that ends with the extension of an audio file (.wav, .mp3, .m4a,
+          .ogg, .opus, .flac, .aac, .webm), bytes, or Path: treated as audio and
+          played via ``scenario.audio(...)``.
     """
     async def _step(state: "ScenarioState") -> None:
         executor = state._executor
@@ -211,7 +231,7 @@ def _is_audio_content(content: Union[str, bytes, Path]) -> bool:
     if isinstance(content, (bytes, bytearray, Path)):
         return True
     if isinstance(content, str):
-        return content.lower().endswith((".wav", ".mp3", ".ogg", ".flac"))
+        return content.lower().endswith(_AUDIO_EXTENSIONS)
     return False
 
 

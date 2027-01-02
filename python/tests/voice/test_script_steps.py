@@ -6,6 +6,7 @@ import pytest
 
 import scenario
 from scenario.voice import AdapterCapabilities, AudioChunk, UnsupportedCapabilityError, VoiceAgentAdapter
+from scenario.voice.messages import extract_audio
 
 
 class _SpyAdapter(VoiceAgentAdapter):
@@ -46,7 +47,16 @@ class _FakeState:
     def __init__(self, agents, messages=None):
         self.agents = agents
         self.messages = messages if messages is not None else []
-        self._executor = type("E", (), {"agents": agents})()
+        self._executor = _FakeExecutor(agents)
+
+
+class _FakeExecutor:
+    def __init__(self, agents):
+        self.agents = agents
+        self.turns: list = []
+
+    async def user(self, message):
+        self.turns.append(message)
 
 
 @pytest.mark.asyncio
@@ -80,7 +90,7 @@ async def test_silence_sends_pcm16_zero_audio_of_requested_duration():
 
 
 @pytest.mark.asyncio
-async def test_audio_bytes_injects_chunk_into_adapter():
+async def test_audio_bytes_are_played_as_the_user_turn():
     # Use raw PCM bytes so we don't need ffmpeg to transcode in a unit test.
     # The step uses ffmpeg, which is bundled via imageio-ffmpeg.
     # Build a valid WAV header so ffmpeg can decode it.
@@ -96,9 +106,12 @@ async def test_audio_bytes_injects_chunk_into_adapter():
     adapter = _SpyAdapter()
     state = _FakeState([adapter])
     await scenario.audio(wav_bytes)(state)  # type: ignore[arg-type,misc]
-    assert len(adapter.sent) == 1
+    [turn] = state._executor.turns
+    assert turn["role"] == "user"
     # Decoded back to PCM16 24kHz mono → should match what we put in.
-    assert adapter.sent[0].sample_rate == 24000
+    sound = extract_audio(turn)
+    assert sound is not None
+    assert sound.data == b"\x00\x00" * 2400
 
 
 @pytest.mark.asyncio

@@ -31,7 +31,12 @@ class _SpyAdapter(VoiceAgentAdapter):
 class _FakeState:
     def __init__(self, adapter):
         self.messages = []
-        self._executor = type("E", (), {"agents": [adapter]})()
+        self.turns = []
+        self._executor = self
+        self.agents = [adapter]
+
+    async def user(self, message):
+        self.turns.append(message)
 
 
 @pytest.mark.asyncio
@@ -72,6 +77,6 @@ async def test_audio_from_bytes_is_fine():
         w.writeframes(b"\x00\x00" * 2400)
     wav_bytes = buf.getvalue()
 
-    adapter = _SpyAdapter()
-    await scenario.audio(wav_bytes)(_FakeState(adapter))  # type: ignore[arg-type,misc,index]
-    assert len(adapter.sent) == 1
+    state = _FakeState(_SpyAdapter())
+    await scenario.audio(wav_bytes)(state)  # type: ignore[arg-type,misc,index]
+    assert len(state.turns) == 1
