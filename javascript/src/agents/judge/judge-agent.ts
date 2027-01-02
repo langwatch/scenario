@@ -1247,27 +1247,53 @@ export class JudgeAgent extends JudgeAgentAdapter {
    * forced tool call: some endpoints accept a tool choice without enforcing
    * it. Older `ai` versions return that answer without tool calls, newer ones
    * throw. The plain text is never read as a verdict.
+   *
+   * During trace discovery the second call goes on from the steps already
+   * taken, within the same step budget. When it skips the tool too, the steps
+   * come back without a terminal call and the caller forces the verdict.
    */
   private async invokeWithToolRetry(
     params: InvokeLLMParams
   ): Promise<InvokeLLMResult> {
     if (!forcesTool(params.toolChoice)) return this.invokeLLM(params);
+
+    // Recorded while they happen: the error of newer `ai` versions has no steps.
+    const toolSteps: InvokeLLMResult["steps"] = [];
+    params.onStepFinish = (step) => {
+      if (step.toolCalls.length) toolSteps.push(step);
+    };
     try {
       const completion = await this.invokeLLM(params);
-      const steps = completion.steps?.length ? completion.steps : [completion];
-      if (steps.some((step) => step.toolCalls?.length)) return completion;
+      const lastStep = completion.steps?.at(-1) ?? completion;
+      if (lastStep.toolCalls?.length) return completion;
     } catch (error) {
       if (!isMissingToolError(error)) throw error;
     }
 
     this.logger.warn("The model skipped the required tool call; asking once more");
-    return this.invokeLLM({
+    const earlierSteps = [...toolSteps];
+    const retry = {
       ...params,
       messages: [
         ...(params.messages ?? []),
+        // The messages of a step include those of the steps before it.
+        ...(earlierSteps.at(-1)?.response.messages ?? []),
         { role: "user", content: toolInstruction(params.toolChoice) },
       ],
-    } as InvokeLLMParams);
+    } as InvokeLLMParams;
+    if (!params.stopWhen) return this.invokeLLM(retry);
+
+    retry.stopWhen = [params.stopWhen].flat().map(
+      (stop): typeof stop =>
+        ({ steps }) => stop({ steps: [...earlierSteps, ...steps] })
+    );
+    try {
+      const { text, content, toolCalls, toolResults } = await this.invokeLLM(retry);
+      return { text, content, toolCalls, toolResults, steps: toolSteps };
+    } catch (error) {
+      if (!isMissingToolError(error)) throw error;
+      return { text: "", content: [], toolCalls: [], toolResults: [], steps: toolSteps };
+    }
   }
 
   /**
@@ -1414,7 +1440,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
     params: InvokeLLMParams
   ): Promise<InvokeLLMResult> {
     this.logger.warn(
-      `Discovery exhausted max steps (${this.maxDiscoverySteps}), forcing verdict`
+      `Discovery ended without a verdict (max steps: ${this.maxDiscoverySteps}), forcing verdict`
     );
     const {
       stopWhen: _sw,
