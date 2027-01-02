@@ -279,6 +279,15 @@ def test_warning_names_the_keyword_argument_to_ignore(
     assert 'ignore=["lock"]' in caplog.text
 
 
+def test_iterator_reaches_the_function_unread(keys: list[str]) -> None:
+    @scenario.cache()
+    def total(numbers: Iterator[int]) -> int:
+        return sum(numbers)
+
+    assert total(number for number in (1, 2, 3)) == 6
+    assert keys == []
+
+
 def test_circular_argument_does_not_stop_the_call(keys: list[str]) -> None:
     value: list[Any] = []
     value.append(value)

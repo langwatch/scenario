@@ -66,8 +66,11 @@ def stable_description(value: Any) -> Any:
         if all(isinstance(item, (int, float)) for item in value):
             return str(value)
         return _digest(value)
-    if isinstance(value, (BaseModel, Iterator)):
+    if isinstance(value, BaseModel):
         return stable_description(_ENCODER.default(value))
+    if isinstance(value, Iterator):
+        # Reading it here would leave it empty for the function itself.
+        raise NoStableDescriptionError(value)
 
     text = str(value)
     return _digest(value) if _ADDRESS.search(text) else text
