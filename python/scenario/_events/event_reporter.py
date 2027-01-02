@@ -4,6 +4,7 @@ import httpx
 from typing import ClassVar, Optional, Dict, Any
 from .events import ScenarioEvent
 from .event_alert_message_logger import EventAlertMessageLogger
+from .._utils.surrogates import replace_lone_surrogates
 from scenario.config import LangWatchSettings, ScenarioConfig
 
 
@@ -181,7 +182,9 @@ class EventReporter:
 
         try:
             url = f"{self.endpoint}/api/scenario-events"
-            payload = event.to_dict()
+            # A lone surrogate cannot be encoded as UTF-8, so every retry would
+            # fail the same way and the event would be lost.
+            payload = replace_lone_surrogates(event.to_dict())
             self.logger.debug(
                 f"[{event_type}] POST {url} payload keys={list(payload.keys())} ({event.scenario_run_id})"
             )

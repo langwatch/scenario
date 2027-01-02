@@ -31,6 +31,7 @@ from rich.text import Text
 from rich.errors import LiveError
 
 from scenario._error_messages import message_return_error_message
+from scenario._utils.surrogates import replace_lone_surrogates
 from scenario.types import ScenarioResult
 
 T = TypeVar("T")
@@ -213,6 +214,11 @@ def _format_message_content(content: Any) -> Any:
     return " ".join(rendered) if rendered else content
 
 
+def _print_well_formed(*parts: Any) -> None:
+    """Print without failing on text that was cut in the middle of an emoji."""
+    print(*(replace_lone_surrogates(part) for part in parts))
+
+
 def print_openai_messages(
     scenario_name: str, messages: list[ChatCompletionMessageParam]
 ):
@@ -249,7 +255,7 @@ def print_openai_messages(
         if role == "assistant":
             tool_calls = safe_attr_or_key(msg, "tool_calls")
             if content:
-                print(
+                _print_well_formed(
                     scenario_name + termcolor.colored("Agent:", "blue"),
                     _format_message_content(content),
                 )
@@ -259,24 +265,24 @@ def print_openai_messages(
                     name = safe_attr_or_key(function, "name")
                     args = safe_attr_or_key(function, "arguments", "{}")
                     args = _take_maybe_json_first_lines(args)
-                    print(
+                    _print_well_formed(
                         scenario_name
                         + termcolor.colored(f"ToolCall({name}):", "magenta"),
                         f"\n\n{indent(args, ' ' * 4)}\n",
                     )
         elif role == "user":
-            print(
+            _print_well_formed(
                 scenario_name + termcolor.colored("User:", "green"),
                 _format_message_content(content),
             )
         elif role == "tool":
             content = _take_maybe_json_first_lines(content or msg.__repr__())
-            print(
+            _print_well_formed(
                 scenario_name + termcolor.colored(f"ToolResult:", "magenta"),
                 f"\n\n{indent(content, ' ' * 4)}\n",
             )
         else:
-            print(
+            _print_well_formed(
                 scenario_name + termcolor.colored(f"{title_case(role)}:", "magenta"),
                 msg.__repr__(),
             )
