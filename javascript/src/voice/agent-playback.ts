@@ -64,6 +64,9 @@ export class AgentPlayback {
   /** True once the agent stopped with sound still waiting to be played. */
   cutShort = false;
 
+  /** Set when Scenario cancelled the reply: the turn ends with what was heard. */
+  cancelled = false;
+
   /** Set when the next turn may stay silent, and holds what was heard. */
   listening?: Listening;
 
@@ -95,6 +98,7 @@ export class AgentPlayback {
     this.pieces = [];
     this.queueEnd = 0;
     this.cutShort = false;
+    this.cancelled = false;
     this.timedOut = false;
     this.cutIn = undefined;
     this.replyText = undefined;

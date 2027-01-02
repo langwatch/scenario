@@ -193,6 +193,9 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
         # not on the very first recv_audio call (which would break direct-call
         # tests that don't go through notify_agent_turn).
         self._response_ever_active: bool = False
+        # Set by interrupt(): the sound of the cancelled reply that is still on
+        # its way is dropped, or the next turn would play it as the answer.
+        self._cancelling: bool = False
 
         # Per-turn signal: set by notify_agent_turn() before each agent step so
         # recv_audio knows this is a genuine agent-initiated turn (not a silent
@@ -384,6 +387,7 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
         # recv_audio to timeout.
         self._response_active = False
         self._deferred_response_create = False
+        self._cancelling = False
 
         self._broker_session_id = ""
         self._session_usage = None
@@ -554,6 +558,7 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
             # stale active/deferred flag into its next connection.
             self._response_active = False
             self._deferred_response_create = False
+            self._cancelling = False
             logger.debug("OpenAIRealtimeAgentAdapter: disconnected")
 
     # ------------------------------------------------------------------ I/O
@@ -585,6 +590,7 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
         """
         if self._ws is None:
             raise RuntimeError("OpenAIRealtimeAgentAdapter: not connected")
+        self._cancelling = self._response_active
         await self._ws.send(json.dumps({"type": "response.cancel"}))
         logger.debug("OpenAIRealtimeAgentAdapter: sent response.cancel (interrupt)")
 
@@ -690,6 +696,8 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
                 # the beta names. These legacy arms should be removed once the
                 # GA names are confirmed stable at a live endpoint (issue #602).
                 self._warn_if_legacy(etype, "response.output_audio.delta")
+                if self._cancelling:
+                    continue
                 b64 = event.get("delta", "")
                 pcm = base64.b64decode(b64)
                 # Enforce PCM16 invariant: even byte count.
@@ -721,6 +729,8 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
             ):
                 # Finalise; the `transcript` field may have the full text.
                 self._warn_if_legacy(etype, "response.output_audio_transcript.done")
+                if self._cancelling:
+                    continue
                 transcript = event.get("transcript", "")
                 if transcript:
                     self.last_agent_transcript = transcript
@@ -732,6 +742,12 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
                 # Response finished or was cancelled — mark it so the next
                 # drain re-entry returns an empty chunk (clean exit).
                 self._response_active = False
+                ends_cancelled_turn = (
+                    self._cancelling and not self._deferred_response_create
+                )
+                if self._cancelling:
+                    self._agent_transcript_buf = ""
+                self._cancelling = False
                 # R2 markers: record the response terminal as a span event and
                 # stamp the FINAL tool-call count onto the active
                 # ``voice.audio.receive`` span. Done BEFORE the deferred re-fire and
@@ -762,7 +778,7 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
                 # discriminator, NOT response.done alone.
                 # (Distinct from the drain-re-entry empty-chunk path above at the
                 # _response_ever_active guard, which handles a COMPLETED prior response.)
-                if self._completed_tool_calls:
+                if self._completed_tool_calls or ends_cancelled_turn:
                     return AudioChunk(data=b"")
 
             elif etype == "conversation.item.input_audio_transcription.completed":
@@ -815,6 +831,10 @@ class OpenAIRealtimeAgentAdapter(VoiceAgentAdapter):
 
             elif etype == "error":
                 error_detail = event.get("error", {})
+                # The reply was complete before the cancel arrived: nothing is wrong.
+                if error_detail.get("code") == "response_cancel_not_active":
+                    self._cancelling = False
+                    continue
                 msg = error_detail.get("message", str(error_detail))
                 raise RuntimeError(
                     f"OpenAIRealtimeAgentAdapter: server error — {msg}"

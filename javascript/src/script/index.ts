@@ -23,6 +23,7 @@ export {
   dtmf,
   interrupt,
   backgroundNoise,
+  type AudioOptions,
   type InterruptOptions,
   type VoiceAgentOptions,
   type VoiceUserOptions,

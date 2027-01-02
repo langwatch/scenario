@@ -26,6 +26,8 @@ export interface TalkingAgentOptions {
   startsAfter?: number;
   queuesCallerSound?: boolean;
   nativeCancel?: boolean;
+  /** The reply goes on after the native cancel, as it can on a phone line. */
+  talksPastCancel?: boolean;
   hearsWhileTalking?: boolean;
   /** Text the provider reports for the whole reply. */
   transcript?: string;
@@ -53,6 +55,7 @@ export class TalkingAgent extends VoiceAgentAdapter {
   override role = AgentRole.AGENT;
   readonly capabilities: AdapterCapabilities;
   override readonly hearsWhileTalking: boolean;
+  override readonly dropsCancelledReply: boolean;
   callerSoundPlayed?: () => Promise<void>;
   override transcriptGraceWait = 0;
   lastAgentTranscript: string | null = null;
@@ -71,6 +74,7 @@ export class TalkingAgent extends VoiceAgentAdapter {
     this.responseTailSilence = options.tailSilence ?? 0.25;
     this.responseMaxDuration = options.maxDuration ?? this.responseMaxDuration;
     if (options.answerTranscript) this.transcriptGraceWait = 1;
+    this.dropsCancelledReply = !options.talksPastCancel;
     this.hearsWhileTalking = options.hearsWhileTalking ?? true;
     if (options.queuesCallerSound) {
       this.callerSoundPlayed = async () => {
@@ -127,7 +131,7 @@ export class TalkingAgent extends VoiceAgentAdapter {
 
   override async interrupt(): Promise<void> {
     this.cancels += 1;
-    this.stop();
+    if (!this.options.talksPastCancel) this.stop();
   }
 
   receiveAudio(timeout: number): Promise<AudioChunk> {

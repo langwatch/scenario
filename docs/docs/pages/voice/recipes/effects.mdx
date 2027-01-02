@@ -51,7 +51,7 @@ Effect names are `snake_case` on `scenario.effects` (Python) and `camelCase` on
 
 | Python (`scenario.effects`) | TypeScript (`voice.effects`) | Description |
 |---|---|---|
-| `background_noise(preset_or_path, volume)` | `backgroundNoise(presetOrPath, volume?)` | Overlay ambient noise. Built-in presets: `"cafe"`, `"street"`, `"office"`, `"airport"`. Pass a `.wav` path for custom noise. |
+| `background_noise(preset_or_path, volume)` | `backgroundNoise(presetOrPath, volume?)` | Overlay ambient noise. Built-in presets: `"cafe"`, `"street"`, `"office"`, `"airport"`. Pass the path of a 16-bit `.wav` for custom noise. |
 | `static(intensity)` | `static_(intensity?)` | White-noise static at the given fraction of full scale. |
 | `multiple_voices()` | `multipleVoices(backgroundAudio?)` | Mix with a babble sample to simulate background conversation. |
 | `phone_quality()` | `phoneQuality()` | Bandpass 300Hz–3.4kHz + mild compression, mimicking a phone line. |
@@ -100,6 +100,11 @@ does not yet wire prosody — the audio is still synthesized, but the style hint
 is not applied. `audio_effects` post-processing is always applied regardless of
 the backend.
 </Callout>
+
+### Effects on a recording
+
+`scenario.audio(path)` takes the same list, as `audio_effects` in Python and `{ audioEffects }`
+in TypeScript. See [Existing audio files](/voice/recipes/existing-audio).
 
 ## Worked example
 

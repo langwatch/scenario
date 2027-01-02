@@ -1274,6 +1274,9 @@ class ScenarioExecutor:
         is a plain string, route through the realtime session's text-input
         channel instead of TTS (per §7.2 L1164-1171).
         """
+        if isinstance(content, dict) and self._message_has_audio(content):
+            await self._play_recorded_turn(content)
+            return
         if isinstance(content, str):
             realtime_user = self._find_realtime_user_agent()
             if realtime_user is not None:
@@ -1327,6 +1330,23 @@ class ScenarioExecutor:
         else:
             await self._script_call_agent(AgentRole.USER, content)
 
+    async def _play_recorded_turn(self, message: ChatCompletionMessageParam) -> None:
+        """Take a message with sound as the user's turn.
+
+        The sound is the whole turn, so this also works in a scenario without a
+        user simulator. During an ``agent(wait=False)`` turn it is the interrupt,
+        as a scripted line is.
+        """
+        pending = getattr(self, "_pending_agent_task", None)
+        if pending is not None and not pending.done():
+            self.add_message(message)
+            await self._fire_user_interrupt(message)
+        elif any(agent.role == AgentRole.USER for agent in self.agents):
+            await self._script_call_agent(AgentRole.USER, message)
+        else:
+            await self._drain_pending_agent_turn()
+            self.add_message(message)
+
     def _find_user_sim(self):
         from .user_simulator_agent import UserSimulatorAgent
 
@@ -1359,6 +1379,12 @@ class ScenarioExecutor:
             if isinstance(agent, VoiceAgentAdapter):
                 return agent
         return None
+
+    @staticmethod
+    def _message_has_audio(message) -> bool:
+        from .voice.messages import message_has_audio
+
+        return message_has_audio(message)
 
     @staticmethod
     def _extract_audio_from_message(message):

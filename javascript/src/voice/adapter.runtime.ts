@@ -395,7 +395,8 @@ async function runVoiceTurn(
   const state = readVoiceState(input);
   const recorder = new AdapterRecorder(state);
 
-  const incoming = extractIncomingAudio(input.newMessages);
+  const sounds = incomingSounds(input.newMessages);
+  const incoming = sounds.at(-1) ?? null;
   const voices = voicesOf(input.newMessages.at(-1));
   const playback = agentPlayback(adapter);
   const { listening } = playback;
@@ -413,15 +414,12 @@ async function runVoiceTurn(
     // no prior agent segment (the opening greeting), so the greeting is never
     // reconciled away (AC8).
     reconcilePriorAgentAudio(adapter, state);
-    await voiceSpan(
-      "voice.audio.send",
-      { "voice.audio.bytes": incoming.data.length },
-      async () => {
-        await sendUserSound(adapter, incoming, voices);
-        if (listening) await adapter.callerSoundPlayed?.();
-      },
-    );
-    feedVad(adapter, incoming);
+    for (const earlier of sounds.slice(0, -1)) {
+      await sendSound(adapter, earlier);
+      recorder.recordUser(earlier);
+    }
+    await sendSound(adapter, incoming, voices);
+    if (listening) await adapter.callerSoundPlayed?.();
     recorder.recordUser(incoming, voices, soundEnd && soundEnd - playbackNow());
     // This agent turn REPLIES to a user turn → turn-scope the transcript the
     // back-fill below reads: null any value the adapter still holds from a PRIOR
@@ -611,7 +609,7 @@ async function awaitAgentTranscript(adapter: VoiceAgentAdapter): Promise<void> {
  * THIS turn's drain. Duck-typed (symmetric with the read) — adapters that do not
  * expose the convention field are left untouched.
  */
-function resetAgentTurnTranscript(adapter: VoiceAgentAdapter): void {
+export function resetAgentTurnTranscript(adapter: VoiceAgentAdapter): void {
   if ("lastAgentTranscript" in (adapter as object)) {
     (adapter as { lastAgentTranscript?: string | null }).lastAgentTranscript =
       null;
@@ -772,16 +770,38 @@ function moveAgentStopSpeaking(
  * {@link AudioChunk} constructor throw; we drop it rather than crashing the
  * `call()` flow — the adapter is expected to fix at its transport boundary.
  */
-function extractIncomingAudio(
-  newMessages: AgentInput["newMessages"],
-): AudioChunk | null {
-  if (newMessages.length === 0) return null;
-  const last = newMessages[newMessages.length - 1];
+function incomingAudio(message: AgentInput["newMessages"][number]): AudioChunk | null {
   try {
-    return extractAudio(last);
+    return extractAudio(message);
   } catch {
     return null;
   }
+}
+
+/**
+ * The sounds the agent did not hear yet, oldest first. Two user turns in a row,
+ * such as two recordings, are both new to the agent.
+ */
+function incomingSounds(newMessages: AgentInput["newMessages"]): AudioChunk[] {
+  const role = newMessages.at(-1)?.role;
+  const sounds: AudioChunk[] = [];
+  for (const message of newMessages.toReversed()) {
+    const sound = message.role === role && incomingAudio(message);
+    if (!sound) break;
+    sounds.unshift(sound);
+  }
+  return sounds;
+}
+
+async function sendSound(
+  adapter: VoiceAgentAdapter,
+  sound: AudioChunk,
+  voices?: PersonVoice[],
+): Promise<void> {
+  await voiceSpan("voice.audio.send", { "voice.audio.bytes": sound.data.length }, () =>
+    sendUserSound(adapter, sound, voices),
+  );
+  feedVad(adapter, sound);
 }
 
 function feedVad(adapter: VoiceAgentAdapter, chunk: AudioChunk): void {
@@ -874,7 +894,7 @@ async function drainInner(
     await sleep(HELD_TURN_POLL_MS);
     return true;
   };
-  while (accumulated < hardCeiling) {
+  while (accumulated < hardCeiling && !playback.cancelled) {
     let next: AudioChunk;
     try {
       next = await adapter.receiveAudio(tailSilence);
@@ -888,6 +908,7 @@ async function drainInner(
       terminatedReason = "terminal_chunk";
       break;
     }
+    if (playback.cancelled) break;
     playback.push(next);
     noteReplyText(next);
     chunks.push(next);
@@ -895,6 +916,7 @@ async function drainInner(
     maybeWarnSoftCap();
   }
   while (await stillPlaying());
+  if (playback.cancelled) terminatedReason = "cancelled";
   if (accumulated >= hardCeiling) {
     // Reached the absolute ceiling without a tail-silence / terminal signal — a
     // transport that never signalled end-of-stream. Bounded + warned, never a

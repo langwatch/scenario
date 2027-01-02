@@ -325,10 +325,9 @@ class VoiceAgentAdapter(AgentAdapter):
             # Clear the speaking-event for this turn — set in _drain on first chunk.
             self._agent_speaking_event.clear()
             recorder = _AdapterRecorder(input)
-            incoming = (
-                extract_audio(input.new_messages[-1]) if input.new_messages else None
-            )
-            if incoming is not None:
+            sounds = _incoming_audio(input.new_messages)
+            incoming = sounds[-1] if sounds else None
+            if sounds:
                 # BEFORE the user's audio goes out (and before the user segment
                 # is written, so an agent segment is still last on the cursor):
                 # sweep up any agent audio an early turn close stranded in
@@ -343,12 +342,13 @@ class VoiceAgentAdapter(AgentAdapter):
                 _turn_started = time.monotonic()
                 # Wrap send_audio so user.start = "we began transmitting" and
                 # user.end = "we finished transmitting" — both real flow points.
-                recorder.mark_user_start()
-                with voice_span(
-                    "voice.audio.send", {"voice.audio.bytes": len(incoming.data)}
-                ):
-                    await self.send_audio(incoming)
-                recorder.record_user(incoming)
+                for sound in sounds:
+                    recorder.mark_user_start()
+                    with voice_span(
+                        "voice.audio.send", {"voice.audio.bytes": len(sound.data)}
+                    ):
+                        await self.send_audio(sound)
+                    recorder.record_user(sound)
             # Drain. Recorder grabs agent.start at first chunk via
             # mark_agent_start, so agent.start is "first chunk on the wire,"
             # not "now minus merged.duration."
@@ -609,6 +609,22 @@ class _AdapterRecorder:
             VoiceEvent(time=start, type="agent_start_speaking", latency=latency),
         )
         _append_event(self._executor, VoiceEvent(time=end, type="agent_stop_speaking"))
+
+
+def _incoming_audio(new_messages: List[Any]) -> List[AudioChunk]:
+    """The sounds the agent did not hear yet, oldest first.
+
+    Two user turns in a row, such as two recordings, are both new to the agent.
+    """
+    sounds: List[AudioChunk] = []
+    for message in reversed(new_messages or []):
+        if message.get("role") != new_messages[-1].get("role"):
+            break
+        sound = extract_audio(message)
+        if sound is None:
+            break
+        sounds.insert(0, sound)
+    return sounds
 
 
 def _merge_chunks(chunks: List[AudioChunk]) -> AudioChunk:

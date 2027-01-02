@@ -102,5 +102,11 @@ def extract_audio(message: ChatCompletionMessageParam) -> Optional[AudioChunk]:
 
 
 def message_has_audio(message: ChatCompletionMessageParam) -> bool:
-    """True if the message contains any audio content part."""
-    return extract_audio(message) is not None
+    """True if the message contains any audio content part. Does not decode it."""
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return False
+    return any(
+        isinstance(part, dict) and part.get("type") in ("input_audio", "audio")
+        for part in content
+    )

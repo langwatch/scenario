@@ -41,7 +41,16 @@ import { sleep as sleepMs } from "../voice/utils";
 import type { VoiceExecutorState } from "../voice/voice-executor-state";
 
 const URL_LIKE = /^[a-zA-Z][a-zA-Z0-9+\-.]*:\/\//;
-const AUDIO_EXTS = [".wav", ".mp3", ".ogg", ".flac"] as const;
+const AUDIO_EXTS = [
+  ".wav",
+  ".mp3",
+  ".m4a",
+  ".ogg",
+  ".opus",
+  ".flac",
+  ".aac",
+  ".webm",
+] as const;
 
 /**
  * Minimal shape `voice-steps` reaches for on the executor. Structural so
@@ -85,9 +94,20 @@ export const silence = (duration: number): ScriptStep => {
   };
 };
 
+/** Options of {@link audio}. */
+export interface AudioOptions {
+  /** Audio effects applied to the recording, in order. */
+  audioEffects?: Array<(audio: Uint8Array) => Uint8Array>;
+}
+
 /**
- * Inject a pre-recorded audio file (WAV/MP3/OGG/FLAC) or raw bytes as the
- * user's next turn. Bypasses the user simulator and TTS entirely.
+ * Play a pre-recorded audio file (WAV, MP3, M4A, OGG, FLAC) or the bytes of one
+ * as the user's next turn. Bypasses the user simulator and TTS entirely, and
+ * needs no user simulator in the scenario.
+ *
+ * It is a user turn like `user("...")`: the next `agent()` step sends it, it is
+ * part of the conversation the judge reads and of `result.audio`, and during an
+ * `agent({ wait: false })` turn it interrupts the agent.
  *
  * Files are auto-converted to PCM16 @ 24kHz mono by shelling out to the
  * bundled `ffmpeg` binary (see {@link resolveFfmpegPath}; Python parity with
@@ -95,16 +115,14 @@ export const silence = (duration: number): ScriptStep => {
  * (`http://`, `rtmp://`, etc.) are rejected so ffmpeg never issues outbound
  * network requests on the caller's behalf.
  */
-export const audio = (pathOrBytes: string | Uint8Array): ScriptStep => {
+export const audio = (
+  pathOrBytes: string | Uint8Array,
+  { audioEffects = [] }: AudioOptions = {},
+): ScriptStep => {
   return async (_state, executor) => {
-    const chunk = await loadAudioToChunk(pathOrBytes);
-    const adapter = voiceAdapter(executor);
-    if (adapter === null) {
-      // No voice adapter under test — nothing to transmit to, so the decoded
-      // chunk is a no-op for this step (the file still validated/decoded).
-      return;
-    }
-    await adapter.sendAudio(chunk);
+    const recording = await loadAudioToChunk(pathOrBytes);
+    const data = audioEffects.reduce((sound, effect) => effect(sound), recording.data);
+    await executor.user(createAudioMessage(new AudioChunk({ data }), "user"));
   };
 };
 
@@ -179,7 +197,8 @@ export interface InterruptOptions {
  *
  * `content` routing:
  * - `string` that does NOT end with an audio extension → user text (TTS).
- * - `string` ending with `.wav`/`.mp3`/`.ogg`/`.flac` → audio file.
+ * - `string` ending with the extension of an audio file (`.wav`, `.mp3`, `.m4a`,
+ *   `.ogg`, `.opus`, `.flac`, `.aac`, `.webm`) → audio file.
  * - `Uint8Array` → raw audio bytes (routed through {@link audio}).
  */
 export const interrupt = (options: InterruptOptions = {}): ScriptStep => {
@@ -205,8 +224,8 @@ export const interrupt = (options: InterruptOptions = {}): ScriptStep => {
     }
 
     // The text/empty content routes through executor.user() → fireUserInterrupt,
-    // which does its OWN bounded wait-for-speech. Audio content goes straight to
-    // adapter.sendAudio (audio()), bypassing that — so it must pre-wait here.
+    // which does its OWN bounded wait-for-speech, on the budget threaded below.
+    // Audio content goes through audio(), so this step's budget is spent here.
     const routesThroughUser = !isAudioContent(content);
 
     if (afterWords !== undefined) {
@@ -217,8 +236,7 @@ export const interrupt = (options: InterruptOptions = {}): ScriptStep => {
       await waitForAgentSpeaking(executor, waitForSpeechTimeout);
       await sleepMs(after * 1000);
     } else if (!routesThroughUser) {
-      // Default mode, AUDIO content: this is the only wait before the barge-in
-      // (audio() doesn't coordinate with the pending turn), so keep it.
+      // Default mode, AUDIO content: wait here, within this step's budget.
       await waitForAgentSpeaking(executor, waitForSpeechTimeout);
     }
     // Default mode, TEXT content: no pre-wait — fireUserInterrupt does the

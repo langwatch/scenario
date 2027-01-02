@@ -156,6 +156,7 @@ export interface OpenAIRealtimeAgentAdapterInit {
  */
 export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
   override readonly hearsWhileTalking = false;
+  override readonly dropsCancelledReply = true;
   readonly capabilities: AdapterCapabilities = new AdapterCapabilities({
     streamingTranscripts: true,
     nativeVad: true,
@@ -222,6 +223,9 @@ export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
   // Prevents double-firing response.create from the receiveAudio preamble
   // or sendText while a response is already streaming.
   private _responseActive = false;
+  // Set by interrupt(): the sound of the cancelled reply that is still on its
+  // way is dropped, or the next turn would play it as the answer.
+  private _cancelling = false;
   // Set to true by receiveAudio preamble or sendText when a response.create
   // was deferred due to _responseActive. Consumed (fired + cleared) by the
   // response.done / response.cancelled branch in the receiveAudio loop.
@@ -462,6 +466,7 @@ export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
     // into its next connection.
     this._responseActive = false;
     this._deferredResponseCreate = false;
+    this._cancelling = false;
     // Synchronously fail any in-flight receiveAudio waiter so callers
     // unblock immediately on disconnect — don't rely on the async close
     // handler firing first. Also drain queued events: a partially-
@@ -515,6 +520,7 @@ export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
     if (!this._ws) {
       throw new Error("OpenAIRealtimeAgentAdapter: not connected");
     }
+    this._cancelling = this._responseActive;
     this._ws.send(JSON.stringify({ type: "response.cancel" }));
   }
 
@@ -560,6 +566,7 @@ export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
         etype === "response.output_audio.delta" ||
         etype === "response.audio.delta"
       ) {
+        if (this._cancelling) continue;
         const delta = (event as { delta?: string }).delta ?? "";
         // PCM16 invariant: even byte count. The AudioChunk constructor
         // throws on odd-byte buffers — surface the upstream codec bug
@@ -576,6 +583,7 @@ export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
         etype === "response.output_audio_transcript.done" ||
         etype === "response.audio_transcript.done"
       ) {
+        if (this._cancelling) continue;
         const transcript =
           (event as { transcript?: string }).transcript ?? "";
         if (transcript) {
@@ -641,6 +649,9 @@ export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
         this._responseActive = true;
       } else if (etype === "response.done" || etype === "response.cancelled") {
         this._responseActive = false;
+        const endsCancelledTurn = this._cancelling && !this._deferredResponseCreate;
+        if (this._cancelling) this._agentTranscriptBuf = "";
+        this._cancelling = false;
         if (this._deferredResponseCreate) {
           this._ws.send(JSON.stringify({ type: "response.create" }));
           this._deferredResponseCreate = false;
@@ -669,12 +680,17 @@ export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
         // and call() surfaces the role:"tool" message. A genuinely empty turn
         // (done + EMPTY accumulator) must still fall through to the timeout —
         // the non-empty accumulator is the discriminator, NOT response.done alone.
-        if (this._completedToolCalls.length > 0) {
+        if (this._completedToolCalls.length > 0 || endsCancelledTurn) {
           return new AudioChunk({ data: new Uint8Array(0) });
         }
       } else if (etype === "error") {
         const errDetail =
-          (event as { error?: { message?: string } }).error ?? {};
+          (event as { error?: { code?: string; message?: string } }).error ?? {};
+        // The reply was complete before the cancel arrived: nothing is wrong.
+        if (errDetail.code === "response_cancel_not_active") {
+          this._cancelling = false;
+          continue;
+        }
         const msg = errDetail.message ?? JSON.stringify(errDetail);
         throw new Error(`OpenAIRealtimeAgentAdapter: server error — ${msg}`);
       }
