@@ -97,6 +97,69 @@ Feature: Per-criterion judge verdicts
     When the verdict call runs
     Then the original error is raised without a retry
 
+  @unit
+  Scenario: A model that answers a forced tool call with plain text is asked once more
+    Given a model that answers the first verdict call with plain text
+    When the verdict call runs
+    Then the call is sent once more with a reminder to call the tool
+    And the result comes from the tool call, not from the plain text
+
+  @unit
+  Scenario: A model that skips the forced tool call twice gives no verdict
+    Given a model that always answers with plain text
+    When the verdict call runs
+    Then the model is called twice
+    And the plain text is not read as a verdict
+
+  @unit
+  Scenario: A decision call answered with plain text is asked once more
+    Given a model that answers the decision call with plain text
+    When the judge runs mid-conversation
+    Then the decision call is sent once more with a reminder to call one of the tools
+
+  @unit
+  Scenario: The question about missing criteria is not repeated when it gets plain text
+    Given a judgment request with two criteria
+    When the verdict call answers only the first criterion and the second question gets plain text
+    Then the model is called twice
+    And the unanswered criterion is listed as unmet
+
+  @unit
+  Scenario: Plain text after a trace discovery step is asked once more and keeps what was read
+    Given a large trace and a model that answers with plain text after reading one span
+    When the judge decides mid-conversation and on a judgment request
+    Then the next call carries the span that was read and a reminder to call one of the tools
+    And both tries share one budget of discovery steps
+    And the forced verdict sees each span read before and after the reminder once
+
+  @unit
+  Scenario: The forced verdict sees every span the judge read, once
+    Given a large trace and a model that reads spans until the steps run out
+    When the judge decides mid-conversation and on a judgment request
+    Then the forced verdict call holds each span that was read once
+    And so does the question about a criterion it left out
+
+  @unit
+  Scenario: A second skipped call during trace discovery goes to the forced verdict
+    Given a large trace and a model that answers twice with plain text
+    When the judge decides mid-conversation and on a judgment request
+    Then a third call offers only finish_test
+    And the result comes from that tool call
+
+  @unit
+  Scenario: A model that never calls a tool on a large trace is called four times at most
+    Given a large trace and a model that always answers with plain text
+    When the judge decides mid-conversation and on a judgment request
+    Then the model is called four times
+    And the plain text is not read as a verdict
+
+  @unit
+  Scenario: A second skipped call with a small trace still fails the run
+    Given a small trace and a model that answers twice with plain text
+    When the judge decides mid-conversation and on a judgment request
+    Then the model is called twice
+    And the plain text is not read as a verdict
+
   @integration
   Scenario Outline: A fail-condition criterion is judged the right way round
     Given the criterion "<criterion>"

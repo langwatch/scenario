@@ -1,4 +1,5 @@
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
+import { MockLanguageModelV3 } from "ai/test";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { judgeAgent, JudgeAgentConfig } from "../judge-agent";
 import { JudgeSpanCollector } from "../judge-span-collector";
@@ -578,108 +579,77 @@ describe("JudgeAgent", () => {
       expect(result!.unmetCriteria).toContain("Agent uses tools");
     });
 
-    it("strips discovery tools and rewrites history before forced verdict", async () => {
-      const config: JudgeAgentConfig = {
-        criteria: ["Agent works correctly"],
-        spanCollector: collector,
-        maxDiscoverySteps: 2,
-      };
-
-      const agent = judgeAgent(config);
-
-      let forcedParams: InvokeLLMParams | undefined;
-      let callCount = 0;
-      agent.invokeLLM = async (params) => {
-        callCount++;
-        if (callCount === 1) {
-          // Simulate a real multi-step loop: last step emits a discovery tool
-          // and the accumulated history carries the matching tool_use /
-          // tool_result pair that would normally trip up a stripped call.
-          const prevMessages = params.messages ?? [];
-          params.messages = [
-            ...prevMessages,
-            {
-              role: "assistant",
+    it.each([
+      { phase: "decision", currentTurn: 1 },
+      { phase: "verdict", currentTurn: 4 }, // maxTurns 5 -> last message
+    ])(
+      "strips discovery tools and rewrites history before forced verdict ($phase call)",
+      async ({ currentTurn }) => {
+        const calls: Parameters<MockLanguageModelV3["doGenerate"]>[0][] = [];
+        const model = new MockLanguageModelV3({
+          doGenerate: async (call) => {
+            calls.push(call);
+            const [toolName, input] =
+              calls.length <= 2
+                ? ["expand_trace", { span_ids: [largeTrace[calls.length]!.spanContext().spanId] }]
+                : [
+                    "finish_test",
+                    {
+                      criteria: { agent_works_correctly: "true" },
+                      reasoning: "ok",
+                    },
+                  ];
+            return {
               content: [
                 {
-                  type: "tool-call" as const,
-                  toolCallId: "tc-1",
-                  toolName: "expand_trace",
-                  input: { span_ids: ["deadbeef00000000"] },
+                  type: "tool-call",
+                  toolCallId: `tc-${calls.length}`,
+                  toolName: toolName as string,
+                  input: JSON.stringify(input),
                 },
               ],
-            },
-            {
-              role: "tool",
-              content: [
-                {
-                  type: "tool-result" as const,
-                  toolCallId: "tc-1",
-                  toolName: "expand_trace",
-                  output: { type: "text", value: "span details here" },
-                },
-              ],
-            },
-          ] as any;
-          return {
-            text: "",
-            content: [],
-            toolCalls: [
-              {
-                toolName: "grep_trace",
-                input: { pattern: "error" },
-                type: "tool-call" as const,
-                toolCallId: "tc-2",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: {
+                inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 1, text: 1, reasoning: 0 },
               },
-            ],
-            toolResults: [],
-          } as unknown as InvokeLLMResult;
-        }
-        forcedParams = params;
-        return mockLLMResult("finish_test", {
-          criteria: { agent_works_correctly: "true" },
-          reasoning: "ok",
-          verdict: "success",
+              warnings: [],
+            };
+          },
         });
-      };
+        const agent = judgeAgent({
+          criteria: ["Agent works correctly"],
+          spanCollector: collector,
+          maxDiscoverySteps: 2,
+          model,
+        });
 
-      const result = await agent.call(createBaseInput());
+        const result = await agent.call(
+          createBaseInput({ scenarioState: { currentTurn } as never })
+        );
 
-      expect(callCount).toBe(2);
-      expect(result).not.toBeNull();
-      expect(result!.success).toBe(true);
+        expect(calls).toHaveLength(3);
+        expect(result!.success).toBe(true);
 
-      // forceVerdict must have stripped expand_trace and grep_trace from the
-      // tool set, leaving only the terminal tools.
-      const toolNames = Object.keys(forcedParams!.tools ?? {});
-      expect(toolNames).not.toContain("expand_trace");
-      expect(toolNames).not.toContain("grep_trace");
-      expect(toolNames).toContain("finish_test");
+        const forced = calls[2]!;
+        expect(forced.tools!.map((tool) => tool.name)).toEqual(["finish_test"]);
 
-      // Message history must have been rewritten: no assistant message
-      // should still contain a tool-call part for a discovery tool, and no
-      // tool-role message should remain.
-      const msgs = forcedParams!.messages ?? [];
-      for (const m of msgs) {
-        expect(m.role).not.toBe("tool");
-        if (m.role === "assistant" && Array.isArray(m.content)) {
-          for (const part of m.content as Array<Record<string, unknown>>) {
-            expect(part.type).not.toBe("tool-call");
-          }
-        }
+        // No tool call or tool result is left, only the recap of each as text.
+        const recaps = forced.prompt.flatMap((message) =>
+          message.role === "assistant" ? message.content : []
+        );
+        expect(forced.prompt.map((message) => message.role)).not.toContain("tool");
+        expect(recaps).toEqual(
+          [1, 2].map((index) => ({
+            type: "text",
+            text: expect.stringMatching(
+              new RegExp(`^\\[Called expand_trace with .*\\][^]*operation-${index}\\b`)
+            ),
+            providerOptions: undefined,
+          }))
+        );
       }
-
-      // The recap text should carry forward what the discovery tool returned
-      // so the model can still reason about it.
-      const recapHit = msgs.some(
-        (m) =>
-          m.role === "assistant" &&
-          typeof m.content === "string" &&
-          m.content.includes("expand_trace") &&
-          m.content.includes("span details here")
-      );
-      expect(recapHit).toBe(true);
-    });
+    );
 
     it("skips forceVerdict when an earlier step already emitted finish_test", async () => {
       const config: JudgeAgentConfig = {

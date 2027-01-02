@@ -10,6 +10,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadFeature, describeFeature } from "@amiceli/vitest-cucumber";
+import { MockLanguageModelV3 } from "ai/test";
 import { expect, vi } from "vitest";
 import { z } from "zod/v4";
 
@@ -29,8 +30,10 @@ import { Logger } from "../../../utils/logger";
 import { createLLMInvoker } from "../../llm-invoker.factory";
 import { InvokeLLMParams, InvokeLLMResult } from "../../types";
 import { criteriaParamNames } from "../../utils";
+import type { JudgeResult } from "../interfaces";
 import { judgeAgent } from "../judge-agent";
 import { JudgeSpanCollector } from "../judge-span-collector";
+import { createSpan } from "./helpers/create-span";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FEATURE_PATH = resolve(
@@ -78,6 +81,158 @@ function finishWith(statuses: (Status | undefined)[]): InvokeLLMResult {
     };
   });
   return toolCall("finish_test", { criteria, reasoning: "Summary." });
+}
+
+function plainText(): InvokeLLMResult {
+  return {
+    text: "The scenario appears to pass.",
+    content: [],
+    toolCalls: [],
+    toolResults: [],
+  } as unknown as InvokeLLMResult;
+}
+
+function refusedByTheSdk(): never {
+  throw Object.assign(
+    new Error("Model response did not contain a call to the required tool."),
+    { name: "AI_ToolChoiceViolationError" }
+  );
+}
+
+/** Older `ai` versions return a skipped forced tool call, newer ones throw. */
+const MISSING_TOOL_ANSWERS = [plainText, refusedByTheSdk];
+
+type Reply = { tool: string; input: unknown } | "plain text";
+type ModelCall = Parameters<MockLanguageModelV3["doGenerate"]>[0];
+
+const spanId = (index: number) => `${index}`.padStart(8, "0") + "00000000";
+const expandSpan = (index: number): Reply => ({
+  tool: "expand_trace",
+  input: { span_ids: [spanId(index)] },
+});
+const FINISH: Reply = {
+  tool: "finish_test",
+  input: finishWith(["passed", "passed"]).toolCalls[0]!.input,
+};
+
+/**
+ * A judge over a trace of `spanCount` spans, with the real `ai` step loop and
+ * a scripted model. The last reply repeats. `throwsOnSkip` raises the error
+ * newer `ai` versions throw where the installed one returns the plain text.
+ */
+function makeTraceJudge({
+  spanCount,
+  replies,
+  throwsOnSkip,
+}: {
+  spanCount: number;
+  replies: Reply[];
+  throwsOnSkip: boolean;
+}) {
+  const spanCollector = new JudgeSpanCollector();
+  for (let i = 0; i < spanCount; i++) {
+    spanCollector.onEnd(
+      createSpan({
+        spanId: spanId(i),
+        name: `operation-${i}`,
+        startTime: [1700000000 + i, 0],
+        endTime: [1700000000 + i, 100_000_000],
+        attributes: {
+          "tool.input": `${"x".repeat(400)} content-of-span-${i}.`,
+          "langwatch.thread.id": "per-criterion-thread",
+        },
+      })
+    );
+  }
+  const calls: ModelCall[] = [];
+  const model = new MockLanguageModelV3({
+    doGenerate: async (call) => {
+      calls.push(call);
+      const reply = replies[Math.min(calls.length, replies.length) - 1]!;
+      const isText = reply === "plain text";
+      return {
+        content: [
+          isText
+            ? { type: "text", text: "The scenario appears to pass." }
+            : {
+                type: "tool-call",
+                toolCallId: `tc-${calls.length}`,
+                toolName: reply.tool,
+                input: JSON.stringify(reply.input),
+              },
+        ],
+        finishReason: isText
+          ? { unified: "stop", raw: "stop" }
+          : { unified: "tool-calls", raw: "tool_calls" },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 },
+        },
+        warnings: [],
+      };
+    },
+  });
+  const agent = judgeAgent({
+    criteria: CRITERIA,
+    model,
+    spanCollector,
+    maxDiscoverySteps: 3,
+  });
+  const invokeLLM = agent.invokeLLM;
+  agent.invokeLLM = async (params) => {
+    const completion = await invokeLLM(params);
+    if (throwsOnSkip && !completion.toolCalls.length) refusedByTheSdk();
+    return completion;
+  };
+  return { agent, calls };
+}
+
+/** The spans whose content is in the prompt, one entry per occurrence. */
+function spansIn(call: ModelCall): number[] {
+  const matches = JSON.stringify(call.prompt).matchAll(/content-of-span-(\d+)\./g);
+  return [...matches].map((match) => Number(match[1]));
+}
+
+/** Both `ai` behaviours, in the decision call and in the verdict call. */
+function skippingRuns({
+  spanCount,
+  replies,
+}: {
+  spanCount: number;
+  replies: Reply[];
+}) {
+  return [false, true].flatMap((throwsOnSkip) =>
+    [createInput(), createInput({ judgmentRequest: { criteria: CRITERIA } })].map(
+      (input) => ({
+        ...makeTraceJudge({ spanCount, replies, throwsOnSkip }),
+        input,
+        throwsOnSkip,
+        result: undefined as JudgeResult | null | undefined,
+        raised: undefined as unknown,
+      })
+    )
+  );
+}
+
+async function runAll(runs: ReturnType<typeof skippingRuns>) {
+  for (const run of runs) {
+    try {
+      run.result = await run.agent.call(run.input);
+    } catch (error) {
+      run.raised = error;
+    }
+  }
+}
+
+function expectNoVerdict(runs: ReturnType<typeof skippingRuns>) {
+  for (const { throwsOnSkip, result, raised } of runs) {
+    if (throwsOnSkip) {
+      expect((raised as Error).name).toBe("AI_ToolChoiceViolationError");
+    } else {
+      expect(result?.success).toBe(false);
+      expect(result?.unmetCriteria).toEqual(CRITERIA);
+    }
+  }
 }
 
 function createInput(overrides?: Partial<AgentInput>): AgentInput {
@@ -704,6 +859,388 @@ describeFeature(
           expect(raised).toBe(rejection);
           expect(sent).toHaveLength(1);
         });
+      }
+    );
+
+    Scenario(
+      "A model that answers a forced tool call with plain text is asked once more",
+      ({ Given, When, Then, And }) => {
+        const runs = MISSING_TOOL_ANSWERS.map((missing) => ({
+          ...makeJudge(),
+          missing,
+          result: null as JudgeResult | null,
+        }));
+
+        Given("a model that answers the first verdict call with plain text", () => {
+          for (const { agent, calls, missing } of runs) {
+            agent.invokeLLM = async (p) => {
+              calls.push(p);
+              return calls.length === 1
+                ? missing()
+                : finishWith(["passed", "failed"]);
+            };
+          }
+        });
+
+        When("the verdict call runs", async () => {
+          for (const run of runs) {
+            run.result = await run.agent.call(
+              createInput({ judgmentRequest: { criteria: CRITERIA } })
+            );
+          }
+        });
+
+        Then("the call is sent once more with a reminder to call the tool", () => {
+          for (const { calls } of runs) {
+            expect(calls).toHaveLength(2);
+            const [first, second] = calls;
+            expect(second).toEqual({
+              ...first,
+              messages: [
+                ...first!.messages!,
+                {
+                  role: "user",
+                  content:
+                    "Answer only by calling the finish_test tool, never with plain text.",
+                },
+              ],
+            });
+          }
+        });
+
+        And("the result comes from the tool call, not from the plain text", () => {
+          for (const { result } of runs) {
+            expect(result?.success).toBe(false);
+            expect(result?.metCriteria).toEqual([CRITERIA[0]]);
+            expect(result?.unmetCriteria).toEqual([CRITERIA[1]]);
+          }
+        });
+      }
+    );
+
+    Scenario(
+      "A model that skips the forced tool call twice gives no verdict",
+      ({ Given, When, Then, And }) => {
+        const returning = makeJudge();
+        const throwing = makeJudge();
+        let result: JudgeResult | null;
+        let raised: unknown;
+
+        Given("a model that always answers with plain text", () => {
+          returning.agent.invokeLLM = async (p) => {
+            returning.calls.push(p);
+            return plainText();
+          };
+          throwing.agent.invokeLLM = async (p) => {
+            throwing.calls.push(p);
+            return refusedByTheSdk();
+          };
+        });
+
+        When("the verdict call runs", async () => {
+          const input = createInput({ judgmentRequest: { criteria: CRITERIA } });
+          result = await returning.agent.call(input);
+          raised = await throwing.agent.call(input).catch((e: unknown) => e);
+        });
+
+        Then("the model is called twice", () => {
+          expect(returning.calls).toHaveLength(2);
+          expect(throwing.calls).toHaveLength(2);
+        });
+
+        And("the plain text is not read as a verdict", () => {
+          expect(result?.success).toBe(false);
+          expect(result?.reasoning).toContain("No tool call found");
+          expect(result?.unmetCriteria).toEqual(CRITERIA);
+          expect((raised as Error).name).toBe("AI_ToolChoiceViolationError");
+        });
+      }
+    );
+
+    Scenario(
+      "A decision call answered with plain text is asked once more",
+      ({ Given, When, Then }) => {
+        const runs = MISSING_TOOL_ANSWERS.map((missing) => ({
+          ...makeJudge(),
+          missing,
+          result: undefined as JudgeResult | null | undefined,
+        }));
+
+        Given("a model that answers the decision call with plain text", () => {
+          for (const { agent, calls, missing } of runs) {
+            agent.invokeLLM = async (p) => {
+              calls.push(p);
+              return calls.length === 1
+                ? missing()
+                : toolCall("continue_test", {});
+            };
+          }
+        });
+
+        When("the judge runs mid-conversation", async () => {
+          for (const run of runs) run.result = await run.agent.call(createInput());
+        });
+
+        Then(
+          "the decision call is sent once more with a reminder to call one of the tools",
+          () => {
+            for (const { calls, result } of runs) {
+              expect(calls).toHaveLength(2);
+              expect(calls[1]!.toolChoice).toBe("required");
+              expect(calls[1]!.messages!.at(-1)).toEqual({
+                role: "user",
+                content:
+                  "Answer only by calling one of the provided tools, never with plain text.",
+              });
+              expect(result).toBeNull();
+            }
+          }
+        );
+      }
+    );
+
+    Scenario(
+      "The question about missing criteria is not repeated when it gets plain text",
+      ({ Given, When, Then, And }) => {
+        const runs = MISSING_TOOL_ANSWERS.map((missing) => ({
+          ...makeJudge(),
+          missing,
+          result: null as JudgeResult | null,
+        }));
+
+        Given("a judgment request with two criteria", () => undefined);
+
+        When(
+          "the verdict call answers only the first criterion and the second question gets plain text",
+          async () => {
+            for (const run of runs) {
+              run.agent.invokeLLM = async (p) => {
+                run.calls.push(p);
+                return run.calls.length === 1
+                  ? finishWith(["passed", undefined])
+                  : run.missing();
+              };
+              run.result = await run.agent.call(
+                createInput({ judgmentRequest: { criteria: CRITERIA } })
+              );
+            }
+          }
+        );
+
+        Then("the model is called twice", () => {
+          for (const { calls } of runs) expect(calls).toHaveLength(2);
+        });
+
+        And("the unanswered criterion is listed as unmet", () => {
+          for (const { result } of runs) {
+            expect(result?.metCriteria).toEqual([CRITERIA[0]]);
+            expect(result?.unmetCriteria).toEqual([CRITERIA[1]]);
+          }
+        });
+      }
+    );
+
+    Scenario(
+      "Plain text after a trace discovery step is asked once more and keeps what was read",
+      ({ Given, When, Then, And }) => {
+        const runs = skippingRuns({
+          spanCount: 200,
+          replies: [
+            expandSpan(7),
+            "plain text",
+            expandSpan(8),
+            expandSpan(9),
+            FINISH,
+          ],
+        });
+
+        Given(
+          "a large trace and a model that answers with plain text after reading one span",
+          () => undefined
+        );
+
+        When(
+          "the judge decides mid-conversation and on a judgment request",
+          () => runAll(runs)
+        );
+
+        Then(
+          "the next call carries the span that was read and a reminder to call one of the tools",
+          () => {
+            for (const { calls } of runs) {
+              const prompt = calls[2]!.prompt;
+              expect(prompt.map((message) => message.role)).toEqual([
+                "system",
+                "user",
+                "assistant",
+                "tool",
+                "user",
+              ]);
+              expect(JSON.stringify(prompt[3])).toContain("content-of-span-7.");
+              expect(JSON.stringify(prompt[4])).toContain(
+                "Answer only by calling one of the provided tools"
+              );
+            }
+          }
+        );
+
+        And("both tries share one budget of discovery steps", () => {
+          for (const { calls } of runs) {
+            expect(calls).toHaveLength(5);
+            expect(calls[4]!.tools!.map((tool) => tool.name)).toEqual([
+              "finish_test",
+            ]);
+          }
+        });
+
+        And(
+          "the forced verdict sees each span read before and after the reminder once",
+          () => {
+            for (const { calls, result } of runs) {
+              expect(spansIn(calls[4]!)).toEqual([7, 8, 9]);
+              expect(result?.success).toBe(true);
+            }
+          }
+        );
+      }
+    );
+
+    Scenario(
+      "The forced verdict sees every span the judge read, once",
+      ({ Given, When, Then, And }) => {
+        const runs = skippingRuns({
+          spanCount: 200,
+          replies: [
+            expandSpan(7),
+            expandSpan(8),
+            expandSpan(9),
+            {
+              tool: "finish_test",
+              input: finishWith(["passed", undefined]).toolCalls[0]!.input,
+            },
+            FINISH,
+          ],
+        });
+
+        Given(
+          "a large trace and a model that reads spans until the steps run out",
+          () => undefined
+        );
+
+        When(
+          "the judge decides mid-conversation and on a judgment request",
+          () => runAll(runs)
+        );
+
+        Then("the forced verdict call holds each span that was read once", () => {
+          for (const { calls } of runs) {
+            expect(calls).toHaveLength(5);
+            expect(calls[3]!.tools!.map((tool) => tool.name)).toEqual([
+              "finish_test",
+            ]);
+            expect(spansIn(calls[3]!)).toEqual([7, 8, 9]);
+          }
+        });
+
+        And("so does the question about a criterion it left out", () => {
+          for (const { calls, result } of runs) {
+            expect(spansIn(calls[4]!)).toEqual([7, 8, 9]);
+            expect(result?.success).toBe(true);
+          }
+        });
+      }
+    );
+
+    Scenario(
+      "A second skipped call during trace discovery goes to the forced verdict",
+      ({ Given, When, Then, And }) => {
+        const runs = skippingRuns({
+          spanCount: 200,
+          replies: ["plain text", "plain text", FINISH],
+        });
+
+        Given(
+          "a large trace and a model that answers twice with plain text",
+          () => undefined
+        );
+
+        When(
+          "the judge decides mid-conversation and on a judgment request",
+          () => runAll(runs)
+        );
+
+        Then("a third call offers only finish_test", () => {
+          for (const { calls } of runs) {
+            expect(calls).toHaveLength(3);
+            expect(calls[2]!.tools!.map((tool) => tool.name)).toEqual([
+              "finish_test",
+            ]);
+            expect(calls[2]!.toolChoice).toEqual({
+              type: "tool",
+              toolName: "finish_test",
+            });
+          }
+        });
+
+        And("the result comes from that tool call", () => {
+          for (const { result } of runs) {
+            expect(result?.success).toBe(true);
+            expect(result?.metCriteria).toEqual(CRITERIA);
+          }
+        });
+      }
+    );
+
+    Scenario(
+      "A model that never calls a tool on a large trace is called four times at most",
+      ({ Given, When, Then, And }) => {
+        const runs = skippingRuns({ spanCount: 200, replies: ["plain text"] });
+
+        Given(
+          "a large trace and a model that always answers with plain text",
+          () => undefined
+        );
+
+        When(
+          "the judge decides mid-conversation and on a judgment request",
+          () => runAll(runs)
+        );
+
+        Then("the model is called four times", () => {
+          for (const { calls } of runs) expect(calls).toHaveLength(4);
+        });
+
+        And("the plain text is not read as a verdict", () =>
+          expectNoVerdict(runs)
+        );
+      }
+    );
+
+    Scenario(
+      "A second skipped call with a small trace still fails the run",
+      ({ Given, When, Then, And }) => {
+        const runs = skippingRuns({
+          spanCount: 1,
+          replies: ["plain text", "plain text", FINISH],
+        });
+
+        Given(
+          "a small trace and a model that answers twice with plain text",
+          () => undefined
+        );
+
+        When(
+          "the judge decides mid-conversation and on a judgment request",
+          () => runAll(runs)
+        );
+
+        Then("the model is called twice", () => {
+          for (const { calls } of runs) expect(calls).toHaveLength(2);
+        });
+
+        And("the plain text is not read as a verdict", () =>
+          expectNoVerdict(runs)
+        );
       }
     );
   },

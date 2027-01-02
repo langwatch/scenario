@@ -125,6 +125,17 @@ function collapseDiscoveryHistory(
   return out;
 }
 
+/**
+ * The messages of every step the judge took, each once: within one call, a
+ * step repeats the messages of the steps before it.
+ */
+function stepMessages(completion: InvokeLLMResult): ModelMessage[] {
+  const messages = (completion.steps ?? []).flatMap(
+    (step) => step.response.messages
+  );
+  return [...new Map(messages.map((m) => [JSON.stringify(m), m])).values()];
+}
+
 import {
   buildFinishTestTool,
   mergeCriteriaArgs,
@@ -161,6 +172,11 @@ import { Logger } from "../../utils/logger";
 import { resolveVoiceConfig } from "../../voice/config";
 import { prepareJudgeInput } from "../../voice/judge-stt";
 import { createLLMInvoker } from "../llm-invoker.factory";
+import {
+  forcesTool,
+  isMissingToolError,
+  toolInstruction,
+} from "../provider-compat";
 import {
   TestingAgentConfig,
   FinishTestArgs,
@@ -951,7 +967,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
       isLargeTrace,
     });
 
-    const completion = await this.invokeLLM(params);
+    const completion = await this.invokeWithToolRetry(params);
 
     if (this.completionCalledTool(completion, "continue_test")) {
       this.logger.debug("decision: continue_test - proceeding to next turn");
@@ -971,9 +987,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
       // itself (the system prompt and the criteria block).
       const discoveryHistory: ModelMessage[] = [
         ...(params.messages ?? []),
-        ...(completion.steps ?? []).flatMap((step) => [
-          ...step.response.messages,
-        ]),
+        ...stepMessages(completion),
       ];
       return {
         decision: "exhausted",
@@ -1199,7 +1213,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
         waitedOnce,
       });
 
-      let completion = await this.invokeLLM(params);
+      let completion = await this.invokeWithToolRetry(params);
 
       if (
         waitExtensionAvailable &&
@@ -1224,7 +1238,9 @@ export class JudgeAgent extends JudgeAgentAdapter {
         !exhaustedEntry &&
         !this.completionCalledTool(completion, "finish_test")
       ) {
-        // Discovery ran out of steps without the verdict: pin finish_test.
+        // Discovery ended without the verdict: pin finish_test, with what the
+        // judge read, which generateText leaves on the steps only.
+        params.messages = [...messages, ...stepMessages(completion)];
         completion = await this.forceVerdict(params);
         verdictWasForced = true;
       }
@@ -1234,6 +1250,60 @@ export class JudgeAgent extends JudgeAgentAdapter {
       return this.parseToolCalls(completion, criteria, {
         verdictForced: verdictIsTerminal || verdictWasForced,
       });
+    }
+  }
+
+  /**
+   * Calls the model and asks once more, with a reminder, when it skips a
+   * forced tool call: some endpoints accept a tool choice without enforcing
+   * it. Older `ai` versions return that answer without tool calls, newer ones
+   * throw. The plain text is never read as a verdict.
+   *
+   * During trace discovery the second call goes on from the steps already
+   * taken, within the same step budget. When it skips the tool too, the steps
+   * come back without a terminal call and the caller forces the verdict.
+   */
+  private async invokeWithToolRetry(
+    params: InvokeLLMParams
+  ): Promise<InvokeLLMResult> {
+    if (!forcesTool(params.toolChoice)) return this.invokeLLM(params);
+
+    // Recorded while they happen: the error of newer `ai` versions has no steps.
+    const toolSteps: InvokeLLMResult["steps"] = [];
+    params.onStepFinish = (step) => {
+      if (step.toolCalls.length) toolSteps.push(step);
+    };
+    try {
+      const completion = await this.invokeLLM(params);
+      const lastStep = completion.steps?.at(-1) ?? completion;
+      if (lastStep.toolCalls?.length) return completion;
+    } catch (error) {
+      if (!isMissingToolError(error)) throw error;
+    }
+
+    this.logger.warn("The model skipped the required tool call; asking once more");
+    const earlierSteps = [...toolSteps];
+    const retry = {
+      ...params,
+      messages: [
+        ...(params.messages ?? []),
+        // The messages of a step include those of the steps before it.
+        ...(earlierSteps.at(-1)?.response.messages ?? []),
+        { role: "user", content: toolInstruction(params.toolChoice) },
+      ],
+    } as InvokeLLMParams;
+    if (!params.stopWhen) return this.invokeLLM(retry);
+
+    retry.stopWhen = [params.stopWhen].flat().map(
+      (stop): typeof stop =>
+        ({ steps }) => stop({ steps: [...earlierSteps, ...steps] })
+    );
+    try {
+      const { text, content, toolCalls, toolResults } = await this.invokeLLM(retry);
+      return { text, content, toolCalls, toolResults, steps: toolSteps };
+    } catch (error) {
+      if (!isMissingToolError(error)) throw error;
+      return { text: "", content: [], toolCalls: [], toolResults: [], steps: toolSteps };
     }
   }
 
@@ -1381,7 +1451,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
     params: InvokeLLMParams
   ): Promise<InvokeLLMResult> {
     this.logger.warn(
-      `Discovery exhausted max steps (${this.maxDiscoverySteps}), forcing verdict`
+      `Discovery ended without a verdict (max steps: ${this.maxDiscoverySteps}), forcing verdict`
     );
     const {
       stopWhen: _sw,
@@ -1405,7 +1475,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
         ) as ToolSet)
       : undefined;
 
-    return this.invokeLLM({
+    return this.invokeWithToolRetry({
       ...rest,
       tools: finishOnlyTools,
       messages: [
