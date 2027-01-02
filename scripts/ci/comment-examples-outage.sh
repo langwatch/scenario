@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
 # Say on the pull request what the examples suite actually did.
 #
-# WHY THIS EXISTS. The gate already emits `::warning::` and writes
-# `$GITHUB_STEP_SUMMARY`. Both live in the Actions UI, behind a click, on a
-# check that is GREEN. A reviewer reading the pull request sees a passing
-# required check and has no reason to look further, and what happened is that
-# the suite never ran at all. The whole point of tolerating a budget outage is
-# that it costs no coverage; that argument only holds while the reader knows
-# coverage was not collected.
+# WHY THIS EXISTS. The gate also writes the log and `$GITHUB_STEP_SUMMARY`, but
+# both sit behind a click in the Actions UI. "The shared budget is used up" and
+# "your example is broken" send an author to different places, so the pull
+# request says which one it was.
 #
 # THIS NEVER FAILS THE BUILD. The gate decides its verdict before calling this,
 # and that verdict must not depend on whether a comment could be posted. No

@@ -50,3 +50,4 @@ Feature: Release pull requests open as drafts
     Given an open release pull request in draft
     When a maintainer marks it ready for review
     Then the aggregator workflows run their heavy jobs against the release commit
+    And the live examples of the released language run, see `live-examples-runs.feature`

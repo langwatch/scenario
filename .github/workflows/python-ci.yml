@@ -32,9 +32,10 @@ name: python-ci
 #               day at virtual-key scope. On a hard breach the gateway
 #               answers HTTP 402 `budget_exceeded` with the scope in
 #               `error.meta.budget_scope`, and every test in this job fails
-#               until the window resets. Size the cap well above a busy
-#               day's spend: one full run costs about $0.09, and the
-#               busiest day seen so far was 31 runs. `javascript-ci.yml` and
+#               until the window resets. The live examples therefore run
+#               only for a release, by hand, or when a pull request
+#               changes them (specs/live-examples-runs.feature). One full
+#               run costs about $0.09. `javascript-ci.yml` and
 #               `javascript-voice-integration.yml` share this key and cost
 #               far more per run, because they mint the OpenAI Realtime
 #               session through the gateway, and the second mints the
@@ -73,9 +74,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       relevant: ${{ steps.detect.outputs.relevant }}
-      # Whether this PR changes anything the examples suite covers. The gate
-      # in front of that suite needs it to decide whether a gateway budget
-      # outage is collateral or a genuine loss of coverage.
+      # Whether this pull request changes the examples, which is one of the
+      # reasons to run them live.
       examples: ${{ steps.detect.outputs.examples }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
@@ -99,11 +99,9 @@ jobs:
     if: needs.changes.outputs.relevant == 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
 
-    # `pull-requests: write` is what lets the examples gate say on the pull
-    # request that the suite did not run. Without it the tolerated-outage case
-    # goes green and reports that fact only inside the Actions UI. Declaring a
-    # block here drops every scope not listed, so `contents: read` is restated
-    # for the checkout.
+    # `pull-requests: write` lets the examples gate say on the pull request that
+    # the budget stopped the suite. Declaring a block here drops every scope not
+    # listed, so `contents: read` is restated for the checkout.
     permissions:
       contents: read
       pull-requests: write
@@ -157,45 +155,30 @@ jobs:
         run: uv run pyright .
         working-directory: python
 
-      # One definition of "this run can read repo secrets", so the live suite
-      # below and its secret-free fallback cannot drift into both running or
-      # neither. Dependabot PRs and fork PRs run without secrets.
-      - name: Resolve secret availability
-        id: secrets
+      # One decision for both steps below, so exactly one of them runs.
+      # See specs/live-examples-runs.feature.
+      - name: Decide whether the live examples run
+        id: live
         env:
           ACTOR: ${{ github.actor }}
           EVENT_NAME: ${{ github.event_name }}
+          EXAMPLES_CHANGED: ${{ needs.changes.outputs.examples }}
+          HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           THIS_REPO: ${{ github.repository }}
-        run: |
-          if [ "$ACTOR" = "dependabot[bot]" ] \
-            || { [ "$EVENT_NAME" = "pull_request" ] && [ "$HEAD_REPO" != "$THIS_REPO" ]; }; then
-            echo "available=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: scripts/ci/decide-live-examples.sh
 
-      # Examples: the live suite, for runs that can read repo secrets.
       - name: Test (Examples)
-        if: steps.secrets.outputs.available == 'true'
+        if: steps.live.outputs.run == 'true'
         # Examples hit real LLMs over the network; they can legitimately take
         # well over the 60s per-test timeout that pytest.ini sets for the unit
         # suite. Override to 300s here so slow-but-correct runs don't get
         # pytest-timeout'd.
-        # Wrapped so a shared-budget outage is told apart from a broken
-        # example. The suite runs on one gateway virtual key with a daily
-        # spend cap; when that cap is hit every test fails at once and blocks
-        # unrelated PRs from merging. See scripts/ci/examples-suite-gate.sh
-        # for what is tolerated and, more to the point, what is not.
-        # --junitxml is what lets the gate decide per failed test rather than
-        # by grepping the log: a budget outage and a genuinely broken example
-        # can land in the same run, and only a per-test report separates them.
+        # Wrapped so a used-up budget is told apart from a broken example. Both
+        # are red. See scripts/ci/examples-suite-gate.sh, which reads the
+        # report --junitxml writes.
         run: ../scripts/ci/examples-suite-gate.sh uv run pytest examples/ -v --tb=short --timeout=300 --junitxml="$EXAMPLES_REPORT"
         env:
-          EXAMPLES_TOUCHED: ${{ needs.changes.outputs.examples }}
-          # A release pull request and every run outside a pull request (main)
-          # stay red when the budget stopped the suite.
-          EXAMPLES_MUST_RUN: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--') }}
           EXAMPLES_REPORT: ${{ runner.temp }}/examples-junit.xml
           LANGWATCH_API_KEY: ${{ secrets.LANGWATCH_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -214,15 +197,11 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         working-directory: python
 
-      # The same examples, imported rather than run, for the runs the step
-      # above cannot cover. Without this an examples-only change from an
-      # external contributor reaches a green required check with nothing
-      # having read the file it changed: `pytest tests/` never imports
-      # `examples/`, and `pyright` sets `reportMissingImports: false`, so a
-      # module that does not exist type-checks clean. Collection imports every
-      # example module and makes no provider call, so it needs no secrets.
+      # The same examples, imported rather than run, when the step above does
+      # not run. It needs no secrets and catches a broken import or syntax
+      # error, which neither `pytest tests/` nor pyright would.
       - name: Collect (Examples)
-        if: steps.secrets.outputs.available != 'true'
+        if: steps.live.outputs.run != 'true'
         run: uv run pytest examples/ --collect-only -q
         working-directory: python
 

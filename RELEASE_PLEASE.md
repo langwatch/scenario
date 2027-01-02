@@ -51,9 +51,8 @@ type(scope): description
 
 Release Please updates its release PRs on every merge to `main`, and the
 aggregator workflows path-filter on the package directory the version bump
-lands in. Without the draft, a changelog and a version field ran the JavaScript
-suite, the Python suite and the examples legs on every merge, for as long as the
-release PR stayed open.
+lands in. Without the draft, a changelog and a version field ran the full suite
+and the live examples on every merge, for as long as the release PR stayed open.
 
 The heavy jobs of `javascript-ci`, `python-ci` and `docs-ci` skip a draft, and
 they list `ready_for_review` in their trigger types, so marking the release PR
@@ -62,6 +61,22 @@ marking it ready is the same click as deciding to release. The setting is
 `draft-pull-request` in `.release-please-config.json`, and
 `scripts/validate-aggregator-workflows.sh` fails if it or either half of the
 gate is removed. Spec: `specs/release-pr-drafts.feature`.
+
+### When the live examples run
+
+The examples call real models on one shared key with a daily limit. In CI they
+run only:
+
+- on the release PR of that language, once it is ready for review
+- when `python-ci` or `javascript-ci` is started by hand
+- on a PR from this repository that changes `python/examples/` or
+  `javascript/examples/`, for that language
+
+Every other run only loads the example files, and its job summary says that the
+live examples did not run. While a release PR is ready, each merge to `main`
+that updates it runs them again, so mark it ready only when you are about to
+release. If the daily limit is used up the check is red: re-run it the next day.
+Spec: `specs/live-examples-runs.feature`.
 
 ## Manual Release (if needed)
 

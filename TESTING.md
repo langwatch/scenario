@@ -20,7 +20,7 @@
 
 1. **Spec first**: Write a `.feature` file in `specs/`. Use tags: `@e2e`, `@integration`, `@unit`.
 2. **Challenge**: LLM/reviewer challenges missing edge cases before implementation.
-3. **Examples drive E2E**: Working examples in `examples/` are wrapped by e2e tests.
+3. **Examples drive E2E**: Working examples in `examples/` are wrapped by e2e tests. In CI they run live only for a release, by hand, or on a PR that changes them (`specs/live-examples-runs.feature`).
 4. **Implement**: Outside-in test driven (TDD). Red → Green → Refactor.
 
 ## Decision Tree

@@ -50,9 +50,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       relevant: ${{ steps.detect.outputs.relevant }}
-      # Whether this PR changes anything the examples suite covers. The gate
-      # in front of that suite needs it to decide whether a gateway budget
-      # outage is collateral or a genuine loss of coverage.
+      # Whether this pull request changes the examples, which is one of the
+      # reasons to run them live.
       examples: ${{ steps.detect.outputs.examples }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v3
@@ -71,11 +70,9 @@ jobs:
     if: needs.changes.outputs.relevant == 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
 
-    # `pull-requests: write` is what lets the examples gate say on the pull
-    # request that the suite did not run. Without it the tolerated-outage case
-    # goes green and reports that fact only inside the Actions UI. Declaring a
-    # block here drops every scope not listed, so `contents: read` is restated
-    # for the checkout.
+    # `pull-requests: write` lets the examples gate say on the pull request that
+    # the budget stopped the suite. Declaring a block here drops every scope not
+    # listed, so `contents: read` is restated for the checkout.
     permissions:
       contents: read
       pull-requests: write
@@ -144,40 +141,36 @@ jobs:
         run: pnpm -F custom-observability-example test:all
         working-directory: javascript
 
-      # Examples — skipped for Dependabot PRs and fork PRs since they don't have access to repo secrets
+      # One decision for both steps below, so exactly one of them runs.
+      # See specs/live-examples-runs.feature.
+      - name: Decide whether the live examples run
+        id: live
+        env:
+          ACTOR: ${{ github.actor }}
+          EVENT_NAME: ${{ github.event_name }}
+          EXAMPLES_CHANGED: ${{ needs.changes.outputs.examples }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: scripts/ci/decide-live-examples.sh
+
       - name: Test (Examples)
-        if: github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        # Wrapped so a shared-budget outage is told apart from a broken
-        # example. See scripts/ci/examples-suite-gate.sh.
-        # The junit reporter is what lets the gate decide per failed test
-        # rather than by grepping the log. See the python-ci counterpart.
+        if: steps.live.outputs.run == 'true'
+        # Wrapped so a used-up budget is told apart from a broken example. Both
+        # are red. See scripts/ci/examples-suite-gate.sh, which reads the
+        # report the junit reporter writes.
         run: ../scripts/ci/examples-suite-gate.sh pnpm -F vitest-examples test --reporter=junit --outputFile="$EXAMPLES_REPORT"
         env:
-          EXAMPLES_TOUCHED: ${{ needs.changes.outputs.examples }}
-          # A release pull request and every run outside a pull request (main)
-          # stay red when the budget stopped the suite.
-          EXAMPLES_MUST_RUN: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--') }}
           EXAMPLES_REPORT: ${{ runner.temp }}/examples-junit.xml
           LANGWATCH_API_KEY: ${{ secrets.LANGWATCH_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         working-directory: javascript
 
-      # The inverse condition of the step above, so exactly one of the two runs.
-      # Without it a fork pull request that changes javascript/examples/** goes
-      # green with nothing having read the file it changed: the examples suite
-      # is the only JavaScript step that reads them, it is skipped for forks,
-      # and javascript-complete accepts a job whose steps were all skipped.
-      # That is #893, which was closed on the Python side alone by its
-      # `Collect (Examples)` fallback. This is the JavaScript half.
-      #
-      # `vitest list` imports every example file to enumerate its tests and
-      # makes no provider call, so it needs no secrets. It catches what a fork
-      # can break without any key: an import that does not resolve, a syntax
-      # error, a renamed export. It does not catch a wrong assertion, so this
-      # is weaker than running the suite, and is deliberately not presented as
-      # equivalent.
+      # The same examples, imported rather than run, when the step above does
+      # not run. It needs no secrets and catches a broken import, a syntax
+      # error or a renamed export, not a wrong assertion.
       - name: List (Examples)
-        if: github.actor == 'dependabot[bot]' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+        if: steps.live.outputs.run != 'true'
         run: pnpm -F vitest-examples exec vitest list
         working-directory: javascript
 

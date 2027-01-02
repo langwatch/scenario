@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
 # Drives scripts/ci/examples-suite-gate.sh through every outcome it classifies.
 #
-# The gate decides whether a required check goes red, so the case that matters
-# most is the one where it must NOT be lenient: a real failure, and a budget
-# outage on a pull request that changes the examples. A gate that tolerates
-# everything reads exactly like a gate that tolerates the right things.
+# Every failure stays red. What is tested is that, and that a used-up budget is
+# named as one only when no other failure is in the same run. The decision to
+# run the live examples at all (decide-live-examples.sh) is tested at the end.
 #
 # Exit codes: 0 = all pass, 1 = one or more failures.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$SCRIPT_DIR/ci/examples-suite-gate.sh"
+DECIDE="$SCRIPT_DIR/ci/decide-live-examples.sh"
 FAIL=0
 CHECKS=0
-
-# An ordinary pull request, unless a case says otherwise.
-export EXAMPLES_MUST_RUN=false
 
 pass() { echo "  PASS: $1"; CHECKS=$((CHECKS + 1)); }
 fail() { echo "  FAIL: $1"; FAIL=1; CHECKS=$((CHECKS + 1)); }
@@ -94,69 +91,56 @@ DOCTYPE_XML='<?xml version="1.0"?><!DOCTYPE testsuites [<!ENTITY a "aaaaaaaaaa">
 
 NO_FAILURES_XML='<testsuites><testsuite name="examples" tests="1"><testcase classname="e" name="t"/></testsuite></testsuites>'
 
-# run_case <label> <touched> <suite exit code> <junit xml> <expected gate exit>
+# run_case <label> <suite exit code> <junit xml> <budget|other> <expected exit>
+#
+# budget|other: whether the log must call the failure a used-up budget.
 #
 # Nothing is returned on stdout: an earlier version handed the temp path back
 # that way, and capturing it with $(...) swallowed every PASS and FAIL line
 # this function printed. Six cases ran and reported nothing while the summary
 # still said all checks passed, which is why CHECKS is asserted at the end.
 run_case() {
-  local label="$1" touched="$2" suite_status="$3" xml="$4" want="$5"
-  local summary log junit got
+  local label="$1" suite_status="$2" xml="$3" cause="$4" want="$5"
+  local summary log junit got said=other
   summary="$(mktemp)"
   log="$(mktemp)"
   junit="$(mktemp)"
   report "$xml" "$junit"
 
-  gate EXAMPLES_TOUCHED="$touched" EXAMPLES_REPORT="$junit" GITHUB_STEP_SUMMARY="$summary" \
+  gate EXAMPLES_REPORT="$junit" GITHUB_STEP_SUMMARY="$summary" \
     bash "$GATE" bash -c "exit $suite_status" \
     >"$log" 2>&1
   got=$?
 
-  if [ "$got" -eq "$want" ]; then
-    pass "$label (exit $got)"
+  if grep -q "over its daily budget" "$log"; then said=budget; fi
+
+  if [ "$got" -eq "$want" ] && [ "$said" = "$cause" ]; then
+    pass "$label (exit $got, $said)"
   else
-    fail "$label: expected exit $want, got $got"
+    fail "$label: expected exit $want and $cause, got $got and $said"
     sed 's/^/      /' "$log"
   fi
   rm -f "$summary" "$log" "$junit"
 }
 
 echo "=== the suite passes ==="
-run_case "a passing suite passes, whatever else is true" false 0 "$PASSING_XML" 0
-run_case "a passing suite passes when the PR touches examples" true 0 "$PASSING_XML" 0
+run_case "a passing suite passes" 0 "$PASSING_XML" other 0
 
 echo ""
 echo "=== the suite fails for its own reasons ==="
-run_case "a real failure stays red" false 1 "$REAL_XML" 1
-run_case "a real failure stays red when the PR touches examples" true 1 "$REAL_XML" 1
+run_case "a real failure stays red" 1 "$REAL_XML" other 1
+run_case "a mixed run is not called a budget outage" 1 "$MIXED_XML" other 1
+run_case "a spending cap at the provider is not our budget" 1 "$PROVIDER_CAP_XML" other 1
 
 echo ""
-echo "=== budget refusals mixed with a real failure ==="
-# The whole point of classifying per test. Deciding on "the output mentions the
-# budget somewhere" would let the broken example through.
-run_case "a mixed run stays red even when the PR touches nothing" false 1 "$MIXED_XML" 1
-run_case "a mixed run stays red when the PR touches examples" true 1 "$MIXED_XML" 1
-
-echo ""
-echo "=== the shared budget is exhausted, and nothing else failed ==="
-run_case "tolerated when the PR touches nothing the suite covers" false 1 "$BUDGET_XML" 0
-run_case "NOT tolerated when the PR changes the examples" true 1 "$BUDGET_XML" 1
-run_case "tolerated when an example server passed the refusal on" false 1 "$PASSED_ON_XML" 0
-run_case "a spending cap at the provider is not our budget" false 1 "$PROVIDER_CAP_XML" 1
-
-echo ""
-echo "=== the budget is exhausted on a release pull request or on main ==="
-EXAMPLES_MUST_RUN=true
-run_case "NOT tolerated although the examples are unchanged" false 1 "$BUDGET_XML" 1
-run_case "NOT tolerated when the examples changed too" true 1 "$BUDGET_XML" 1
-run_case "a passing suite still passes" false 0 "$PASSING_XML" 0
-EXAMPLES_MUST_RUN=false
+echo "=== the shared budget is used up, and nothing else failed ==="
+run_case "a budget outage stays red and says so" 1 "$BUDGET_XML" budget 1
+run_case "so does one an example server passed on" 1 "$PASSED_ON_XML" budget 1
 
 echo ""
 echo "=== the gate cannot verify the claim ==="
-run_case "a report listing no failure is not a budget outage" false 1 "$NO_FAILURES_XML" 1
-run_case "an unreadable report is not a budget outage" false 1 "not xml at all" 1
+run_case "a report listing no failure is not a budget outage" 1 "$NO_FAILURES_XML" other 1
+run_case "an unreadable report is not a budget outage" 1 "not xml at all" other 1
 
 echo ""
 echo "=== a mixed run says WHICH failure is not the budget ==="
@@ -167,7 +151,7 @@ echo "=== a mixed run says WHICH failure is not the budget ==="
 MIXED_LOG="$(mktemp)"
 MIXED_JUNIT="$(mktemp)"
 report "$MIXED_XML" "$MIXED_JUNIT"
-gate EXAMPLES_TOUCHED=false EXAMPLES_REPORT="$MIXED_JUNIT" GITHUB_STEP_SUMMARY=/dev/null \
+gate EXAMPLES_REPORT="$MIXED_JUNIT" GITHUB_STEP_SUMMARY=/dev/null \
   bash "$GATE" bash -c "exit 1" >"$MIXED_LOG" 2>&1
 if grep -q "test_broken" "$MIXED_LOG"; then
   pass "the mixed verdict names the failing test"
@@ -188,45 +172,33 @@ SUMMARY="$(mktemp)"
 JUNIT="$(mktemp)"
 REPORTER_LOG="$(mktemp)"
 report "$BUDGET_XML" "$JUNIT"
-gate EXAMPLES_TOUCHED=false EXAMPLES_REPORT="$JUNIT" GITHUB_STEP_SUMMARY="$SUMMARY" \
+gate EXAMPLES_REPORT="$JUNIT" GITHUB_STEP_SUMMARY="$SUMMARY" \
   bash "$GATE" bash -c "exit 1" >"$REPORTER_LOG" 2>&1
 if grep -q "budget" "$SUMMARY"; then
-  pass "a tolerated outage still writes the run summary"
+  pass "a budget outage writes the run summary"
 else
-  fail "a tolerated outage wrote no run summary, so the only signal is a warning nobody reads"
+  fail "a budget outage wrote no run summary"
 fi
-if grep -qi "not run\|unverified" "$SUMMARY"; then
+if grep -qi "did not run" "$SUMMARY"; then
   pass "the summary says the suite did not run, rather than implying it passed"
 else
   fail "the summary does not say the suite failed to run"
 fi
 
-# The condition #944 was approved on: a tolerated outage turns a required check
-# GREEN having run nothing, and the warning and the run summary both live in
-# the Actions UI. The reporter is what puts it where a reviewer reads. It
-# declines here because the harness strips the Actions environment, and that
-# decline is the observable proof the gate reached it at all.
-if grep -q "examples-suite comment not posted" "$REPORTER_LOG"; then
-  pass "a tolerated outage reaches the pull-request reporter"
-else
-  fail "a tolerated outage never reaches the reporter, so a green check reports nothing on the PR"
-  sed 's/^/      /' "$REPORTER_LOG"
-fi
 rm -f "$SUMMARY" "$JUNIT" "$REPORTER_LOG"
 
 echo ""
 echo "=== the verdict reaches the pull request on every branch ==="
-# Each branch reports for a different reason: the tolerated one because the
-# check is green, the red one because "the shared budget is out" and "your
-# example is broken" send an author to completely different places, and the
-# passing one to retract a stale outage comment from an earlier attempt.
+# The outage because "the shared budget is used up" and "your example is broken"
+# send an author to different places, and a pass to retract an old outage
+# comment from an earlier attempt.
 reaches_reporter() {
-  local label="$1" touched="$2" suite_status="$3" xml="$4"
+  local label="$1" suite_status="$2" xml="$3"
   local junit log
   junit="$(mktemp)"
   log="$(mktemp)"
   report "$xml" "$junit"
-  gate EXAMPLES_TOUCHED="$touched" EXAMPLES_REPORT="$junit" GITHUB_STEP_SUMMARY=/dev/null \
+  gate EXAMPLES_REPORT="$junit" GITHUB_STEP_SUMMARY=/dev/null \
     bash "$GATE" bash -c "exit $suite_status" >"$log" 2>&1
   if grep -q "examples-suite comment not posted" "$log"; then
     pass "$label"
@@ -237,11 +209,8 @@ reaches_reporter() {
   rm -f "$junit" "$log"
 }
 
-reaches_reporter "a budget outage on a PR that changes examples says so on the PR" true 1 "$BUDGET_XML"
-EXAMPLES_MUST_RUN=true
-reaches_reporter "a budget outage on a release PR says so on the PR" false 1 "$BUDGET_XML"
-EXAMPLES_MUST_RUN=false
-reaches_reporter "a passing suite still calls the reporter, to retract a stale outage comment" false 0 "$PASSING_XML"
+reaches_reporter "a budget outage says so on the PR" 1 "$BUDGET_XML"
+reaches_reporter "a passing suite still calls the reporter, to retract a stale outage comment" 0 "$PASSING_XML"
 
 # A real failure is the author's own, and the gate has nothing to add that the
 # suite output does not already say. Commenting there would put a bot comment
@@ -249,7 +218,7 @@ reaches_reporter "a passing suite still calls the reporter, to retract a stale o
 REAL_LOG="$(mktemp)"
 REAL_JUNIT="$(mktemp)"
 report "$REAL_XML" "$REAL_JUNIT"
-gate EXAMPLES_TOUCHED=false EXAMPLES_REPORT="$REAL_JUNIT" GITHUB_STEP_SUMMARY=/dev/null \
+gate EXAMPLES_REPORT="$REAL_JUNIT" GITHUB_STEP_SUMMARY=/dev/null \
   bash "$GATE" bash -c "exit 1" >"$REAL_LOG" 2>&1
 if grep -q "examples-suite comment not posted" "$REAL_LOG"; then
   fail "a genuinely broken example comments on the PR, which would put a bot comment on every red run"
@@ -261,9 +230,7 @@ rm -f "$REAL_LOG" "$REAL_JUNIT"
 
 echo ""
 echo "=== reporting can fail without changing the verdict ==="
-# The reporter runs on the lenient branch, after the verdict is decided. If it
-# could exit non-zero it would be able to turn a tolerated outage into a red
-# check, which is the bug this whole gate exists to remove.
+# The reporter also runs after a pass, so it must never fail a build itself.
 REPORTER="$SCRIPT_DIR/ci/comment-examples-outage.sh"
 reporter_survives() {
   local label="$1"
@@ -283,7 +250,7 @@ reporter_survives "an event payload that is not a pull request" GITHUB_REPOSITOR
 if echo "body" | gate bash "$REPORTER" wat >/dev/null 2>&1; then
   pass "an unknown mode is refused without failing the build"
 else
-  fail "an unknown mode exits non-zero, so a typo in the gate would turn a tolerated outage red"
+  fail "an unknown mode exits non-zero, so a typo in the gate could fail a passing run"
 fi
 
 if echo "" | gate GITHUB_REPOSITORY=o/r GITHUB_TOKEN=x bash "$REPORTER" post 2>&1 | grep -q "empty body"; then
@@ -449,9 +416,8 @@ rm -f "$STUB_CALLS" "$STUB_BODIES" "$STUB_COMMENTS" "$EVENT"
 
 echo ""
 echo "=== the report is not the one the test runner wrote ==="
-# Fail closed rather than trusting it. The budget branch is the lenient one, so
-# a report the gate cannot vouch for must never reach it.
-run_case "a report carrying a doctype is not a budget outage" false 1 "$DOCTYPE_XML" 1
+# A report the gate cannot vouch for must not be read as a budget outage.
+run_case "a report carrying a doctype is not a budget outage" 1 "$DOCTYPE_XML" other 1
 
 # Built rather than inlined: the point is the size, and a 17MB shell variable
 # is its own problem.
@@ -464,11 +430,11 @@ BIG_LOG="$(mktemp)"
   head -c 17000000 /dev/zero | tr '\0' 'a'
   printf '%s' '</failure></testcase></testsuite></testsuites>'
 } >"$BIG_JUNIT"
-gate EXAMPLES_TOUCHED=false EXAMPLES_REPORT="$BIG_JUNIT" GITHUB_STEP_SUMMARY="/dev/null" \
+gate EXAMPLES_REPORT="$BIG_JUNIT" GITHUB_STEP_SUMMARY="/dev/null" \
   bash "$GATE" bash -c "exit 1" >"$BIG_LOG" 2>&1
 BIG_STATUS=$?
 if [ "$BIG_STATUS" -eq 0 ]; then
-  fail "an oversized report was tolerated as a budget outage"
+  fail "an oversized report was accepted"
   sed 's/^/      /' "$BIG_LOG"
 else
   pass "an oversized report is not a budget outage"
@@ -488,47 +454,68 @@ rm -f "$BIG_JUNIT" "$BIG_LOG"
 
 echo ""
 echo "=== the gate refuses what it cannot classify ==="
-if EXAMPLES_TOUCHED=false EXAMPLES_REPORT=/dev/null bash "$GATE" >/dev/null 2>&1; then
+if EXAMPLES_REPORT=/dev/null bash "$GATE" >/dev/null 2>&1; then
   fail "the gate accepted an empty command"
 else
   pass "the gate rejects an empty command"
 fi
-if ( unset EXAMPLES_TOUCHED; EXAMPLES_REPORT=/dev/null bash "$GATE" true >/dev/null 2>&1 ); then
-  fail "the gate ran without EXAMPLES_TOUCHED, so it would silently pick a branch"
-else
-  pass "the gate refuses to run without EXAMPLES_TOUCHED"
-fi
-if ( unset EXAMPLES_MUST_RUN; EXAMPLES_TOUCHED=false EXAMPLES_REPORT=/dev/null bash "$GATE" true >/dev/null 2>&1 ); then
-  fail "the gate ran without EXAMPLES_MUST_RUN, so a release could go green untested"
-else
-  pass "the gate refuses to run without EXAMPLES_MUST_RUN"
-fi
-if ( unset EXAMPLES_REPORT; EXAMPLES_TOUCHED=false bash "$GATE" true >/dev/null 2>&1 ); then
+if ( unset EXAMPLES_REPORT; bash "$GATE" true >/dev/null 2>&1 ); then
   fail "the gate ran without EXAMPLES_REPORT, so it would decide with nothing to classify"
 else
   pass "the gate refuses to run without EXAMPLES_REPORT"
 fi
 
-# `false` and anything-that-is-not-true both take the lenient branch, so a typo
-# or a mis-wired filter key would tolerate an outage on a PR that does change
-# the examples. Only the two real answers are accepted.
-for bad in tru True yes 1; do
-  if EXAMPLES_TOUCHED="$bad" EXAMPLES_REPORT=/dev/null bash "$GATE" true >/dev/null 2>&1; then
-    fail "the gate accepted EXAMPLES_TOUCHED='$bad', which it would have read as 'examples not changed'"
-  else
-    pass "the gate rejects EXAMPLES_TOUCHED='$bad' rather than reading it as false"
+echo ""
+echo "=== when the live examples run (specs/live-examples-runs.feature) ==="
+RELEASE=release-please--branches--main--components--python
+# decides <label> <true|false> <event> <head repo> <head ref> <changed> <actor>
+decides() {
+  local label="$1" want="$2" out summary got reason=ok
+  out="$(mktemp)"
+  summary="$(mktemp)"
+  env -u GITHUB_STEP_SUMMARY GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY="$summary" \
+    THIS_REPO=o/r EVENT_NAME="$3" HEAD_REPO="$4" HEAD_REF="$5" EXAMPLES_CHANGED="$6" ACTOR="$7" \
+    bash "$DECIDE" >/dev/null 2>&1
+  got="$(cat "$out")"
+  # A skip must be written down with its reason; a live run reports itself.
+  if [ "$want" = false ]; then
+    grep -q "did NOT run" "$summary" && grep -q "^Reason: ." "$summary" || reason=missing
+  elif [ -s "$summary" ]; then
+    reason=unexpected
   fi
-  if EXAMPLES_MUST_RUN="$bad" EXAMPLES_TOUCHED=false EXAMPLES_REPORT=/dev/null bash "$GATE" true >/dev/null 2>&1; then
-    fail "the gate accepted EXAMPLES_MUST_RUN='$bad', which it would have read as an ordinary pull request"
+  if [ "$got" = "run=$want" ] && [ "$reason" = ok ]; then
+    pass "$label (run=$want)"
   else
-    pass "the gate rejects EXAMPLES_MUST_RUN='$bad' rather than reading it as false"
+    fail "$label: expected run=$want, got '${got:-nothing}', summary reason $reason"
   fi
+  rm -f "$out" "$summary"
+}
+
+decides "a release pull request runs them" true pull_request o/r "$RELEASE" false maintainer
+decides "a release never skips, even for an actor without keys" true pull_request o/r "$RELEASE" false "dependabot[bot]"
+decides "a run by hand runs them" true workflow_dispatch "" "" true maintainer
+decides "a pull request changing the examples runs them" true pull_request o/r fix/x true maintainer
+decides "any other pull request does not" false pull_request o/r fix/x false maintainer
+decides "a push to main does not" false push "" "" true maintainer
+decides "a fork does not, even when it changes the examples" false pull_request fork/r fix/x true outsider
+decides "a fork branch named like a release does not" false pull_request fork/r "$RELEASE" true outsider
+decides "a Dependabot pull request does not" false pull_request o/r dependabot/x true "dependabot[bot]"
+
+for bad in "" True yes; do
+  OUT="$(mktemp)"
+  if GITHUB_OUTPUT="$OUT" GITHUB_STEP_SUMMARY=/dev/null THIS_REPO=o/r EVENT_NAME=pull_request \
+    HEAD_REPO=o/r HEAD_REF=fix/x ACTOR=m EXAMPLES_CHANGED="$bad" bash "$DECIDE" >/dev/null 2>&1; then
+    fail "EXAMPLES_CHANGED='$bad' was accepted, so a changed example could go unrun"
+  else
+    pass "EXAMPLES_CHANGED='$bad' is refused rather than read as unchanged"
+  fi
+  rm -f "$OUT"
 done
 
 echo ""
 # A harness that runs nothing prints the same happy line as one that runs
 # everything. This is what makes the line above mean something.
-EXPECTED_CHECKS=55
+EXPECTED_CHECKS=48
 if [ "$CHECKS" -ne "$EXPECTED_CHECKS" ]; then
   echo "  FAIL: ran $CHECKS checks, expected $EXPECTED_CHECKS; the harness is not running what it claims"
   FAIL=1
