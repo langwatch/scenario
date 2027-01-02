@@ -14,6 +14,9 @@ GATE="$SCRIPT_DIR/ci/examples-suite-gate.sh"
 FAIL=0
 CHECKS=0
 
+# An ordinary pull request, unless a case says otherwise.
+export EXAMPLES_MUST_RUN=false
+
 pass() { echo "  PASS: $1"; CHECKS=$((CHECKS + 1)); }
 fail() { echo "  FAIL: $1"; FAIL=1; CHECKS=$((CHECKS + 1)); }
 
@@ -44,6 +47,20 @@ BUDGET_XML='<testsuites><testsuite name="examples" tests="2" failures="2">
   </testcase>
   <testcase classname="examples.test_foo" name="test_baz">
     <failure message="Error code: 402 budget_exceeded">402</failure>
+  </testcase>
+</testsuite></testsuites>'
+
+# An example server that answers with only the gateway's sentence.
+PASSED_ON_XML='<testsuites><testsuite name="examples" tests="1" failures="1">
+  <testcase classname="examples.test_remote" name="test_bar">
+    <failure message="Remote agent returned HTTP 500: AI_APICallError: The virtual key spending limit (per day) for this request has been reached. Contact your LangWatch admin to raise it.">500</failure>
+  </testcase>
+</testsuite></testsuites>'
+
+# The cap of a provider, which no gateway budget explains.
+PROVIDER_CAP_XML='<testsuites><testsuite name="examples" tests="1" failures="1">
+  <testcase classname="examples.test_gemini" name="test_bar">
+    <failure message="RateLimitError: Your project has exceeded its monthly spending cap.">429</failure>
   </testcase>
 </testsuite></testsuites>'
 
@@ -125,6 +142,16 @@ echo ""
 echo "=== the shared budget is exhausted, and nothing else failed ==="
 run_case "tolerated when the PR touches nothing the suite covers" false 1 "$BUDGET_XML" 0
 run_case "NOT tolerated when the PR changes the examples" true 1 "$BUDGET_XML" 1
+run_case "tolerated when an example server passed the refusal on" false 1 "$PASSED_ON_XML" 0
+run_case "a spending cap at the provider is not our budget" false 1 "$PROVIDER_CAP_XML" 1
+
+echo ""
+echo "=== the budget is exhausted on a release pull request or on main ==="
+EXAMPLES_MUST_RUN=true
+run_case "NOT tolerated although the examples are unchanged" false 1 "$BUDGET_XML" 1
+run_case "NOT tolerated when the examples changed too" true 1 "$BUDGET_XML" 1
+run_case "a passing suite still passes" false 0 "$PASSING_XML" 0
+EXAMPLES_MUST_RUN=false
 
 echo ""
 echo "=== the gate cannot verify the claim ==="
@@ -211,6 +238,9 @@ reaches_reporter() {
 }
 
 reaches_reporter "a budget outage on a PR that changes examples says so on the PR" true 1 "$BUDGET_XML"
+EXAMPLES_MUST_RUN=true
+reaches_reporter "a budget outage on a release PR says so on the PR" false 1 "$BUDGET_XML"
+EXAMPLES_MUST_RUN=false
 reaches_reporter "a passing suite still calls the reporter, to retract a stale outage comment" false 0 "$PASSING_XML"
 
 # A real failure is the author's own, and the gate has nothing to add that the
@@ -468,6 +498,11 @@ if ( unset EXAMPLES_TOUCHED; EXAMPLES_REPORT=/dev/null bash "$GATE" true >/dev/n
 else
   pass "the gate refuses to run without EXAMPLES_TOUCHED"
 fi
+if ( unset EXAMPLES_MUST_RUN; EXAMPLES_TOUCHED=false EXAMPLES_REPORT=/dev/null bash "$GATE" true >/dev/null 2>&1 ); then
+  fail "the gate ran without EXAMPLES_MUST_RUN, so a release could go green untested"
+else
+  pass "the gate refuses to run without EXAMPLES_MUST_RUN"
+fi
 if ( unset EXAMPLES_REPORT; EXAMPLES_TOUCHED=false bash "$GATE" true >/dev/null 2>&1 ); then
   fail "the gate ran without EXAMPLES_REPORT, so it would decide with nothing to classify"
 else
@@ -483,12 +518,17 @@ for bad in tru True yes 1; do
   else
     pass "the gate rejects EXAMPLES_TOUCHED='$bad' rather than reading it as false"
   fi
+  if EXAMPLES_MUST_RUN="$bad" EXAMPLES_TOUCHED=false EXAMPLES_REPORT=/dev/null bash "$GATE" true >/dev/null 2>&1; then
+    fail "the gate accepted EXAMPLES_MUST_RUN='$bad', which it would have read as an ordinary pull request"
+  else
+    pass "the gate rejects EXAMPLES_MUST_RUN='$bad' rather than reading it as false"
+  fi
 done
 
 echo ""
 # A harness that runs nothing prints the same happy line as one that runs
 # everything. This is what makes the line above mean something.
-EXPECTED_CHECKS=44
+EXPECTED_CHECKS=55
 if [ "$CHECKS" -ne "$EXPECTED_CHECKS" ]; then
   echo "  FAIL: ran $CHECKS checks, expected $EXPECTED_CHECKS; the harness is not running what it claims"
   FAIL=1

@@ -191,7 +191,12 @@ export class EventBus {
         await Promise.race([
           this.processingPromise,
           new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, timeoutMs);
+            timer = setTimeout(() => {
+              this.logger.warn(
+                `LangWatch did not receive every event within ${timeoutMs} ms`
+              );
+              resolve();
+            }, timeoutMs);
           }),
         ]);
       } finally {

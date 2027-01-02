@@ -259,7 +259,7 @@ const result = await scenario.run({
   description: "Customer calls angry about a double charge; agent should de-escalate",
   agents: [
     scenario.pipecatAgent({ url: "ws://localhost:8765/ws" }),
-    userSimulatorAgent({ voice: "openai/nova" }),
+    userSimulatorAgent({ voice: "openai/marin" }),
     judgeAgent({ criteria: ["Agent stays calm and offers a concrete resolution"] }),
   ],
   script: [
@@ -310,7 +310,7 @@ The library will automatically load this configuration.
 The following configuration options are all optional. You can specify any combination of them in your `scenario.config.js` file.
 
 - `defaultModel` _(Optional)_: An object to configure the default AI model for all agents.
-  - `model`: **(Required if `defaultModel` is set)** An instance of a language model from a provider like `@ai-sdk/openai`.
+  - `model`: **(Required if `defaultModel` is set)** An instance of a language model from a provider like `@ai-sdk/openai`. Providers for AI SDK 5, 6 and 7 all work.
   - `temperature` _(Optional)_: The default temperature for the model (e.g., `0.1`).
   - `maxTokens` _(Optional)_: The default maximum number of tokens for the model to generate.
 
@@ -398,6 +398,44 @@ This configuration:
 
 - The `setupFiles` entry enables Scenario's event logging for each test
 - The custom `VitestReporter` provides detailed scenario test reports in your test output (optional)
+
+## eve Integration
+
+Test an [eve](https://github.com/vercel/eve) agent in whole conversations, from inside its evals. You describe a customer: what they want, how they talk, and what should be true at the end. Scenario talks to your agent the way that customer would, and the eval fails if one of your criteria is not met. Needs eve 1.28 or newer.
+
+```typescript
+// evals/cancel-order.eval.ts
+import { defineEval } from "eve/evals";
+import { simulateUser } from "@langwatch/scenario/eve";
+
+export default defineEval({
+  timeoutMs: 120_000,
+  async test(t) {
+    await simulateUser(t, {
+      goal: "find out where order A-1001 is, then cancel it",
+      model: "openai/gpt-6-luna",
+      criteria: ["The order was cancelled"],
+      // The agent asks for approval before it cancels. Say yes.
+      onInteraction: ({ call }) =>
+        call?.name === "cancel_order" ? { optionId: "approve" } : undefined,
+    });
+  },
+});
+```
+
+The reporter gives each eval run a results page in LangWatch, so you can compare it with earlier runs:
+
+```typescript
+// evals/evals.config.ts
+import { defineEvalConfig } from "eve/evals";
+import { langwatchReporter } from "@langwatch/scenario/eve";
+
+export default defineEvalConfig({ reporters: [langwatchReporter()] });
+```
+
+A model id such as `"openai/gpt-6-luna"` goes through the Vercel AI Gateway and needs `AI_GATEWAY_API_KEY`. To use a provider directly, pass its model object, for example `openai("gpt-6-luna")`.
+
+The conversation needs no LangWatch account. The results page needs `LANGWATCH_API_KEY`. All options, approvals and what is sent: [eve in the LangWatch docs](https://langwatch.ai/docs/integration/typescript/integrations/eve).
 
 ## Development
 

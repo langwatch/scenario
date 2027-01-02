@@ -18,31 +18,22 @@
 import type { AudioSegment, VoiceEvent } from "./recording.types";
 
 /**
- * Derive `interruptResponseTime` from the voice timeline: the minimum gap
- * between a `user_interrupt` event and the next `agent_stop_speaking` (how fast
- * the agent stopped once the user barged in). Returns `undefined` when there is
- * no interrupt with a following agent stop. Mirrors the §4.6 LatencyMetrics
- * `interrupt_response_time` semantic.
- *
- * Both the `user_interrupt` time and the `agent_stop_speaking` time are on the
- * byte-accurate audio cursor, so the gap is a real duration on a single clock.
+ * Derive `interruptResponseTime` from the voice timeline: the shortest
+ * `timeToSilence` of the cut-ins that stopped the agent. Event positions are
+ * places in the recording, not clock times, so their distance says nothing
+ * about how fast the agent stopped.
  */
 export function deriveInterruptResponseTime(
   timeline: readonly VoiceEvent[],
 ): number | undefined {
-  let best: number | undefined;
-  for (let i = 0; i < timeline.length; i++) {
-    if (timeline[i].type !== "user_interrupt") continue;
-    const interruptTime = timeline[i].time;
-    for (let j = i + 1; j < timeline.length; j++) {
-      if (timeline[j].type === "agent_stop_speaking") {
-        const dt = timeline[j].time - interruptTime;
-        if (dt >= 0 && (best === undefined || dt < best)) best = dt;
-        break;
-      }
-    }
-  }
-  return best;
+  const times = timeline.flatMap((event) =>
+    event.type === "user_interrupt" &&
+    event.timeToSilence !== undefined &&
+    !event.keptTalking
+      ? [event.timeToSilence]
+      : [],
+  );
+  return times.length > 0 ? Math.min(...times) : undefined;
 }
 
 /**
@@ -65,7 +56,11 @@ export function markTruncatedAgentSegments(
   segments: AudioSegment[],
   timeline: readonly VoiceEvent[],
 ): void {
-  const interrupts = timeline.filter((e) => e.type === "user_interrupt");
+  const interrupts = timeline.filter(
+    (e) =>
+      e.type === "user_interrupt" &&
+      !(e.keptTalking && e.metadata?.cancel === false),
+  );
   if (interrupts.length === 0) return;
   for (const seg of segments) {
     if (seg.speaker !== "agent") continue;

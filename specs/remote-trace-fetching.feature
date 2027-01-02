@@ -78,6 +78,13 @@ Feature: Remote trace fetching for judge evaluation
     And the judge system prompt instructs that trace-dependent criteria must not pass on transcript claims alone
 
   @unit
+  Scenario: A complete trace without the span shows that the call did not happen
+    Given remote trace fetching is enabled
+    When the judge issues its verdict
+    Then the judge system prompt instructs that a call without a span fails its criterion when the trace is complete
+    And it ties that to the trace status note, not to the absence of a warning
+
+  @unit
   Scenario: A fractional wait budget does not break the fetch
     Given the settle-wait budget is a fractional number of milliseconds
     When the judge settle-waits for the remote trace
@@ -190,6 +197,19 @@ Feature: Remote trace fetching for judge evaluation
     When the judge issues its verdict
     Then the wait_for_traces tool is not offered
     And the judge is not told that spans may still be arriving
+    And the judge is told that the trace is complete
+
+  @unit
+  Scenario: A flat trace is never called complete
+    Given a remote trace with one agent span that has no children
+    When the judge issues its verdict
+    Then the judge is not told that the trace is complete
+
+  @unit
+  Scenario: A flat trace that stays flat after the extra wait is not called complete
+    Given a flat remote trace settled on the quiet period alone
+    When the judge calls wait_for_traces and no other span arrives
+    Then the judge is not told that the trace is complete on the second call
 
   @unit
   Scenario: The extra wait re-reads a trace that settled on the quiet period alone

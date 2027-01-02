@@ -2,7 +2,7 @@
  * Judge Agent Audio Transcription Wrapper
  *
  * Wraps a judge agent to automatically transcribe audio files to text
- * before evaluation. Uses OpenAI Whisper API for transcription.
+ * before evaluation. Uses the OpenAI transcription API.
  *
  * Required because judge agents can't process audio directly.
  *
@@ -25,7 +25,7 @@ import { sanitizeMessagesForV5 } from "./sanitize-messages-for-v5";
  *
  * The wrapper:
  * - Intercepts the judge's call method
- * - Transcribes audio files using OpenAI Whisper (with caching)
+ * - Transcribes audio files using OpenAI (with caching)
  * - Passes text-only messages to the judge
  * - Gracefully handles transcription failures
  *

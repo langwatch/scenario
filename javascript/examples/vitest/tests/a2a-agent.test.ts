@@ -18,7 +18,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
  * resource (`service.name=acme-partner-agent`), like a partner's agent would.
  */
 
-const MODEL = process.env.SCENARIO_EXAMPLE_MODEL ?? "gpt-5-mini";
+const MODEL = process.env.SCENARIO_EXAMPLE_MODEL ?? "gpt-6-luna";
 const SYSTEM =
   "You are a support agent for ACME bikes. Refunds are allowed within 30 days of purchase. Be brief.";
 
@@ -57,7 +57,12 @@ const serverSpans: { traceparent: string; serverTraceId: string }[] = [];
 let server: Server;
 let baseUrl = "";
 
-const readJson = async (req: IncomingMessage) => {
+type JsonRpcRequest = {
+  id: string;
+  params: { message: { contextId: string; parts: { text: string }[] } };
+};
+
+const readJson = async (req: IncomingMessage): Promise<JsonRpcRequest> => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(Buffer.from(chunk));
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -89,10 +94,9 @@ const agentCard = () => ({
 });
 
 /** JSON-RPC `SendMessage`: keeps one chat history per `contextId`. */
-const sendMessage = async (req: IncomingMessage) => {
-  const body = await readJson(req);
+const sendMessage = async (body: JsonRpcRequest, req: IncomingMessage) => {
   const message = body.params.message;
-  const contextId: string = message.contextId;
+  const contextId = message.contextId;
   const history = histories.get(contextId) ?? [];
   histories.set(contextId, history);
   history.push({ role: "user", content: message.parts[0].text });
@@ -159,7 +163,15 @@ beforeAll(async () => {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(agentCard()));
       } else if (req.method === "POST" && req.url === "/a2a") {
-        const reply = await sendMessage(req);
+        const body = await readJson(req);
+        const reply = await sendMessage(body, req).catch((error: unknown) => {
+          console.error(error);
+          return {
+            jsonrpc: "2.0",
+            id: body.id,
+            error: { code: -32603, message: String(error) },
+          };
+        });
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(reply));
       } else {
@@ -197,9 +209,9 @@ describe("Testing an A2A agent", () => {
       description: "A customer bought a bike two weeks ago and asks for a refund",
       agents: [
         new scenario.A2AAgent({ cardUrl: `${baseUrl}/.well-known/agent-card.json` }),
-        scenario.userSimulatorAgent({ model: openai.chat(MODEL) }),
+        scenario.userSimulatorAgent({ model: openai(MODEL) }),
         scenario.judgeAgent({
-          model: openai.chat(MODEL),
+          model: openai(MODEL),
           criteria: ["The agent says the refund is possible"],
         }),
       ],

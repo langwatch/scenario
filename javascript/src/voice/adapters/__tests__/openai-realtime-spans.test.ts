@@ -419,7 +419,7 @@ describe("OpenAIRealtimeAgentAdapter voice.realtime.* span instrumentation (#770
     const adapter = buildAdapter(handle.port, {
       apiKey: "test-key",
       role: AgentRole.AGENT,
-      model: "gpt-realtime-mini",
+      model: "gpt-realtime-2.1-mini",
       tools: [{ type: "function", name: "noop" }],
     });
 
@@ -442,7 +442,7 @@ describe("OpenAIRealtimeAgentAdapter voice.realtime.* span instrumentation (#770
 
     const connect = byName(exporter.getFinishedSpans())["voice.adapter.connect"];
     expect(connect).toBeDefined();
-    expect(connect.attributes["voice.realtime.model"]).toBe("gpt-realtime-mini");
+    expect(connect.attributes["voice.realtime.model"]).toBe("gpt-realtime-2.1-mini");
     expect(connect.attributes["voice.realtime.voice"]).toBe("alloy");
     expect(connect.attributes["voice.realtime.session_type"]).toBe("realtime");
     expect(connect.attributes["voice.realtime.tool_count"]).toBe(1);

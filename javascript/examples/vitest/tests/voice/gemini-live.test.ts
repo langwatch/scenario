@@ -73,7 +73,7 @@ describeFeature(
                 systemInstruction:
                   "You are a helpful assistant. Keep responses brief — one short sentence.",
               }),
-              scenario.userSimulatorAgent({ voice: "openai/nova" }),
+              scenario.userSimulatorAgent({ voice: "openai/marin" }),
               scenario.judgeAgent({
                 criteria: [
                   "The agent responded naturally to the first message",

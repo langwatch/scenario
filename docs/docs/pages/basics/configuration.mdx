@@ -142,6 +142,36 @@ See the [ScenarioConfig class reference](https://github.com/langwatch/scenario/b
 
 ---
 
+## Judging with LangWatch Judge (preview)
+
+We recommend LangWatch Judge (preview) for the judge: it is built to grade agent conversations, and it needs no provider key, only the `LANGWATCH_API_KEY` you already set for reporting. The key needs the `scenarios:create` permission; for a key that is not bound to one project, also set `LANGWATCH_PROJECT_ID`. Give it to the judge only: LangWatch models answer in a JSON schema or with the judge's verdict, never with a message, so the user simulator and the red-team attacker keep your own model.
+
+:::code-group
+
+```python [python]
+scenario.configure(default_model="openai/gpt-6-luna")  # the user simulator's model
+
+scenario.JudgeAgent(
+    model="langwatch/judge-preview",
+    criteria=["Agent looks up the order before promising anything"],
+)
+```
+
+```typescript [typescript]
+import scenario, { langwatchModel } from "@langwatch/scenario";
+
+scenario.judgeAgent({
+  model: langwatchModel(), // or the id "langwatch/judge-preview"
+  criteria: ["Agent looks up the order before promising anything"],
+});
+```
+
+:::
+
+LangWatch Judge (preview) runs on LangWatch Cloud for organisations where it is released, and every judge call is billed to your LangWatch organisation. Where it is not available, the first judge call fails with a message saying so. A judge given `langwatch/judge-preview` without `LANGWATCH_API_KEY`, or a user simulator or red-team agent given a `langwatch/` model, fails when it is created. In TypeScript, a `langwatch/` model set as the default in `scenario.config` is checked on the agent's first turn instead, still before any model is called. A default model's address, key, headers, temperature and token limit are never sent to LangWatch, and a Python `JudgeAgent` given its own `api_key` or `api_base` with a `langwatch/` model fails when it is created: the key and address always come from `LANGWATCH_API_KEY` and `LANGWATCH_ENDPOINT`.
+
+---
+
 ## Precedence
 
 - Values in `scenario.config.js`/`.mjs` (JavaScript) or `scenario.configure()` (Python) take precedence over environment variables.
