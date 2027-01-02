@@ -250,6 +250,8 @@ make python/test tests/test_scenario.py
 
 The examples will produce a colorized report showing test results, success criteria met, and any failures.
 
+In CI the examples run against real models only on a release PR, when started by hand, or on a PR that changes the examples of that language. If your change could affect an example, run that example locally with your own key.
+
 ## Coding Standards
 
 - Follow PEP 8 guidelines for Python code

@@ -64,8 +64,6 @@ runs:
       run: |
         echo "relevant=true" >> "$GITHUB_OUTPUT"
         # Forced true for the same reason as `relevant`: outside a PR there is
-        # no base to diff against, so the conservative answer is that the
-        # examples may have changed. For the examples gate that means a push
-        # to main stays red on a budget outage, which is right: on main the
-        # suite is the only thing that verifies an examples change.
+        # no base to diff against. Whether the live examples run is decided in
+        # scripts/ci/decide-live-examples.sh, which reads this on a PR only.
         echo "examples=true" >> "$GITHUB_OUTPUT"

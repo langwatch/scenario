@@ -69,13 +69,13 @@ jobs:
         run: bash scripts/validate-aggregator-workflows.sh
 
       # Same reason as above: report this run's verdict rather than the first
-      # failure's. These two cover the examples suite's required-check wiring,
-      # which is what lets a shared gateway budget block unrelated PRs.
-      - name: Validate the examples suite's budget-gate wiring
+      # failure's. These two cover when the live examples run and what a used-up
+      # budget does to them. See specs/live-examples-runs.feature.
+      - name: Validate the live examples' wiring
         if: ${{ !cancelled() }}
         run: bash scripts/validate-examples-gate.sh
 
-      - name: Test the examples budget gate's own decisions
+      - name: Test the live examples' decision and budget gate
         if: ${{ !cancelled() }}
         run: bash scripts/test-examples-budget-gate.sh
 

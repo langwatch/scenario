@@ -240,8 +240,8 @@ describe("a call with several people", () => {
     const sentAt: number[] = [];
     agent.sendAudio = async () => void sentAt.push(performance.now());
     await call(agent, [smallTalk, noAnswer({ seconds: 0.5 })]);
-    // The sound takes 1.1 seconds.
-    expect(performance.now() - sentAt[0]!).toBeGreaterThan(1600);
+    // The sound takes 1.1 seconds. A timer may fire up to a millisecond early.
+    expect(performance.now() - sentAt[0]!).toBeGreaterThan(1590);
   });
 
   it("leaves out sound that starts after the time is over", async () => {
