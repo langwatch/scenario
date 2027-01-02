@@ -13,7 +13,7 @@ import aiohttp
 import pytest
 import pytest_asyncio
 import scenario
-from openai import AsyncOpenAI
+from openai import APIError, AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 from typing import Dict, List, Any
 
@@ -50,6 +50,8 @@ class StatefulAgentAdapter(scenario.AgentAdapter):
                     "threadId": input.thread_id,
                 },
             ) as response:
+                if not response.ok:
+                    raise RuntimeError(f"Remote agent returned HTTP {response.status}: {await response.text()}")
                 result = await response.json()
                 return result["response"]
 
@@ -82,16 +84,20 @@ async def stateful_handler(request: web.Request) -> web.Response:
     client = AsyncOpenAI()
 
     # Generate response with FULL history
-    response = await client.chat.completions.create(
-        model="gpt-6-luna",
-        messages=[
-            {
-                "role": "system",
-                "content": "You are a helpful weather assistant. Provide brief, friendly responses. Pretend like you have access to a weather API and make up the weather.",
-            },
-            *history,  # Include full conversation history
-        ],
-    )
+    try:
+        response = await client.chat.completions.create(
+            model="gpt-6-luna",
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You are a helpful weather assistant. Provide brief, friendly responses. Pretend like you have access to a weather API and make up the weather.",
+                },
+                *history,  # Include full conversation history
+            ],
+        )
+    except APIError as error:
+        # Pass the reason on, so the scenario shows why the agent failed
+        return web.json_response({"error": str(error)}, status=500)
 
     assistant_message = response.choices[0].message.content
 

@@ -12,7 +12,7 @@ import aiohttp
 import pytest
 import pytest_asyncio
 import scenario
-from openai import AsyncOpenAI
+from openai import APIError, AsyncOpenAI
 
 # Base URL for the test server (set during server startup)
 base_url = ""
@@ -36,6 +36,9 @@ class SSEAgentAdapter(scenario.AgentAdapter):
                 },
                 json={"messages": input.messages},
             ) as response:
+                if not response.ok:
+                    raise RuntimeError(f"Remote agent returned HTTP {response.status}: {await response.text()}")
+
                 full_response = ""
                 buffer = ""
 
@@ -85,28 +88,32 @@ async def sse_handler(request: web.Request) -> web.StreamResponse:
     if not isinstance(content, str):
         content = ""
 
+    # Instantiate client lazily so import-time collection doesn't require credentials
+    client = AsyncOpenAI()
+
+    # Stream response using real LLM
+    try:
+        stream = await client.chat.completions.create(
+            model="gpt-6-luna",
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You are a helpful weather assistant. Provide brief, friendly responses. Pretend you have access to weather data. Pretend like you have access to a weather API and make up the weather.",
+                },
+                {"role": "user", "content": content},
+            ],
+            stream=True,
+        )
+    except APIError as error:
+        # Pass the reason on, so the scenario shows why the agent failed
+        return web.json_response({"error": str(error)}, status=500)
+
     # Set up SSE response headers
     response = web.StreamResponse()
     response.headers["Content-Type"] = "text/event-stream"
     response.headers["Cache-Control"] = "no-cache"
     response.headers["Connection"] = "keep-alive"
     await response.prepare(request)
-
-    # Instantiate client lazily so import-time collection doesn't require credentials
-    client = AsyncOpenAI()
-
-    # Stream response using real LLM
-    stream = await client.chat.completions.create(
-        model="gpt-6-luna",
-        messages=[
-            {
-                "role": "system",
-                "content": "You are a helpful weather assistant. Provide brief, friendly responses. Pretend you have access to weather data. Pretend like you have access to a weather API and make up the weather.",
-            },
-            {"role": "user", "content": content},
-        ],
-        stream=True,
-    )
 
     # Forward OpenAI chunks in SSE format
     async for chunk in stream:
