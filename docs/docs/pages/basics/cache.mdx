@@ -122,6 +122,18 @@ class WeatherAgent:
         return self.client.get_current_weather(location)
 ```
 
+In Python, names listed in `ignore` are also left out when they arrive through `**kwargs`.
+
+### Objects as Arguments
+
+In Python, an argument that is a plain object counts by its class and attributes, so the cached answer is found again in the next test run. Some objects cannot be described the same way in every run, for example an API client that holds locks and open connections. A call with such an argument runs without the cache and logs a warning. Add the argument to `ignore` to cache the call anyway:
+
+```python
+@scenario.cache(ignore=["client"])
+def my_agent_function(messages, client=OpenAI()) -> scenario.AgentReturnTypes:
+    ...
+```
+
 ### Per-Test Cache Keys
 
 Use different cache keys for different test scenarios:

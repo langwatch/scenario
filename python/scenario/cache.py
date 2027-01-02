@@ -9,6 +9,7 @@ across multiple runs.
 
 from contextvars import ContextVar
 import inspect
+import logging
 import os
 from pathlib import Path
 from typing import Any, Callable, TypeVar, TYPE_CHECKING, cast
@@ -18,11 +19,14 @@ import json
 
 import wrapt
 from scenario.types import AgentInput
+from scenario._utils.stable_description import stable_description
 from scenario._utils.utils import SerializableWithStringFallback
 
 if TYPE_CHECKING:
     from scenario.scenario_executor import ScenarioExecutor
 
+
+logger = logging.getLogger("scenario")
 
 context_scenario = ContextVar("scenario")
 
@@ -71,7 +75,8 @@ def scenario_cache(ignore: list[str] = []) -> Callable[[WrappedCallable], Wrappe
     Args:
         ignore: List of argument names to exclude from the cache key computation.
                 Commonly used to ignore 'self' for instance methods or other
-                non-deterministic arguments.
+                non-deterministic arguments. Names that reach the function
+                through ``**kwargs`` are excluded too.
 
     Returns:
         Decorator function that can be applied to any function or method
@@ -106,6 +111,10 @@ def scenario_cache(ignore: list[str] = []) -> Callable[[WrappedCallable], Wrappe
         - The cache key is computed from scenario config, function arguments, and cache_key
         - AgentInput objects are specially handled to exclude thread_id from caching
         - Both sync and async functions are supported
+        - An argument that is a plain object, such as a client, counts by its class
+          and attributes. When those cannot be described the same way in every run
+          (locks, connections, lambdas), the call runs without the cache and logs a
+          warning. Add that argument to `ignore` to cache the call anyway.
     """
 
     @wrapt.decorator
@@ -123,11 +132,29 @@ def scenario_cache(ignore: list[str] = []) -> Callable[[WrappedCallable], Wrappe
             if arg in all_args:
                 del all_args[arg]
 
-        for key, value in all_args.items():
-            if isinstance(value, AgentInput):
-                scenario_state = value.scenario_state.model_dump(exclude={"thread_id"})
-                all_args[key] = value.model_dump(exclude={"thread_id"})
-                all_args[key]["scenario_state"] = scenario_state
+        try:
+            for key, value in all_args.items():
+                if isinstance(value, AgentInput):
+                    scenario_state = value.scenario_state.model_dump(
+                        exclude={"thread_id"}
+                    )
+                    all_args[key] = value.model_dump(exclude={"thread_id"})
+                    all_args[key]["scenario_state"] = scenario_state
+                elif sig.parameters[key].kind is inspect.Parameter.VAR_KEYWORD:
+                    all_args[key] = {
+                        name: _describe_argument(name, item)
+                        for name, item in value.items()
+                        if name not in ignore
+                    }
+                else:
+                    all_args[key] = _describe_argument(key, value)
+        except _NoCacheKeyError as error:
+            logger.warning(
+                "%s runs without the cache: %s",
+                getattr(wrapped, "__qualname__", wrapped),
+                error,
+            )
+            return wrapped(*args, **kwargs)
 
         cache_key = json.dumps(
             {
@@ -149,6 +176,31 @@ def scenario_cache(ignore: list[str] = []) -> Callable[[WrappedCallable], Wrappe
     # decorated call site would be reported as passing too many. The cast states
     # what the proxy actually is: the identity on the callable it decorates.
     return cast(Callable[[WrappedCallable], WrappedCallable], wrapper)
+
+
+class _NoCacheKeyError(Exception):
+    """Raised when an argument cannot be part of a cache key."""
+
+
+def _describe_argument(name: str, value: Any) -> Any:
+    """
+    Describe an argument for the cache key.
+
+    Args:
+        name: Name of the argument, for the error message
+        value: Value of the argument
+
+    Returns:
+        JSON data that is the same for the same value in every process
+    """
+    try:
+        return stable_description(value)
+    except Exception as error:
+        raise _NoCacheKeyError(
+            f"its argument '{name}' has no cache key ({error}). To cache the call "
+            "anyway, leave the argument out of the key with "
+            f'@scenario.cache(ignore=["{name}"]).'
+        ) from error
 
 
 @memory.cache(ignore=["func", "args", "kwargs"])
