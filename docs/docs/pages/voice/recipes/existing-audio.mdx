@@ -1,0 +1,297 @@
+---
+title: Existing Audio Files | Voice Recipes
+description: Replay recorded calls, phone memos and noise clips as the caller in a voice scenario.
+---
+
+import { Callout } from "vocs/components";
+
+# Existing Audio Files
+
+Use recordings you already have, such as production calls or phone memos, as the
+caller in a test. `scenario.audio(path)` plays a file as the caller's turn. Your agent
+hears the real voice, accent and line quality, and every run hears the same sound.
+
+The examples on this page test the phone agent of ACME Bakery on OpenAI Realtime. Use
+your own adapter in its place. See [Choosing an adapter](/voice/choosing-an-adapter).
+
+## Replay one recorded question
+
+:::code-group
+
+```python [python]
+import pytest
+import scenario
+
+
+@pytest.mark.asyncio
+async def test_recorded_question():
+    result = await scenario.run(
+        name="recorded question",
+        description="A recorded caller asks for the opening hours.",
+        agents=[
+            scenario.OpenAIRealtimeAgentAdapter(
+                instructions=(
+                    "You answer the phone at ACME Bakery, "
+                    "open Tuesday to Saturday, 8 to 5."
+                ),
+                role=scenario.AgentRole.AGENT,
+            ),
+            scenario.JudgeAgent(
+                model="openai/gpt-6-luna",
+                criteria=["The agent says the bakery is open on Saturday until 5"],
+            ),
+        ],
+        script=[
+            scenario.audio("recordings/opening-hours.mp3"),
+            scenario.agent(),
+            scenario.judge(),
+        ],
+    )
+    assert result.success, result.reasoning
+```
+
+```typescript [typescript]
+import scenario, { AgentRole } from "@langwatch/scenario";
+import { expect, it } from "vitest";
+
+it("answers a recorded question", async () => {
+  const result = await scenario.run({
+    name: "recorded question",
+    description: "A recorded caller asks for the opening hours.",
+    agents: [
+      scenario.openAIRealtimeAgent({
+        instructions:
+          "You answer the phone at ACME Bakery, open Tuesday to Saturday, 8 to 5.",
+        role: AgentRole.AGENT,
+      }),
+      scenario.judgeAgent({
+        criteria: ["The agent says the bakery is open on Saturday until 5"],
+      }),
+    ],
+    script: [
+      scenario.audio("recordings/opening-hours.mp3"),
+      scenario.agent(),
+      scenario.judge(),
+    ],
+  });
+  expect(result.success, result.reasoning).toBe(true);
+}, 120_000);
+```
+
+:::
+
+You do not need a user simulator, because the file is what the caller says. You also do
+not need a transcript: Scenario transcribes both sides for the judge.
+
+### Which files work
+
+| File | Works |
+|---|---|
+| WAV, MP3, M4A, OGG, Opus, FLAC, AAC, WebM | Yes, at any sample rate, including 8 kHz phone audio. The bundled ffmpeg converts it. |
+| The bytes of such a file | Yes, pass them in place of the path. |
+| Stereo | Mixed down to mono. Call recordings often have the caller on one channel and the agent on the other, so [keep the caller's channel only](#cut-a-long-recording-into-turns). |
+| Raw audio without a header, such as `.ulaw` | No. Convert it first: `ffmpeg -f mulaw -ar 8000 -i call.ulaw call.wav` |
+| A URL | No. Download the file first. |
+
+A relative path starts at the folder you run the tests from.
+
+## Replay several turns
+
+Use one file per caller turn, with an `agent()` step after each:
+
+:::code-group
+
+```python [python]
+script=[
+    scenario.audio("recordings/opening-hours.mp3"),
+    scenario.agent(),
+    scenario.audio("recordings/order.wav"),
+    scenario.agent(),
+    scenario.judge(),
+]
+```
+
+```typescript [typescript]
+script: [
+  scenario.audio("recordings/opening-hours.mp3"),
+  scenario.agent(),
+  scenario.audio("recordings/order.wav"),
+  scenario.agent(),
+  scenario.judge(),
+]
+```
+
+:::
+
+Your agent will not answer exactly as it did in the recorded call, so a later recording
+may no longer fit the conversation. Recordings that make sense on their own work best. To
+go on with a caller who reacts to the agent, add a user simulator with a `voice` and
+mix `scenario.user()` steps with the recordings.
+
+## Talk over the agent
+
+Ask for a long answer, then pass a file to `interrupt()`:
+
+:::code-group
+
+```python [python]
+script=[
+    scenario.audio("recordings/read-the-menu.mp3"),
+    scenario.interrupt("recordings/cut-in.mp3"),
+    scenario.agent(),
+    scenario.judge(),
+]
+```
+
+```typescript [typescript]
+script: [
+  scenario.audio("recordings/read-the-menu.mp3"),
+  scenario.interrupt({ content: "recordings/cut-in.mp3", after: 2 }),
+  scenario.agent(),
+  scenario.judge(),
+]
+```
+
+:::
+
+The clip plays once the agent starts to speak. In TypeScript, `after` waits that many
+seconds more. In Python, `after_words` waits for a number of words, on adapters with
+streaming transcripts.
+
+On adapters that can cancel a reply, Scenario cancels it, so this tests what the agent
+says after the cut-in. To test whether your agent stops by itself, add `cancel: false` in
+TypeScript, as in the next section.
+
+## Background noise that must not stop the agent
+
+A crying baby or a cafe is not a question, so the agent should keep talking. There are
+two ways to test it.
+
+### Noise while the agent talks
+
+Play the noise over the answer with `cancel: false` (TypeScript). Scenario then sends only
+the sound, and your agent decides what to do with it:
+
+```typescript
+script: [
+  scenario.audio("recordings/read-the-menu.mp3"),
+  scenario.interrupt({
+    cancel: false,
+    after: 3,
+    content: "recordings/crying-baby.wav",
+  }),
+
+  scenario.audio("recordings/read-the-menu.mp3"),
+  scenario.interrupt({ cancel: false, after: 3, content: "recordings/cut-in.mp3" }),
+  scenario.agent(),
+  scenario.judge(),
+],
+```
+
+```typescript
+const [baby, question] = result.timeline!.filter(
+  (event) => event.type === "user_interrupt",
+);
+expect(baby!.keptTalking).toBe(true);
+// The question itself takes 2.6 seconds.
+expect(question!.timeToSilence).toBeLessThan(3.5);
+```
+
+Test both: an agent that never stops also passes the noise check.
+
+<Callout type="info">
+`cancel: false` works on ElevenLabs, Pipecat, Twilio and your own `VoiceAgentAdapter`.
+OpenAI Realtime, Gemini Live and composable agents throw `UnsupportedCapabilityError`,
+because Scenario opens and closes the turns there. See
+[which adapters support it](/voice/recipes/interrupt#which-adapters-support-it).
+</Callout>
+
+### Noise behind the caller
+
+Mix the noise into the recording, to check that the agent still understands the caller:
+
+:::code-group
+
+```python [python]
+scenario.audio(
+    "recordings/order.wav",
+    audio_effects=[
+        scenario.effects.background_noise("recordings/crying-baby.wav", volume=0.2)
+    ],
+)
+```
+
+```typescript [typescript]
+scenario.audio("recordings/order.wav", {
+  audioEffects: [voice.effects.backgroundNoise("recordings/crying-baby.wav", 0.2)],
+})
+```
+
+:::
+
+Use `"cafe"`, `"street"`, `"office"` or `"airport"` in place of the path for a built-in
+noise. Your own noise file must be a 16-bit WAV. Convert an MP3 with
+`ffmpeg -i baby.mp3 -c:a pcm_s16le baby.wav`. All [audio effects](/voice/recipes/effects)
+work on recordings.
+
+## What to check
+
+Give the judge what the agent must say or do. Check times and events in code:
+
+| Question | Check |
+|---|---|
+| Did it understand the caller? | Judge: "The agent repeats an order of two apple pies for Saturday" |
+| Did it answer the cut-in? | Judge: "After the question about the carrot cake the agent says it costs 18 dollars" |
+| Does it answer fast enough? | `result.latency.p95_response_time` (Python), `result.latency.p95ResponseTime` (TypeScript), in seconds |
+| Did the cut-in happen? | `result.timeline` has a `user_interrupt` event |
+| Did it ignore the noise? | `keptTalking` of that event is `true` (TypeScript, `cancel: false`) |
+| Did it stop for the caller? | `timeToSilence` of that event (TypeScript, `cancel: false`) |
+
+Save the run and listen to it when a check fails: `result.audio.save("run.wav")`.
+
+## Cut a long recording into turns
+
+A whole call in one file is one long turn: the agent answers after the end. Cut it first.
+This command keeps the left channel and cuts at the seconds you list:
+
+```bash
+ffmpeg -i call.mp3 -af "pan=mono|c0=c0" \
+  -f segment -segment_times 3.6,9.2,13 turn-%02d.wav
+```
+
+List where each caller turn ends and where the next one starts. Every second file
+(`turn-00.wav`, `turn-02.wav`) is then a caller turn, and you can delete the files between
+them, where the agent spoke. Use `c0=c1` when the caller is on the right channel, and leave
+`-af` out when the recording is mono.
+
+In a mono recording both voices are on the same channel, so keep the parts where only the
+caller speaks.
+
+## Keep private data out
+
+Recorded calls contain personal data, and a voice alone can identify a person.
+
+- Cut out or re-record the parts with names, numbers and addresses.
+- Keep real recordings out of the repository. Add the folder to `.gitignore` and load the
+  files from private storage in CI.
+- The audio goes to your agent, to the transcription model and, when `LANGWATCH_API_KEY` is
+  set, to LangWatch. Use only recordings you may share with them.
+
+When you cannot share a recording, record the same lines yourself and keep the noise and the
+pauses.
+
+## Worked example
+
+Both examples use short made-up clips, which are in the `recordings` folder next to them:
+
+- Python: [`existing_audio.py`](https://github.com/langwatch/scenario/blob/main/python/examples/voice/existing_audio.py)
+- TypeScript: [`existing-audio.test.ts`](https://github.com/langwatch/scenario/blob/main/javascript/examples/vitest/tests/voice/existing-audio.test.ts).
+  The noise test needs an agent that listens while it talks. It runs on `gpt-live-1.2` when
+  you set `SCENARIO_LIVE_EXISTING_AUDIO=1`.
+
+## See also
+
+- [Interruptions](/voice/recipes/interrupt): how the agent reacts when someone talks over it
+- [Calls with several people](/voice/recipes/group-call): pass a file as `content` with `user` to let a named person cut in
+- [Audio effects](/voice/recipes/effects): phone quality, packet loss and noise
+- [Observability](/voice/recipes/observability): the timeline, the recording and response times

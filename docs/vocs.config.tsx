@@ -479,6 +479,10 @@ export default defineConfig({
               link: "/voice/recipes/interrupt",
             },
             {
+              text: "Existing Audio Files",
+              link: "/voice/recipes/existing-audio",
+            },
+            {
               text: "Calls With Several People",
               link: "/voice/recipes/group-call",
             },
