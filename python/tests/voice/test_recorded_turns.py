@@ -5,6 +5,7 @@ Spec: specs/voice-recorded-turns.feature
 """
 
 import asyncio
+import base64
 import io
 import subprocess
 import wave
@@ -188,10 +189,36 @@ async def test_a_recording_interrupts_a_background_agent_turn():
 
 
 @pytest.mark.asyncio
+async def test_a_cut_in_is_sent_once_when_the_user_speaks_again():
+    agent = _Agent(reply_seconds=5)
+    await _run(
+        agent,
+        [
+            scenario.audio(_wav(0.5)),
+            scenario.agent(wait=False),
+            scenario.audio(_wav(0.2)),
+            scenario.audio(_wav(0.7)),
+            scenario.agent(),
+        ],
+    )
+
+    assert agent.seconds() == [0.5, 0.2, 0.7]
+
+
+@pytest.mark.asyncio
 async def test_a_prebuilt_message_reaches_an_agent_that_reads_audio_itself():
     memo = {
         "role": "user",
-        "content": [{"type": "input_audio", "input_audio": {"data": "AA==", "format": "wav"}}],
+        "content": [
+            {"type": "text", "text": "What does it say?"},
+            {
+                "type": "input_audio",
+                "input_audio": {
+                    "data": base64.b64encode(b"\xff" * 1001).decode(),
+                    "format": "mp3",
+                },
+            },
+        ],
     }
     read: list = []
 
@@ -203,7 +230,7 @@ async def test_a_prebuilt_message_reaches_an_agent_that_reads_audio_itself():
     result = await scenario.run(
         name="memo",
         description="A model reads audio itself",
-        agents=[_Model(), _Judge()],
+        agents=[_Model(), _Judge(), _User()],
         script=[scenario.user(memo), scenario.agent(), scenario.succeed()],  # type: ignore[arg-type]
     )
 

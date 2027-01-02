@@ -27,6 +27,25 @@ Feature: Recordings as the caller's turns
     And the timeline has a user_interrupt event
 
   @integration
+  Scenario: The agent hears a cut-in once
+    Given the caller cut into the agent's reply
+    When the caller speaks again before the agent's next turn
+    Then the agent hears the cut-in once and then the new sound
+    And result.audio has the cut-in once
+
+  @unit
+  Scenario: The rest of a cancelled reply is not the answer
+    Given an OpenAI Realtime agent that sends its reply faster than it is spoken
+    When the caller cuts in
+    Then the sound and text left from the cancelled reply are dropped
+
+  @integration
+  Scenario: A message with sound in a scenario without a voice agent
+    Given an agent that reads audio messages itself
+    When the script passes a prebuilt message with an MP3 file
+    Then the agent gets the message unchanged
+
+  @integration
   Scenario: A recording with an audio effect
     When the script plays a recording with background noise as its audio effect
     Then the agent hears the recording with the noise

@@ -154,6 +154,12 @@ const DEFAULT_WAIT_FOR_SPEECH_MS = 15_000;
 /** Time past `responseTailSilence` that a cancelled turn gets to end, with its transcription. */
 const CANCELLED_TURN_GRACE_MS = 5000;
 
+/** A cut-in that reached the agent. */
+interface SentCutIn {
+  adapter: VoiceAgentAdapter;
+  answerToCome: boolean;
+}
+
 /**
  * Manages the execution of a single scenario test.
  *
@@ -394,6 +400,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * message, the next {@link agent} step has nothing to wait for.
    */
   private cutInAnswer?: ModelMessage;
+  /** Who heard a cut-in that is still in its queue, see {@link settleCutIn}. */
+  private cutInHeardBy: VoiceAgentAdapter | null = null;
   /** The user turn that answer() or noAnswer() checked last. */
   private checkedTurn?: ModelMessage;
 
@@ -1413,7 +1421,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           if (role === AgentRole.USER && outgoing.length > 0) {
             const pendingTask = this.pendingAgentTask;
             if (pendingTask && !pendingTask.done) {
-              await this.fireUserInterrupt(outgoing[outgoing.length - 1]);
+              this.settleCutIn(await this.fireUserInterrupt(outgoing[outgoing.length - 1]));
             }
           }
         }
@@ -1790,14 +1798,28 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
   ): Promise<boolean> {
     const pending = this.pendingAgentTask;
     if (!pending || pending.done) return false;
-    const heard = await this.fireUserInterrupt(voicedMessage);
-    // Record the barge-in user turn in conversation history so the judge
-    // and downstream agents see the correction. Mirrors the recording step in
-    // maybeScheduleInterruptedAgentTurn (lines 1539-1543 pattern).
-    this.state.addMessage(voicedMessage);
-    this.broadcastMessage(voicedMessage);
-    if (heard) this.clearAdapterPendingMessages(heard);
+    this.recordCutIn(voicedMessage, await this.fireUserInterrupt(voicedMessage));
     return true;
+  }
+
+  /**
+   * Put the cut-in in the conversation, so the judge and the next turns see it.
+   */
+  private recordCutIn(message: ModelMessage, sent: SentCutIn | null): void {
+    this.state.addMessage(message);
+    this.broadcastMessage(message);
+    this.settleCutIn(sent);
+  }
+
+  /**
+   * The agent heard it already. When its answer is still to come, the copy in the
+   * agent's queue goes now. Otherwise the running turn took the answer, and the
+   * copy stays as the question of the next `agent()` step, until the user speaks.
+   */
+  private settleCutIn(sent: SentCutIn | null): void {
+    if (!sent) return;
+    if (sent.answerToCome) this.clearAdapterPendingMessages(sent.adapter);
+    else this.cutInHeardBy = sent.adapter;
   }
 
   /**
@@ -2364,14 +2386,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       this.interruptBargeInDelayMs = undefined;
       return true;
     }
-    const heard = await this.fireUserInterrupt(voicedMessage);
-
-    // Record the user interrupt message in the conversation so the judge
-    // and subsequent turns see it in context. Mirrors scriptCallAgent's
-    // message recording path.
-    this.state.addMessage(voicedMessage);
-    this.broadcastMessage(voicedMessage);
-    if (heard) this.clearAdapterPendingMessages(heard);
+    this.recordCutIn(voicedMessage, await this.fireUserInterrupt(voicedMessage));
 
     return true;
   }
@@ -2508,14 +2523,13 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * is why we no longer carry a clock-agnostic last-segment workaround AND a
    * cross-clock post-hoc pass (review BLOCKER): one cursor-based mechanism.
    *
-   * Returns the adapter when the cancelled turn ended before the sound went out.
-   * The answer is then still to come, so the next `agent()` step must not send
-   * the sound again.
+   * Returns who heard the sound, or `null` when it was not sent. The answer is
+   * still to come when the cancelled turn ended before the sound went out.
    */
   private async fireUserInterrupt(
     voicedMessage: ModelMessage,
     { cancel = true }: { cancel?: boolean } = {},
-  ): Promise<VoiceAgentAdapter | null> {
+  ): Promise<SentCutIn | null> {
     // Consume the per-barge-in wait override up front (cleared so a later
     // raw `user()` barge-in can't inherit a stale `interrupt()` budget).
     // Priority: per-barge-in field (set by interrupt() step) → override bag
@@ -2698,7 +2712,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       ...reaction,
       metadata: { source: "barge-in", outcome, native: nativeFired, cancel },
     });
-    return turnEnded && audioSent ? adapter : null;
+    return adapter && audioSent ? { adapter, answerToCome: turnEnded } : null;
   }
 
   /**
@@ -3473,6 +3487,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * ```
    */
   private broadcastMessage(message: ModelMessage, fromAgentIdx?: number): void {
+    if (this.cutInHeardBy && message.role === "user") {
+      this.clearAdapterPendingMessages(this.cutInHeardBy);
+      this.cutInHeardBy = null;
+    }
     const recipients: number[] = [];
 
     for (let idx = 0; idx < this.agents.length; idx++) {

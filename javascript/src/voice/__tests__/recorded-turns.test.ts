@@ -13,12 +13,22 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PassingJudge } from "./fixtures/passing-judge";
 import { TalkingAgent, tone } from "./fixtures/talking-agent";
-import { VoicedUser } from "./fixtures/voiced-user";
+import { CUT_IN_SECONDS, VoicedUser } from "./fixtures/voiced-user";
 import { AgentAdapter, AgentRole, type AgentInput, type ScriptStep } from "../../domain";
 import { ScenarioExecution } from "../../execution/scenario-execution";
-import { agent, audio, interrupt, judge, user } from "../../script";
+import { agent, audio, interrupt, judge, proceed, user } from "../../script";
 import { pcm16ToWav, resolveFfmpegPath } from "../index";
-import { extractAudio } from "../messages";
+import { InterruptionConfig } from "../interruption";
+import { createAudioMessage, extractAudio } from "../messages";
+
+/** Every turn has a length of its own; a cut-in takes CUT_IN_SECONDS. */
+class NumberedUser extends VoicedUser {
+  private turn = 0;
+  override async call() {
+    this.turn += 1;
+    return createAudioMessage(tone(0.3 + this.turn / 10), "user");
+  }
+}
 
 class ReadingJudge extends PassingJudge {
   sounds: string[] = [];
@@ -122,8 +132,77 @@ describe("audio()", () => {
     expect(result.timeline?.map(({ type }) => type)).toContain("user_interrupt");
   });
 
+  it.each([{ nativeCancel: true }, { nativeCancel: false }])(
+    "sends a cut-in once when the user speaks again, $nativeCancel",
+    async ({ nativeCancel }) => {
+      const voiceAgent = new TalkingAgent({ replySeconds: 1, stopsAfter: 0.1, nativeCancel });
+      const { result } = await run(voiceAgent, [
+        audio(wav(0.5)),
+        agent({ wait: false }),
+        audio(wav(0.2)),
+        audio(wav(0.7)),
+        agent(),
+      ]);
+
+      expect(seconds(voiceAgent)).toEqual([0.5, 0.2, 0.7]);
+      const callerTurns = result.audio!.segments.filter(({ speaker }) => speaker === "user");
+      expect(callerTurns).toHaveLength(3);
+    },
+  );
+
+  it("sends a generated cut-in once", async () => {
+    const voiceAgent = new TalkingAgent({ replySeconds: 1, stopsAfter: 0.1 });
+    await run(
+      voiceAgent,
+      [audio(wav(0.5)), agent({ wait: false }), user(), audio(wav(0.7)), agent()],
+      { withSimulator: true },
+    );
+
+    expect(seconds(voiceAgent)).toEqual([0.5, CUT_IN_SECONDS, 0.7]);
+  });
+
+  it.each([{ nativeCancel: true }, { nativeCancel: false }])(
+    "sends each cut-in of proceed() once, $nativeCancel",
+    async ({ nativeCancel }) => {
+      const voiceAgent = new TalkingAgent({ replySeconds: 1, stopsAfter: 0.1, nativeCancel });
+      const execution = new ScenarioExecution(
+        {
+          name: "interruptions",
+          description: "The caller cuts in on every answer",
+          agents: [voiceAgent, new PassingJudge(), new NumberedUser()],
+          voice: { stt: { transcribe: async () => "words" } },
+        },
+        [proceed(3), judge()],
+        "test-batch-id",
+      );
+      execution.interruptOverrides = {
+        rng: () => 0,
+        config: new InterruptionConfig({
+          probability: 1,
+          strategy: "random_phrase",
+          delayRange: [0, 0],
+        }),
+      };
+      await execution.execute();
+
+      const turns = seconds(voiceAgent).filter((length) => length !== CUT_IN_SECONDS);
+      expect(turns.length).toBeGreaterThan(1);
+      expect(seconds(voiceAgent)).toEqual(turns.flatMap((length) => [length, CUT_IN_SECONDS]));
+    },
+  );
+
   it("passes a prebuilt message on unchanged when no agent speaks", async () => {
-    const memo = { role: "user", content: [{ type: "file", mediaType: "audio/wav", data: "AA==" }] };
+    const memo = {
+      role: "user",
+      content: [
+        { type: "text", text: "What does it say?" },
+        {
+          type: "file",
+          mediaType: "audio/mpeg",
+          data: Buffer.alloc(1001, 255).toString("base64"),
+        },
+      ],
+    };
     let read: unknown;
     class ListeningModel extends AgentAdapter {
       override role = AgentRole.AGENT;
@@ -136,7 +215,7 @@ describe("audio()", () => {
       {
         name: "memo",
         description: "A model reads audio itself",
-        agents: [new ListeningModel(), new PassingJudge()],
+        agents: [new ListeningModel(), new PassingJudge(), new VoicedUser()],
       },
       [user(memo as ModelMessage), agent(), judge()],
       "test-batch-id",
