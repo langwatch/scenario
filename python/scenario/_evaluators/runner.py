@@ -142,6 +142,23 @@ def _from_api_response(
             inputs=inputs,
         )
     passed = response.get("passed")
+    # Only a processed response may contribute a verdict or score. Do not
+    # let an unknown status or a truthy non-boolean (such as "false") turn
+    # an invalid response from a required evaluator into a passing scenario.
+    invalid_reason = None
+    if status != "processed":
+        invalid_reason = "expected status to be processed, skipped, or error"
+    elif passed is not None and not isinstance(passed, bool):
+        invalid_reason = "expected passed to be a boolean or absent"
+    if invalid_reason is not None:
+        return EvaluationResult(
+            evaluator_id=evaluator_id,
+            name=name,
+            status="error",
+            required=required,
+            details=f"Invalid evaluator response: {invalid_reason}",
+            inputs=inputs,
+        )
     score = response.get("score")
     label = response.get("label")
     return EvaluationResult(
