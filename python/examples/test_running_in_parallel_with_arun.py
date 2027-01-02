@@ -29,14 +29,14 @@ load_dotenv()
 
 import scenario
 
-scenario.configure(default_model="openai/gpt-4.1-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 
 class VegetarianRecipeAgentAdapter(AgentAdapter):
     @scenario.cache()
     async def call(self, input: AgentInput) -> AgentReturnTypes:
         response = litellm.completion(
-            model="openai/gpt-4.1-mini",
+            model="openai/gpt-6-luna",
             messages=[
                 {
                     "role": "system",
@@ -60,9 +60,9 @@ class VegetarianRecipeAgentAdapter(AgentAdapter):
 
 @pytest.mark.asyncio_concurrent(group="vegetarian_recipe_agent_arun")
 async def test_vegetarian_recipe_agent_via_arun():
-    # No ``flaky`` marker: reruns declared on a test that
-    # pytest-asyncio-concurrent owns never happen, because the group protocol
-    # never calls the hook pytest-rerunfailures implements.
+    # A fixed two-turn script: a free-form 12-turn chat left the agent room to
+    # ask the third follow-up question criterion 5 forbids. No ``flaky`` marker:
+    # pytest-asyncio-concurrent owns this test, so reruns would never happen.
     result = await scenario.arun(
         name="dinner idea (arun)",
         description="User is looking for a dinner idea",
@@ -79,7 +79,13 @@ async def test_vegetarian_recipe_agent_via_arun():
                 ]
             ),
         ],
-        max_turns=12,
+        script=[
+            scenario.user("What could I cook for dinner tonight?"),
+            scenario.agent(),
+            scenario.user("Sounds good, please share the full recipe."),
+            scenario.agent(),
+            scenario.judge(),
+        ],
         set_id="python-examples",
     )
     assert result.success

@@ -32,7 +32,7 @@ export interface STTProvider {
 
 /**
  * A factory that builds a provider for a given litellm-style model spec
- * (e.g. `"openai/gpt-4o-transcribe"`, `"elevenlabs/scribe_v1"`). The
+ * (e.g. `"openai/gpt-transcribe"`, `"elevenlabs/scribe_v1"`). The
  * `provider` segment selects the factory; the remainder is the model id.
  */
 export type SttProviderFactory = (model: string) => STTProvider;
@@ -62,7 +62,7 @@ export function listSttProviders(): string[] {
  * {@link STTProvider}. Throws if the provider segment is unregistered.
  *
  * Examples:
- *   `resolveSttProvider("openai/gpt-4o-transcribe")`
+ *   `resolveSttProvider("openai/gpt-transcribe")`
  *   `resolveSttProvider("elevenlabs")`  // default model for the provider
  */
 export function resolveSttProvider(spec: string): STTProvider {

@@ -1,8 +1,11 @@
-import { context, type Span, SpanStatusCode } from "@opentelemetry/api";
+import { isValidTraceId, type Span, SpanStatusCode } from "@opentelemetry/api";
 import { trace } from "@opentelemetry/api";
 import { ModelMessage } from "ai";
 import { getLangWatchTracer } from "langwatch";
-import { attributes } from "langwatch/observability";
+import {
+  attributes,
+  getLangWatchTracerFromProvider,
+} from "langwatch/observability";
 import { filter, Observable, Subject } from "rxjs";
 import {
   ScenarioExecutionState,
@@ -21,6 +24,7 @@ import {
   type AgentInput,
   type JudgmentRequest,
   type ScriptStep,
+  type AgentMessage,
   type AgentReturnTypes,
   type ScenarioExecutionLike,
   type AgentAdapter,
@@ -61,6 +65,11 @@ import {
   remoteTraceFetcher,
 } from "../tracing/remote-trace-fetcher";
 import {
+  privateProvider,
+  runAbortSignal,
+  runContext as context,
+} from "../tracing/run-context";
+import {
   ATTR_SCENARIO_SDK_NAME,
   ATTR_SCENARIO_SDK_VERSION,
   SCENARIO_SDK_NAME,
@@ -82,12 +91,34 @@ import {
   stopVoiceAdapters,
   writeUserSegment,
 } from "../voice/adapter.runtime";
+import {
+  agentPlayback,
+  leadingSilence,
+  playbackNow,
+} from "../voice/agent-playback";
 import { AudioChunk } from "../voice/audio-chunk";
+import {
+  callNote,
+  checkReaction,
+  type CallCheck,
+  type CallReaction,
+} from "../voice/call-check";
+import { UnsupportedCapabilityError } from "../voice/capabilities";
 import {
   resolveVoiceConfig,
   type ResolvedVoiceConfig,
 } from "../voice/config";
+import {
+  groupMessage,
+  layOut,
+  sendUserSound,
+  voicesOf,
+  wordsOf,
+  type PersonLine,
+  type VoicedLine,
+} from "../voice/group-call";
 import { InterruptionConfig } from "../voice/interruption";
+import type { Listening } from "../voice/listen";
 import {
   createAudioMessage,
   extractAudio,
@@ -258,9 +289,40 @@ interface CheckpointCriteria {
   criteria?: CriterionResult[];
 }
 
+/** An agent that said "mm-hm" while people talked can still answer after them. */
+const ANSWER_AFTER_HUM_SECONDS = 3;
+
+const UNHEARD_WORDS =
+  "The agent did not hear the last user turn yet, and only one goes out at a time. " +
+  "Put answer(), noAnswer() or agent() between two user turns, or one users() step for both.";
+
+/** Why checks failed, in the order of the script. */
+function unmetReasons({ criteria = [] }: CheckpointCriteria): string[] {
+  return criteria
+    .filter(({ status }) => status !== "passed")
+    .map(({ criterion, reasoning }) => `${criterion}: ${reasoning}`);
+}
+
+/** The trace an agent says its reply came from, when it names a valid one. */
+function ownTraceId(message: AgentMessage): string | undefined {
+  return message.traceId && isValidTraceId(message.traceId)
+    ? message.traceId
+    : undefined;
+}
+
 export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorState {
-  /** LangWatch tracer for scenario execution */
-  private tracer = getLangWatchTracer("@langwatch/scenario");
+  /**
+   * LangWatch tracer for scenario execution, taken on first use: with
+   * @opentelemetry/api >=1.10 a tracer taken before the provider is
+   * registered can stay a no-op.
+   */
+  private _tracer?: ReturnType<typeof getLangWatchTracer>;
+  private get tracer(): ReturnType<typeof getLangWatchTracer> {
+    const provider = privateProvider();
+    return (this._tracer ??= provider
+      ? getLangWatchTracerFromProvider(provider, "@langwatch/scenario")
+      : getLangWatchTracer("@langwatch/scenario"));
+  }
 
   /** The current state of the scenario execution */
   private state: ScenarioExecutionState;
@@ -321,6 +383,14 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * re-thrown after the promise settles (rather than silently swallowed).
    */
   private pendingAgentTask: AgentTaskEntry | null = null;
+
+  /**
+   * The agent's answer to a `cancel: false` cut-in. While it is the last
+   * message, the next {@link agent} step has nothing to wait for.
+   */
+  private cutInAnswer?: ModelMessage;
+  /** The user turn that answer() or noAnswer() checked last. */
+  private checkedTurn?: ModelMessage;
 
   /**
    * Snapshot of voice adapters for the in-flight execution. Captured at
@@ -762,11 +832,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           }
           throw error;
         }
+        runAbortSignal()?.throwIfAborted();
 
         if (this.result) {
-          const cp = this.compiledCheckpoints;
-          this.result.metCriteria = [...cp.metCriteria, ...this.result.metCriteria];
-
+          this.addCheckpointsTo(this.result);
           return await this.finishRun({ scenarioRunId, result: this.result });
         }
 
@@ -807,7 +876,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
         const cp = this.compiledCheckpoints;
         const result = this.setResult({
           success: cp.unmetCriteria.length === 0,
-          reasoning: "All inline criteria checkpoints passed",
+          reasoning:
+            unmetReasons(cp).join("\n") || "All inline criteria checkpoints passed",
           metCriteria: cp.metCriteria,
           unmetCriteria: cp.unmetCriteria,
           inconclusiveCriteria: cp.inconclusiveCriteria,
@@ -1180,6 +1250,9 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       pendingMessagesCount: this.pendingMessages.get(idx)?.length ?? 0,
     });
 
+    const abortSignal = runAbortSignal();
+    abortSignal?.throwIfAborted();
+
     const startTime = Date.now();
 
     // Create agent span as child of the turn span
@@ -1226,11 +1299,13 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
             requestedRole: role,
             judgmentRequest: judgmentRequest,
             propagationHeaders: buildPropagationHeaders(),
+            abortSignal,
             scenarioState: this.state,
             scenarioConfig: this.config,
           };
 
           const agentResponse = await agent.call(agentInput);
+          abortSignal?.throwIfAborted();
           const endTime = Date.now();
           const duration = endTime - startTime;
 
@@ -1319,7 +1394,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           for (const message of outgoing) {
             this.state.addMessage({
               ...message,
-              traceId,
+              traceId: ownTraceId(message) ?? traceId,
             });
             this.broadcastMessage(message, idx);
           }
@@ -1411,43 +1486,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     // ModelMessage (already audio, or a deliberate text turn) passes straight
     // through.
     if (typeof content === "string") {
-      // (1) Realtime USER agent (e.g. OpenAI Realtime, role=USER) → speak the
-      //     scripted line on the realtime session AND drain the spoken audio
-      //     the model synthesizes for it (#705). The realtime model generates
-      //     the voice natively (no TTS, §7.2); we capture that real audio and
-      //     route it — as an AUDIO ModelMessage carrying the model's spoken
-      //     transcript — to the agent under test (e.g. hosted ElevenLabs).
-      //
-      //     Why an audio message and not the old text-only record: the agent
-      //     under test's voice adapter only "hears" a turn that carries audio
-      //     (defaultVoiceCall extracts audio from the incoming message). The
-      //     hosted EL transport additionally commits the turn from the chunk's
-      //     transcript (turnCommitMode:"text"). Recording text alone left EL
-      //     with nothing to commit, so its next agent() drained an unprompted
-      //     response and timed out (#638). Speaking + bridging the audio is the
-      //     realtime→realtime path "through the scenario API as is".
-      const realtimeUser = this.findRealtimeUserAgent();
-      if (realtimeUser) {
-        const spoken = await realtimeUser.speakUserTurn(content);
-        const audioMessage = createAudioMessage(
-          new AudioChunk({
-            data: spoken.data,
-            transcript: spoken.transcript ?? content,
-          }),
-          "user",
-        );
-        // Barge-in parity with the voice-sim branch: if an agent({wait:false})
-        // turn is in flight, THIS user turn is the interrupt.
-        if (await this.maybeFireUserInterrupt(audioMessage)) return;
-        await this.scriptCallAgent(AgentRole.USER, audioMessage);
-        return;
-      }
-      // (2) Voice-capable user simulator → TTS the scripted text so the agent
-      //     under test receives AUDIO. Route the resulting audio ModelMessage
-      //     through the normal scriptCallAgent path (add + broadcast).
-      const sim = this.findVoiceUserSim();
-      if (sim) {
-        const audioMessage = await sim.voiceifyText(content, this.config.voice);
+      const audioMessage = await this.voiceScriptedLine(content);
+      if (audioMessage) {
         // Interruption path: when an `agent({ wait: false })` turn is in flight,
         // THIS user() call IS the barge-in. `agent({wait:false}) + user("...")`
         // reads as "agent starts replying; user interrupts" — no sleep needed.
@@ -1456,8 +1496,260 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
         return;
       }
     }
-    // (3) Default: text path (or a pre-built ModelMessage / generated turn).
+    // Default: text path (or a pre-built ModelMessage / generated turn).
     await this.scriptCallAgent(AgentRole.USER, content);
+  }
+
+  /**
+   * Turn a scripted user line into sound, or return `null` when no user agent
+   * in the scenario can speak it.
+   *
+   * @internal Also used by the `interrupt()` script step.
+   */
+  async voiceScriptedLine(content: string): Promise<ModelMessage | null> {
+    // (1) Realtime USER agent (e.g. OpenAI Realtime, role=USER) → speak the
+    //     scripted line on the realtime session AND drain the spoken audio
+    //     the model synthesizes for it (#705). The realtime model generates
+    //     the voice natively (no TTS, §7.2); we capture that real audio and
+    //     route it — as an AUDIO ModelMessage carrying the model's spoken
+    //     transcript — to the agent under test (e.g. hosted ElevenLabs).
+    //
+    //     Why an audio message and not the old text-only record: the agent
+    //     under test's voice adapter only "hears" a turn that carries audio
+    //     (defaultVoiceCall extracts audio from the incoming message). The
+    //     hosted EL transport additionally commits the turn from the chunk's
+    //     transcript (turnCommitMode:"text"). Recording text alone left EL
+    //     with nothing to commit, so its next agent() drained an unprompted
+    //     response and timed out (#638). Speaking + bridging the audio is the
+    //     realtime→realtime path "through the scenario API as is".
+    const realtimeUser = this.findRealtimeUserAgent();
+    if (realtimeUser) {
+      const spoken = await realtimeUser.speakUserTurn(content);
+      const audioMessage = createAudioMessage(
+        new AudioChunk({
+          data: spoken.data,
+          transcript: spoken.transcript ?? content,
+        }),
+        "user",
+      );
+      return audioMessage;
+    }
+    // (2) Voice-capable user simulator → TTS the scripted text so the agent
+    //     under test receives AUDIO. Route the resulting audio ModelMessage
+    //     through the normal scriptCallAgent path (add + broadcast).
+    const sim = this.findVoiceUserSim();
+    if (sim) return sim.voiceifyText(content, this.config.voice);
+    return null;
+  }
+
+  /**
+   * Let people talk to the agent and to each other.
+   *
+   * @internal Used by `users()`.
+   */
+  async peopleTalk(lines: PersonLine[]): Promise<void> {
+    const [adapter] = this.voiceAdapters;
+    if (adapter && this.unheardBy(adapter).length > 0) throw new Error(UNHEARD_WORDS);
+    await this.message(await this.voicePeople(lines));
+  }
+
+  /** What people said that the agent did not get yet. */
+  private unheardBy(adapter: VoiceAgentAdapter): ModelMessage[] {
+    const queue = this.pendingMessages.get(this.agents.indexOf(adapter)) ?? [];
+    return queue.filter(({ role }) => role === "user");
+  }
+
+  /**
+   * One message for a stretch of talk between several people, each with the
+   * voice of the user simulator of that name, or with a sound of their own.
+   *
+   * @internal Used by `users()` and `interrupt({ user })`.
+   */
+  async voicePeople(lines: (PersonLine & { sound?: AudioChunk })[]): Promise<ModelMessage> {
+    const cast = lines.map((line) => ({ ...line, person: this.findPerson(line.user) }));
+    if (this.voiceAdapters.length === 0) {
+      const content = lines.map(({ user, says }) => `${user}: ${says}`).join("\n");
+      return { role: "user", content };
+    }
+    const voiced = await Promise.all(
+      cast.map(async ({ user, says, after, person, sound }): Promise<VoicedLine> => {
+        if (sound) return { user, after, audio: sound };
+        const message = await person.voiceifyText?.(says, this.config.voice);
+        const audio = message && extractAudio(message);
+        if (!audio) {
+          throw new Error(
+            `"${user}" has no voice. Give the user simulator a \`voice\`, such as "openai/marin".`,
+          );
+        }
+        return { user, after, audio: new AudioChunk({ data: audio.data, transcript: says }) };
+      }),
+    );
+    return groupMessage(layOut(voiced));
+  }
+
+  private findPerson(name: string): AgentAdapter & Partial<VoiceUserSimulator> {
+    const people = this.agents.filter(({ role }) => role === AgentRole.USER);
+    const person = people.find((agent) => resolveAgentName(agent) === name);
+    if (person) return person;
+    const names = people.map((agent) => `"${resolveAgentName(agent)}"`).join(", ");
+    throw new Error(
+      `No user simulator is named "${name}". The scenario has: ${names || "none"}. ` +
+        "Name one with userSimulatorAgent({ name }).",
+    );
+  }
+
+  /**
+   * Hear whether the agent speaks after what was said last, and check it.
+   *
+   * @internal Used by `answer()` and `noAnswer()`.
+   */
+  async checkAnswer({
+    expects,
+    seconds,
+  }: Pick<CallCheck, "expects"> & { seconds?: number }): Promise<void> {
+    const [adapter, another] = this.voiceAdapters.filter(
+      ({ role }) => role === AgentRole.AGENT,
+    );
+    if (!adapter || another) {
+      throw new Error("answer() and noAnswer() need exactly one voice agent in the scenario");
+    }
+    const [unheard, more] = this.unheardBy(adapter);
+    if (more) throw new Error(UNHEARD_WORDS);
+    if (unheard && !extractAudio(unheard)?.data.length) {
+      throw new Error(
+        "The last user turn has no sound, so a voice agent cannot hear it. " +
+          "Give the user simulator a `voice`.",
+      );
+    }
+    if (unheard && unheard !== this.pendingMessages.get(this.agents.indexOf(adapter))?.at(-1)) {
+      throw new Error(
+        "A voice agent gets only the last message, and here that is not what people said. " +
+          "Put answer() or noAnswer() right after the user turn.",
+      );
+    }
+    const lastSaid = this.state.messages.findLast(({ role }) => role === "user");
+    if (lastSaid && lastSaid === this.checkedTurn) {
+      throw new Error(
+        "Nothing was said since the last answer() or noAnswer(). Use one step for each user " +
+          "turn, with a longer time if it has to listen longer.",
+      );
+    }
+    const check = { expects, seconds: seconds ?? adapter.responseTimeout };
+    const reaction = await this.reactionOf(adapter, {
+      ...check,
+      secondsAfterHum: seconds ?? ANSWER_AFTER_HUM_SECONDS,
+    });
+    this.checkedTurn = lastSaid;
+    const criterion = checkReaction({ check, reaction, said: wordsOf(lastSaid) });
+    const isMet = criterion.status === "passed";
+    this.checkpointResults.push({
+      metCriteria: isMet ? [criterion.criterion] : [],
+      unmetCriteria: isMet ? [] : [criterion.criterion],
+      criteria: [criterion],
+    });
+    this.state.addMessage(callNote(criterion.reasoning));
+  }
+
+  private async reactionOf(
+    adapter: VoiceAgentAdapter,
+    { expects, seconds, secondsAfterHum }: CallCheck & Pick<Listening, "secondsAfterHum">,
+  ): Promise<CallReaction> {
+    const { cutInAnswer } = this;
+    this.cutInAnswer = undefined;
+    // The answer to a cut-in can be part of the turn that was cut into.
+    const playback = agentPlayback(adapter);
+    if (cutInAnswer && cutInAnswer === this.state.messages.at(-1)) {
+      return { spoke: true, spokeAfter: playback.restAfter };
+    }
+    if (expects === "silence" && !adapter.hearsWhileTalking) {
+      throw new UnsupportedCapabilityError(
+        adapter.constructor.name,
+        "hears_while_talking",
+        "noAnswer() tests whether the agent stays silent by itself, but this " +
+          "adapter asks for a reply after each turn.",
+      );
+    }
+    const { responseTimeout } = adapter;
+    playback.isKnown = playback.timedOut = false;
+    if (adapter.hearsWhileTalking) playback.listening = { seconds, secondsAfterHum };
+    else adapter.responseTimeout = seconds;
+    try {
+      await this.scriptCallAgent(AgentRole.AGENT);
+    } catch (error) {
+      if (!playback.timedOut) throw error;
+      this.clearAdapterPendingMessages(adapter);
+      return { spoke: false, leftCall: adapter.agentHungUp };
+    } finally {
+      playback.listening = undefined;
+      adapter.responseTimeout = responseTimeout;
+    }
+    if (!playback.isKnown) {
+      throw new Error(
+        `${adapter.constructor.name} replaces call(), so answer() and noAnswer() cannot tell ` +
+          "when it speaks. Let it use the call() of VoiceAgentAdapter.",
+      );
+    }
+    const { spokeAfter } = playback;
+    return { spoke: spokeAfter !== undefined, spokeAfter, leftCall: adapter.agentHungUp };
+  }
+
+  /**
+   * Start an agent turn in the background that stays open until its sound has
+   * played, so {@link talkOverAgent} can speak over it.
+   *
+   * @internal Used by `interrupt({ cancel: false })`.
+   */
+  async agentHeldOpen(): Promise<void> {
+    const adapter = this.findVoiceAgentAdapter();
+    if (!adapter) throw new Error("interrupt({ cancel: false }) needs a voice agent");
+    const running = this.pendingAgentTask;
+    if (running && !running.done) {
+      // Let it end first, so it does not write to a finished run.
+      await running.promise;
+      this.pendingAgentTask = null;
+      throw new Error(
+        "interrupt({ cancel: false }) starts the agent's turn itself, but one is " +
+          "already running. Leave out the agent({ wait: false }) step before it.",
+      );
+    }
+    const playback = agentPlayback(adapter);
+    playback.holdTurnOpen = true;
+    this.pendingAgentTask = makeTaskEntry(() =>
+      this.scriptCallAgent(AgentRole.AGENT).finally(() => {
+        playback.holdTurnOpen = false;
+      }),
+    );
+  }
+
+  /**
+   * Send the caller's sound while the agent talks, without cancelling the
+   * reply. Throws when the agent already finished, because then nothing was
+   * interrupted and the test would prove nothing.
+   *
+   * @internal Used by `interrupt({ cancel: false })`.
+   */
+  async talkOverAgent(voicedMessage: ModelMessage): Promise<void> {
+    const pending = this.pendingAgentTask;
+    if (!pending || pending.done) {
+      this.pendingAgentTask = null;
+      if (pending?.error) throw pending.error;
+      throw new Error(
+        "interrupt({ cancel: false }): the agent finished its reply before the " +
+          "cut-in. Ask for a longer answer, or lower `after` or `afterWords`.",
+      );
+    }
+    await this.fireUserInterrupt(voicedMessage, { cancel: false });
+    this.state.addMessage(voicedMessage);
+    this.broadcastMessage(voicedMessage);
+    // The agent heard it already. Left in its queue, the next agent() step
+    // would play it to the agent a second time.
+    const adapter = this.findVoiceAgentAdapter();
+    if (!adapter) return;
+    this.clearAdapterPendingMessages(adapter);
+    if (agentPlayback(adapter).hasRest) {
+      await this.scriptCallAgent(AgentRole.AGENT);
+      this.cutInAnswer = this.state.messages.at(-1);
+    }
   }
 
   /**
@@ -1637,6 +1929,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * ```
    */
   async agent(content?: string | ModelMessage): Promise<void> {
+    const { cutInAnswer } = this;
+    this.cutInAnswer = undefined;
+    const answered = cutInAnswer && cutInAnswer === this.state.messages.at(-1);
+    if (answered && content === undefined) return;
     await this.scriptCallAgent(AgentRole.AGENT, content);
   }
 
@@ -2168,6 +2464,9 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * so there is no `pending_done` outcome here (the guard lives at the single
    * call site, not duplicated).
    *
+   * With `cancel: false` the native cancel is left out, so only the caller's
+   * sound reaches the agent and the agent decides whether to stop.
+   *
    * Records `metadata.outcome`:
    *  - `no_adapter` — text-only path, nothing to barge in on;
    *  - `fired_after_speech` — the agent had started speaking (true mid-stream);
@@ -2183,7 +2482,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * is why we no longer carry a clock-agnostic last-segment workaround AND a
    * cross-clock post-hoc pass (review BLOCKER): one cursor-based mechanism.
    */
-  private async fireUserInterrupt(voicedMessage: ModelMessage): Promise<void> {
+  private async fireUserInterrupt(
+    voicedMessage: ModelMessage,
+    { cancel = true }: { cancel?: boolean } = {},
+  ): Promise<void> {
     // Consume the per-barge-in wait override up front (cleared so a later
     // raw `user()` barge-in can't inherit a stale `interrupt()` budget).
     // Priority: per-barge-in field (set by interrupt() step) → override bag
@@ -2210,6 +2512,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     let interruptTime = this.voiceAudioCursor ?? 0;
     let outcome: string;
     let nativeFired = false;
+    let reaction: { timeToSilence?: number; keptTalking?: boolean } = {};
 
     if (adapter === null) {
       outcome = "no_adapter";
@@ -2222,7 +2525,8 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       // is the step's `waitForSpeechTimeout` when threaded by `interrupt()`,
       // else the module default.
       const speaking = adapter.agentSpeakingEvent;
-      if (speaking && !speaking.isSet()) {
+      // Without a cancel the `interrupt()` step has waited already.
+      if (cancel && speaking && !speaking.isSet()) {
         await Promise.race([speaking.wait(), sleep(waitMs)]);
       }
       const agentWasSpeaking = Boolean(speaking?.isSet());
@@ -2248,7 +2552,9 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       interruptTime = this.voiceAudioCursor ?? 0;
 
       // 1. Native cancel first (Twilio clear / OpenAI Realtime response.cancel).
-      if (adapter.capabilities.interruption) {
+      const playback = agentPlayback(adapter);
+      const cutInAt = playbackNow();
+      if (cancel && adapter.capabilities.interruption) {
         try {
           // voice.adapter.interrupt — executor-owned base span (mirrors
           // startVoiceAdapters / stopVoiceAdapters). Rule: executor-invoked + no
@@ -2264,6 +2570,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
             },
           );
           nativeFired = true;
+          playback.dropUnplayed();
         } catch {
           // Best-effort: step 2 (push audio) is the load-bearing barge-in.
         }
@@ -2275,13 +2582,36 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       //    step 4 so the interrupted agent segment (laid during settle on a slow
       //    transport) lands on the cursor BEFORE the barge-in user segment.
       const chunk = extractAudio(voicedMessage);
+      const voices = voicesOf(voicedMessage);
       let audioSent = false;
       if (chunk) {
+        const sendStart = playbackNow();
+        const cutInFrom = (start: number) => ({
+          start,
+          end: cutInAt + chunk.durationSeconds,
+        });
+        playback.cutIn = cutInFrom(cutInAt);
         try {
-          await adapter.sendAudio(chunk);
+          await sendUserSound(adapter, chunk, voices);
           audioSent = true;
-        } catch {
-          // Best-effort: the adapter may have torn down mid-flight.
+        } catch (error) {
+          // Best-effort: the adapter may have torn down mid-flight. Without a
+          // cancel the sound is the whole cut-in, so a lost one is an error.
+          // The turn ends first, so it does not write to a finished run.
+          if (!cancel) {
+            playback.holdTurnOpen = false;
+            await pending.promise;
+            this.pendingAgentTask = null;
+            throw error;
+          }
+        }
+        // At speaking pace the silence at the start of the clip goes out before
+        // the caller's voice does. An adapter that sends at once skips it.
+        const sentAtSpeakingPace =
+          adapter.callerSoundPlayed !== undefined ||
+          playbackNow() - sendStart > chunk.durationSeconds / 2;
+        if (sentAtSpeakingPace) {
+          playback.cutIn = cutInFrom(cutInAt + (leadingSilence(chunk) ?? 0));
         }
         if (audioSent) {
           // The audio went out of band (hand-delivered), so drop it from this
@@ -2298,20 +2628,36 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       this.pendingAgentTask = null;
       if (pending.error) throw pending.error;
 
+      // The agent can stop before the caller has finished. The rest of the clip
+      // still has to go out before the next step or the end of the run.
+      if (!cancel) {
+        await adapter.callerSoundPlayed?.();
+        // A lost connection sounds like an agent that stopped.
+        if (!adapter.isConnected() && !adapter.agentHungUp && !playback.hasRest) {
+          throw new Error(
+            "interrupt({ cancel: false }): the connection to the agent closed " +
+              "during the cut-in",
+          );
+        }
+      }
+
+      reaction = playback.reaction(adapter.responseTailSilence) ?? {};
+
       // 4. Now record the interrupting user turn on the byte cursor — AFTER the
       //    agent segment so the manifest reads agent-(truncated)→user-barge-in
       //    (issue #466 — Gemini emitted the event but no user segment without
       //    this). Truncation marking is the post-hoc cursor pass in
       //    `markTruncatedAgentSegments`; no inline marking here.
       if (audioSent && chunk && this.voiceRecording) {
-        writeUserSegment(this, chunk);
+        writeUserSegment(this, chunk, voices);
       }
     }
 
     appendEvent(this, {
       time: interruptTime,
       type: "user_interrupt",
-      metadata: { source: "barge-in", outcome, native: nativeFired },
+      ...reaction,
+      metadata: { source: "barge-in", outcome, native: nativeFired, cancel },
     });
   }
 
@@ -2599,6 +2945,20 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     });
   }
 
+  /** A run fails on a check that was not met, whatever the verdict at its end. */
+  private addCheckpointsTo(result: ScenarioResult): void {
+    const cp = this.compiledCheckpoints;
+    result.metCriteria = [...new Set([...cp.metCriteria, ...result.metCriteria])];
+    const { criteria = [] } = result;
+    const unlisted = (cp.criteria ?? []).filter((criterion) => !criteria.includes(criterion));
+    if (unlisted.length > 0) result.criteria = [...unlisted, ...criteria];
+    const missing = cp.unmetCriteria.filter((c) => !result.unmetCriteria.includes(c));
+    if (missing.length === 0) return;
+    result.success = false;
+    result.unmetCriteria = [...missing, ...result.unmetCriteria];
+    result.reasoning = [...unmetReasons(cp), result.reasoning].filter(Boolean).join("\n");
+  }
+
   /** Compiles all accumulated checkpoint results into aggregated criteria. */
   private get compiledCheckpoints(): CheckpointCriteria {
     const metCriteria: string[] = [];
@@ -2784,13 +3144,21 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     this.eventSubject.next(event);
   }
 
+  private lastEventAt = 0;
+
+  /** Never the same twice: LangWatch keeps one message snapshot per run and millisecond. */
+  private nextEventTimestamp(): number {
+    this.lastEventAt = Math.max(Date.now(), this.lastEventAt + 1);
+    return this.lastEventAt;
+  }
+
   /**
    * Creates base event properties shared across all scenario events.
    */
   private makeBaseEvent({ scenarioRunId }: { scenarioRunId: string }) {
     return {
       type: "placeholder", // This will be replaced by the specific event type
-      timestamp: Date.now(),
+      timestamp: this.nextEventTimestamp(),
       batchRunId: this.batchRunId,
       scenarioId: this.config.id,
       scenarioRunId,

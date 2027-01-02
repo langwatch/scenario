@@ -97,7 +97,7 @@ describeFeature(
                       "You are a helpful assistant. Keep responses brief.",
                     role: AgentRole.AGENT,
                   }),
-                  scenario.userSimulatorAgent({ voice: "openai/nova" }),
+                  scenario.userSimulatorAgent({ voice: "openai/marin" }),
                   scenario.judgeAgent({
                     criteria: [
                       "The agent responded helpfully across both turns",

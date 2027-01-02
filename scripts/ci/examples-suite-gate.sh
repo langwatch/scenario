@@ -23,6 +23,9 @@
 #   * the suite passed                          -> pass
 #   * ANY failure that is not a budget refusal  -> FAIL, this is a real defect
 #   * every failure is a budget refusal, and
+#     this is a release PR or not a PR (main)   -> FAIL, the released code has
+#                                                  to have passed the suite
+#   * every failure is a budget refusal, and
 #     the PR changes the examples               -> FAIL, the change is
 #                                                  unverified and saying
 #                                                  otherwise would be a lie
@@ -31,7 +34,7 @@
 #                                                  was never evidence about
 #                                                  this PR
 #
-# The third case is the one that keeps this honest. Budget exhaustion lasts
+# The examples case is the one that keeps this honest. Budget exhaustion lasts
 # until the daily window resets, so without it an examples change could merge
 # on a day-long green that ran nothing.
 #
@@ -50,6 +53,7 @@
 #
 # Required environment:
 #   EXAMPLES_TOUCHED   "true" when this PR changes files the suite covers
+#   EXAMPLES_MUST_RUN  "true" for a release PR and for every run outside a PR
 #   EXAMPLES_REPORT    path to the JUnit XML the suite writes
 # Optional:
 #   GITHUB_STEP_SUMMARY  written to when set, so the reason survives the log
@@ -57,7 +61,7 @@
 # Usage: examples-suite-gate.sh <command> [args...]
 set -uo pipefail
 
-: "${EXAMPLES_TOUCHED:?}" "${EXAMPLES_REPORT:?}"
+: "${EXAMPLES_TOUCHED:?}" "${EXAMPLES_MUST_RUN:?}" "${EXAMPLES_REPORT:?}"
 
 # Anything that is not exactly true or false is a wiring bug, and the lenient
 # branch is the one it would land on. `examples` reaches here from a path
@@ -71,6 +75,13 @@ case "$EXAMPLES_TOUCHED" in
   true | false) ;;
   *)
     echo "::error::EXAMPLES_TOUCHED must be exactly 'true' or 'false', got '${EXAMPLES_TOUCHED}'. Refusing to guess which way a mis-wired value should be read."
+    exit 2
+    ;;
+esac
+case "$EXAMPLES_MUST_RUN" in
+  true | false) ;;
+  *)
+    echo "::error::EXAMPLES_MUST_RUN must be exactly 'true' or 'false', got '${EXAMPLES_MUST_RUN}'."
     exit 2
     ;;
 esac
@@ -120,6 +131,24 @@ case "$verdict" in
 esac
 
 note="The examples suite could not run: the shared gateway virtual key is over its daily budget (HTTP 402 budget_exceeded). This is an infrastructure limit on a key shared by every pull request, not a result about any one of them."
+
+if [[ "$EXAMPLES_MUST_RUN" == "true" ]]; then
+  echo "::error::${note} A release pull request and main need a complete examples run, so the check stays red. Re-run once the daily window resets."
+  {
+    echo "### Examples suite: did NOT run, and this run needs it"
+    echo ""
+    echo "${note}"
+    echo ""
+    echo "A release pull request and main need a complete examples run, so the check stays red. Re-run after the daily budget window resets."
+  } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  printf '%s\n' "### Examples suite: did NOT run, and a release needs it
+
+${note}
+
+**The check is red because the suite could not run.** This is a release pull request, so its code has to pass the examples before it ships. Re-run once the daily budget window resets." |
+    bash "$REPORTER" post || true
+  exit "$status"
+fi
 
 if [[ "$EXAMPLES_TOUCHED" == "true" ]]; then
   echo "::error::${note} This pull request changes files the suite covers, so the change is unverified and the check stays red. Re-run once the daily window resets."

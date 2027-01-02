@@ -10,7 +10,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadFeature, describeFeature } from "@amiceli/vitest-cucumber";
-import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
+import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import { expect, vi } from "vitest";
 
 import { AgentInput, AgentRole } from "../../../domain";
@@ -33,7 +33,7 @@ const FEATURE_PATH = resolve(
 
 vi.mock("../../../config", () => ({
   getProjectConfig: vi.fn().mockResolvedValue({
-    defaultModel: { model: "openai/gpt-5-mini", temperature: 0 },
+    defaultModel: { model: "openai/gpt-6-luna", temperature: 0 },
   }),
 }));
 

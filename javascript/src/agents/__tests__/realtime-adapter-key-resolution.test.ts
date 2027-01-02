@@ -140,11 +140,11 @@ describe("RealtimeAgentAdapter.connect credential resolution", () => {
       vi.stubGlobal("fetch", fetchSpy);
 
       await makeAdapter([], {}, "gpt-realtime").connect({
-        model: "gpt-realtime-mini",
+        model: "gpt-realtime-2.1-mini",
       } as Parameters<RealtimeAgentAdapter["connect"]>[0]);
 
       const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
-      expect(body.session.model).toBe("gpt-realtime-mini");
+      expect(body.session.model).toBe("gpt-realtime-2.1-mini");
     });
   });
 

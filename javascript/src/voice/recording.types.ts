@@ -86,6 +86,19 @@ interface VoiceEventAgentStart extends VoiceEventBase {
  */
 interface VoiceEventUserInterrupt extends VoiceEventBase {
   type: "user_interrupt";
+  /**
+   * Seconds from the first sound of the cut-in until the agent falls silent.
+   * If the agent talks on, this runs to its longest pause, or to the end of its
+   * reply when it has no pause of 0.4 seconds or more. Undefined when the agent
+   * was not talking at the cut-in.
+   */
+  timeToSilence?: number;
+  /**
+   * True when the agent was still talking one second after the cut-in ended.
+   * An answer that starts at once counts too. Undefined when the agent was not
+   * talking at the cut-in.
+   */
+  keptTalking?: boolean;
 }
 
 /**
@@ -107,6 +120,11 @@ export type VoiceEvent =
 export interface LatencyMetrics {
   measurements: number[];
   timeToFirstByte?: number;
+  /**
+   * The shortest `timeToSilence` of the cut-ins that stopped the agent.
+   * Undefined when none did. Cut-ins with `keptTalking` are left out, and an
+   * agent that stops and answers at once counts as one that kept talking.
+   */
   interruptResponseTime?: number;
   /** Mean of `measurements`; undefined when no measurements recorded. */
   avgResponseTime?: number;
