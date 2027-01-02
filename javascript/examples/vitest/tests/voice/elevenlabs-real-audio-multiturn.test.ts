@@ -3,7 +3,7 @@
  *
  * A representative hosted-EL customer-support voice flow — a generic multi-turn
  * shape, not any specific user's conversation. Mirrors the stack
- * (`scenario.elevenLabsAgent()` + `UserSimulatorAgent({voice:'openai/nova'})`,
+ * (`scenario.elevenLabsAgent()` + `UserSimulatorAgent({voice:'openai/marin'})`,
  * multi-turn via `proceed()`) and three script shapes that exercise voice.
  * Content is generic support chatter on purpose: the bug is transport-level
  * (whether real PCM reaches EL's STT on turns 2+), not prompt-dependent.
@@ -17,7 +17,7 @@
  * returned a non-empty STT `user_transcript` — i.e. audio actually reached the
  * agent.
  *
- * Env-gated on ELEVENLABS_API_KEY + ELEVENLABS_AGENT_ID + OPENAI_API_KEY; self-
+ * Env-gated on ELEVENLABS_CONVAI_API_KEY + ELEVENLABS_AGENT_ID + OPENAI_API_KEY; self-
  * skips otherwise. Runs live via the `javascript-voice-integration.yml`
  * workflow_dispatch (AC5: 3 consecutive clean runs).
  */
@@ -26,17 +26,16 @@ import { describe, it, expect } from "vitest";
 
 import { AGENTS_HEARD_EACH_OTHER } from "./helpers/judge-criteria";
 
-const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY;
+const ELEVENLABS_CONVAI_KEY = voice.resolveElevenLabsConvAIApiKey();
 const ELEVENLABS_AGENT_ID = process.env.ELEVENLABS_AGENT_ID;
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 
-const hasHostedKey = Boolean(ELEVENLABS_API_KEY && ELEVENLABS_AGENT_ID && OPENAI_API_KEY);
+const hasHostedKey = Boolean(ELEVENLABS_CONVAI_KEY && ELEVENLABS_AGENT_ID && OPENAI_API_KEY);
 
 /** Build a fresh hosted-EL adapter (real-audio streaming is the only behavior). */
 function realAudioAgent(): voice.ElevenLabsAgentAdapter {
   return scenario.elevenLabsAgent({
     agentId: ELEVENLABS_AGENT_ID!,
-    apiKey: ELEVENLABS_API_KEY!,
     // The fix: stream REAL PCM for every user turn so EL's STT/VAD/
     // turn-detector run on turns 2+, instead of text-committing them.
   });
@@ -85,13 +84,13 @@ function assertRealVoiceMultiTurn(
 
 describe("hosted-EL real voice-in multi-turn (live)", () => {
   if (!hasHostedKey) {
-    it.skip("requires ELEVENLABS_API_KEY + ELEVENLABS_AGENT_ID + OPENAI_API_KEY", () => {});
+    it.skip("requires ELEVENLABS_CONVAI_API_KEY + ELEVENLABS_AGENT_ID + OPENAI_API_KEY", () => {});
     return;
   }
 
   // Pattern 1 — proves AUTONOMOUS voice-to-voice: after two scripted voiced turns,
   // an unscripted scenario.user() makes the simulator invent its own line and voice
-  // it (because the sim was built with { voice: "openai/nova" }), and the following
+  // it (because the sim was built with { voice: "openai/marin" }), and the following
   // scenario.agent() flushes that simulator-generated audio to EL, producing a 3rd
   // real-audio commit and a fresh STT user_transcript. Content is generic support
   // chatter on purpose — the proof is transport-level, not prompt-dependent.
@@ -106,7 +105,7 @@ describe("hosted-EL real voice-in multi-turn (live)", () => {
           "a follow-up, then the simulation proceeds autonomously.",
         agents: [
           agent,
-          scenario.userSimulatorAgent({ voice: "openai/nova" }),
+          scenario.userSimulatorAgent({ voice: "openai/marin" }),
           scenario.judgeAgent({ criteria: SUPPORT_CRITERIA }),
         ],
         script: [
@@ -139,7 +138,7 @@ describe("hosted-EL real voice-in multi-turn (live)", () => {
           "question, a hours follow-up, and a weekend-support question, judged.",
         agents: [
           agent,
-          scenario.userSimulatorAgent({ voice: "openai/nova" }),
+          scenario.userSimulatorAgent({ voice: "openai/marin" }),
           scenario.judgeAgent({ criteria: SUPPORT_CRITERIA }),
         ],
         // All three user turns are ANSWERABLE questions — no "transfer me to a
@@ -175,7 +174,7 @@ describe("hosted-EL real voice-in multi-turn (live)", () => {
           "caller asks two questions across turns, then the run is judged.",
         agents: [
           agent,
-          scenario.userSimulatorAgent({ voice: "openai/nova" }),
+          scenario.userSimulatorAgent({ voice: "openai/marin" }),
           scenario.judgeAgent({ criteria: SUPPORT_CRITERIA }),
         ],
         script: [

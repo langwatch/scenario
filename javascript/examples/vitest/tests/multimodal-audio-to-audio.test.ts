@@ -7,13 +7,14 @@ import {
   getFixturePath,
   wrapJudgeForAudioTranscription,
 } from "./helpers";
+import { AUDIO_JUDGE_CRITERIA } from "./helpers/audio-judge-criteria";
 import { OpenAiVoiceAgent } from "./helpers/openai-voice-agent";
 
-// Skipped in CI: live end-to-end test — calls OpenAI's `gpt-audio-mini` audio
+// Skipped in CI: live end-to-end test — calls OpenAI's `gpt-audio-1.5` audio
 // model and the real LangWatch backend (cost, API keys, non-deterministic
 // audio), so it runs live/locally rather than in CI. The skip historically
 // also guarded the now-deleted `gpt-4o-audio-preview` (404 model_not_found
-// since 2026-05-19); #607 swapped that dead model for `gpt-audio-mini`, so the
+// since 2026-05-19); #607 swapped that dead model for a supported model, so the
 // model is no longer the blocker — the skip is CI-cost/live-only now.
 const skipInCi = process.env.CI === "true";
 
@@ -66,7 +67,7 @@ describe.skipIf(skipInCi)("Multimodal Audio to Audio Tests", () => {
     } satisfies UserModelMessage;
 
     const audioJudge = wrapJudgeForAudioTranscription(
-      scenario.judgeAgent({ model: openai("gpt-5-mini") }),
+      scenario.judgeAgent({ model: openai("gpt-6-luna") }),
     );
 
     const result = await scenario.run({
@@ -79,11 +80,7 @@ describe.skipIf(skipInCi)("Multimodal Audio to Audio Tests", () => {
         scenario.message(audioMessage),
         scenario.agent(),
         scenario.judge({
-          criteria: [
-            "The agent's response demonstrates it processed the audio content (e.g. it addresses what was in the audio, attempts to answer the audio question, or acknowledges what it heard)",
-            "The agent provides a coherent, on-topic response — not an error message, refusal, or unrelated reply",
-            "The agent's response indicates it received input in a non-text format, or that the question came via audio rather than text (exact phrasing does not matter)",
-          ],
+          criteria: [...AUDIO_JUDGE_CRITERIA],
         }),
       ],
     });

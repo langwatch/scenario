@@ -20,12 +20,7 @@ import { Buffer } from "node:buffer";
 
 import { context, trace, SpanStatusCode } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
-import {
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-  type ReadableSpan,
-} from "@opentelemetry/sdk-trace-base";
-import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { InMemorySpanExporter, SimpleSpanProcessor, type ReadableSpan, TracerProvider } from "@opentelemetry/sdk-trace";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 
 // Register a context manager ONCE so context.with propagates across awaits (the
@@ -144,12 +139,12 @@ function makeAdapter(socketRef: { ws?: FakeWebSocket }): PipecatAgentAdapter {
 
 describe("Pipecat voice.* span instrumentation (#774)", () => {
   let exporter: InMemorySpanExporter;
-  let provider: NodeTracerProvider;
+  let provider: TracerProvider;
 
   beforeEach(() => {
     exporter = new InMemorySpanExporter();
-    provider = new NodeTracerProvider({
-      spanProcessors: [new SimpleSpanProcessor(exporter)],
+    provider = new TracerProvider({
+      spanProcessors: [new SimpleSpanProcessor({ exporter })],
     });
     trace.setGlobalTracerProvider(provider);
   });
@@ -211,7 +206,7 @@ describe("Pipecat voice.* span instrumentation (#774)", () => {
     );
     expect(bg.length).toBeGreaterThanOrEqual(1);
     // Core AC: parented directly under the turn, not a detached/root span.
-    expect(bg[0].parentSpanId).toBe(turn.spanContext().spanId);
+    expect(bg[0].parentSpanContext?.spanId).toBe(turn.spanContext().spanId);
     expect(bg[0].attributes["voice.audio.bytes"]).toBeGreaterThan(0);
   });
 

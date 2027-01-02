@@ -18,11 +18,11 @@ import { encodeAudioToBase64 } from "./audio-encoding";
 import { getFixturePath } from "./fixture-utils";
 import { OpenAiVoiceAgent } from "./openai-voice-agent";
 
-// Skipped in CI: live end-to-end test — calls OpenAI's `gpt-audio-mini` audio
+// Skipped in CI: live end-to-end test — calls OpenAI's `gpt-audio-1.5` audio
 // model and the real LangWatch backend (cost, API keys, non-deterministic
 // audio), so it runs live/locally rather than in CI. The skip historically
 // also guarded the now-deleted `gpt-4o-audio-preview` (404 model_not_found
-// since 2026-05-19); #607 swapped that dead model for `gpt-audio-mini`, so the
+// since 2026-05-19); #607 swapped that dead model for a supported model, so the
 // model is no longer the blocker — the skip is CI-cost/live-only now.
 const skipInCi = process.env.CI === "true";
 
@@ -95,7 +95,7 @@ describe.skipIf(skipInCi)("OpenAiVoiceAgent", () => {
 
     // Verify response contains audio data
     const hasAudio = content.some(
-      (part: FilePart) => part.type === "file" && part.mediaType === "audio/wav"
+      (part) => part.type === "file" && part.mediaType === "audio/wav"
     );
     expect(hasAudio).toBe(true);
 
@@ -106,7 +106,7 @@ describe.skipIf(skipInCi)("OpenAiVoiceAgent", () => {
     }
 
     const audioPart = content.find(
-      (part: FilePart) => part.type === "file" && part.mediaType === "audio/wav"
+      (part) => part.type === "file" && part.mediaType === "audio/wav"
     ) as FilePart;
 
     if (audioPart) {
@@ -197,10 +197,10 @@ describe.skipIf(skipInCi)("OpenAiVoiceAgent", () => {
 
     // Verify both responses contain audio data
     const firstHasAudio = firstResponseContent.some(
-      (part: FilePart) => part.type === "file" && part.mediaType === "audio/wav"
+      (part) => part.type === "file" && part.mediaType === "audio/wav"
     );
     const secondHasAudio = secondResponseContent.some(
-      (part: FilePart) => part.type === "file" && part.mediaType === "audio/wav"
+      (part) => part.type === "file" && part.mediaType === "audio/wav"
     );
 
     expect(firstHasAudio).toBe(true);
@@ -222,7 +222,7 @@ describe.skipIf(skipInCi)("OpenAiVoiceAgent", () => {
       filename: string
     ) => {
       const audioPart = responseContent.find(
-        (part: FilePart) =>
+        (part) =>
           part.type === "file" && part.mediaType === "audio/wav"
       ) as FilePart;
 

@@ -1,11 +1,11 @@
-import { LanguageModel } from "ai";
 import { z } from "zod/v4";
+import type { ScenarioModel } from "../../../agents/ai-sdk-7-model";
 /**
  * Schema for a language model.
  */
 export const modelSchema = z.object({
   model: z
-    .custom<LanguageModel>((val) => Boolean(val), {
+    .custom<ScenarioModel>((val) => Boolean(val), {
       message:
         "A model is required. Configure it in scenario.config.js defaultModel or pass directly to the agent.",
     })

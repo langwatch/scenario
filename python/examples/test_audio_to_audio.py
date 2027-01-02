@@ -16,17 +16,22 @@ import pytest
 import scenario
 from scenario.types import AgentRole
 from openai.types.chat import ChatCompletionMessageParam
-from helpers import encode_audio_to_base64, wrap_judge_for_audio, OpenAiVoiceAgent
+from helpers import (
+    AUDIO_JUDGE_CRITERIA,
+    encode_audio_to_base64,
+    wrap_judge_for_audio,
+    OpenAiVoiceAgent,
+)
 
-# Skipped in CI: live end-to-end test — calls OpenAI's `gpt-audio-mini` audio
+# Skipped in CI: live end-to-end test — calls OpenAI's `gpt-audio-1.5` audio
 # model and the real LangWatch backend (cost, API keys, non-deterministic
 # audio), so it runs live/locally rather than in CI. (The skip historically
 # also guarded the now-deleted `gpt-4o-audio-preview`; that model was swapped
-# for `gpt-audio-mini`, so the model is no longer the blocker — the skip is
+# for a supported model, so the model is no longer the blocker — the skip is
 # CI-cost/live-only now.)
 pytestmark = pytest.mark.skipif(
     os.environ.get("CI") == "true",
-    reason="Live E2E test (real OpenAI gpt-audio-mini + LangWatch backend, cost, non-deterministic audio) — runs live/locally, not in CI.",
+    reason="Live E2E test (real OpenAI gpt-audio-1.5 + LangWatch backend, cost, non-deterministic audio) — runs live/locally, not in CI.",
 )
 
 
@@ -117,11 +122,8 @@ async def test_audio_to_audio():
     # Wrap with audio handler to transcribe audio before judging
     audio_judge = wrap_judge_for_audio(
         scenario.JudgeAgent(
-            model="openai/gpt-4o",
-            criteria=[
-                "The agent identifies or guesses the voice is male",
-                "The agent acknowledges the input was audio (not text)",
-            ],
+            model="openai/gpt-5.6-luna",
+            criteria=list(AUDIO_JUDGE_CRITERIA),
         )
     )
 
@@ -131,7 +133,7 @@ async def test_audio_to_audio():
         description="User sends audio file, agent analyzes and responds with audio",
         agents=[
             my_agent,
-            scenario.UserSimulatorAgent(model="openai/gpt-4o"),
+            scenario.UserSimulatorAgent(model="openai/gpt-5.6-luna"),
             audio_judge,
         ],
         script=[

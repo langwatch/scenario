@@ -161,7 +161,7 @@ describe("defaultVoiceCall publishes the agent speaking event", () => {
  */
 class AudioUserSim extends UserSimulatorAgentAdapter {
   role = AgentRole.USER;
-  readonly voice = "openai/nova";
+  readonly voice = "openai/marin";
   private turn = 0;
   async call(_input: AgentInput): Promise<AgentReturnTypes> {
     this.turn += 1;

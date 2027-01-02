@@ -37,7 +37,7 @@ const chatAgent: AgentAdapter = {
   call: async (input) => {
     // This generateText call will be intercepted by our mock
     const response = await generateText({
-      model: openai("gpt-5-mini"),
+      model: openai("gpt-6-luna"),
       messages: input.messages,
       experimental_telemetry: { isEnabled: true },
     });
@@ -51,7 +51,7 @@ describe("LLM Provider Mocking", () => {
     // No actual LLM call will be made
     mockGenerateText.mockResolvedValue({
       text: "I can help you with that request.",
-    } as GenerateTextResult<ToolSet, unknown>);
+    } as GenerateTextResult<ToolSet, never>);
 
     const result = await scenario.run({
       name: "llm mock test",

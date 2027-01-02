@@ -27,6 +27,8 @@ You can control Scenario's behavior with environment variables. Set these in you
 | `LOG_LEVEL`                               | enum   | `info`                     | Log level: `error`, `warn`, `info`, `debug`.                         | ✅         | ❌     |
 | `SCENARIO_BATCH_RUN_ID`                   | string | `batch_<random_id>`        | Unique ID for a batch of scenario runs (useful for CI).              | ✅         | ❌     |
 | `SCENARIO_HEADLESS`                       | bool   | `false`                    | Disables opening the browser window when scenario starts.            | ✅         | ✅     |
+| `SCENARIO_BROWSER`                        | enum   | `auto`                     | Controls if a browser should open when a scenario runs: `auto` reuses an already-open simulations tab and opens one only if none is open, `never` never opens one, `always` opens a new tab every run. | ✅         | ✅     |
+| `SCENARIO_BROWSER_REOPEN_SECONDS`         | int    | `300`                      | Seconds before a scenario set may open a second tab, used as a fallback whenever the SDK can't confirm whether a tab is already open. | ✅         | ✅     |
 
 ---
 
@@ -47,13 +49,20 @@ import { openai } from "@ai-sdk/openai";
 export default defineConfig({
   // Set a default model provider for all agents
   defaultModel: {
-    model: openai("gpt-4.1-mini"),
+    model: openai("gpt-6-luna"),
     temperature: 0.1, // Optional, defaults to 0.0
     maxTokens: 1000, // Optional
   },
   headless: false,
+  // Judge on remote traces (see /advanced/remote-traces)
+  fetchRemoteTraces: false, // Optional, defaults to false
+  traceWaitTimeoutMs: 30_000, // Optional, defaults to 30000
+  traceWaitExtensionMs: 30_000, // Optional, defaults to traceWaitTimeoutMs
+  traceQuietPeriodMs: 7_000, // Optional, defaults to 7000
 });
 ```
+
+The four remote trace keys are project-wide defaults for judging on the agent's own traces; each one can be overridden per run. The [remote trace fetching guide](/advanced/remote-traces) covers what they do, including what the judge waits for and what the quiet period costs.
 
 **Note:** Scenario automatically loads the config file from your project root, if present.
 
@@ -73,7 +82,7 @@ import scenario
 
 # Set global defaults for all scenarios
 scenario.configure(
-    default_model="openai/gpt-4.1-mini",
+    default_model="openai/gpt-6-luna",
     max_turns=15,
     verbose=True,
     debug=False,
@@ -94,9 +103,13 @@ result = await scenario.run(
 | --------------- | ------------------ | ------- | ------------------------------------------------------------- |
 | `default_model` | str or ModelConfig | None    | Default LLM model for user simulator and judge agents         |
 | `max_turns`     | int                | 10      | Maximum number of conversation turns before timeout           |
+| `min_turns`     | int                | None    | Non-negative minimum turns guaranteed before the judge may volunteer a verdict; zero is valid ([details](/basics/judge-agent#guaranteeing-a-minimum-number-of-turns)) |
 | `verbose`       | bool or int        | True    | Show detailed output during execution                         |
 | `cache_key`     | str                | None    | Key for caching scenario results (for deterministic behavior) |
 | `debug`         | bool               | False   | Enable debug mode for step-by-step execution                  |
+| `fetch_remote_traces` | bool         | False   | Judge fetches the agent's remote traces from LangWatch before the verdict ([details](/advanced/remote-traces)) |
+| `trace_wait_timeout`  | float        | 30.0    | Maximum seconds the judge waits at verdict time for remote traces to complete |
+| `trace_wait_extension` | float       | `trace_wait_timeout` | Seconds of the judge's one extra wait when it calls `wait_for_traces` on incomplete traces |
 
 ### Advanced: Using ModelConfig
 
@@ -108,7 +121,7 @@ import scenario
 
 scenario.configure(
     default_model=ModelConfig(
-        model="openai/gpt-4o",
+        model="openai/gpt-6-luna",
         temperature=0.0,
         timeout=60,
         headers={"X-Custom-Header": "value"},
@@ -126,6 +139,36 @@ scenario.JudgeAgent(
 ```
 
 See the [ScenarioConfig class reference](https://github.com/langwatch/scenario/blob/main/python/scenario/config.py) for more details.
+
+---
+
+## Judging with LangWatch Judge (preview)
+
+We recommend LangWatch Judge (preview) for the judge: it is built to grade agent conversations, and it needs no provider key, only the `LANGWATCH_API_KEY` you already set for reporting. The key needs the `scenarios:create` permission; for a key that is not bound to one project, also set `LANGWATCH_PROJECT_ID`. Give it to the judge only: LangWatch models answer in a JSON schema or with the judge's verdict, never with a message, so the user simulator and the red-team attacker keep your own model.
+
+:::code-group
+
+```python [python]
+scenario.configure(default_model="openai/gpt-6-luna")  # the user simulator's model
+
+scenario.JudgeAgent(
+    model="langwatch/judge-preview",
+    criteria=["Agent looks up the order before promising anything"],
+)
+```
+
+```typescript [typescript]
+import scenario, { langwatchModel } from "@langwatch/scenario";
+
+scenario.judgeAgent({
+  model: langwatchModel(), // or the id "langwatch/judge-preview"
+  criteria: ["Agent looks up the order before promising anything"],
+});
+```
+
+:::
+
+LangWatch Judge (preview) runs on LangWatch Cloud for organisations where it is released, and every judge call is billed to your LangWatch organisation. Where it is not available, the first judge call fails with a message saying so. A judge given `langwatch/judge-preview` without `LANGWATCH_API_KEY`, or a user simulator or red-team agent given a `langwatch/` model, fails when it is created. In TypeScript, a `langwatch/` model set as the default in `scenario.config` is checked on the agent's first turn instead, still before any model is called. A default model's address, key, headers, temperature and token limit are never sent to LangWatch, and a Python `JudgeAgent` given its own `api_key` or `api_base` with a `langwatch/` model fails when it is created: the key and address always come from `LANGWATCH_API_KEY` and `LANGWATCH_ENDPOINT`.
 
 ---
 

@@ -54,9 +54,6 @@ class StatefulAgentAdapter(scenario.AgentAdapter):
                 return result["response"]
 
 
-# OpenAI client for LLM
-client = AsyncOpenAI()
-
 # Server-side conversation storage (in production, use a database)
 conversations: Dict[str, List[Any]] = {}
 
@@ -81,9 +78,12 @@ async def stateful_handler(request: web.Request) -> web.Response:
     # Add user message to history
     history.append({"role": "user", "content": message})
 
+    # Instantiate client lazily so import-time collection doesn't require credentials
+    client = AsyncOpenAI()
+
     # Generate response with FULL history
     response = await client.chat.completions.create(
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
         messages=[
             {
                 "role": "system",
@@ -91,7 +91,6 @@ async def stateful_handler(request: web.Request) -> web.Response:
             },
             *history,  # Include full conversation history
         ],
-        temperature=0.7,
     )
 
     assistant_message = response.choices[0].message.content
@@ -159,10 +158,10 @@ async def test_stateful_conversation(test_server):
         name="Stateful weather conversation",
         description="Agent remembers previous turns using thread ID",
         agents=[
-            scenario.UserSimulatorAgent(model="openai/gpt-4o-mini"),
+            scenario.UserSimulatorAgent(model="openai/gpt-6-luna"),
             StatefulAgentAdapter(),
             scenario.JudgeAgent(
-                model="openai/gpt-4o-mini",
+                model="openai/gpt-6-luna",
                 criteria=[
                     "Agent should remember context from message to message",
                     "Agent should provide relevant follow-up information",

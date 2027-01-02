@@ -17,17 +17,15 @@
  * `script/__tests__/interrupt-after-and-user-overrides.test.ts`.
  */
 
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { loadFeature, describeFeature } from "@amiceli/vitest-cucumber";
 import { expect, vi } from "vitest";
 
-import { AudioChunk } from "../../voice/audio-chunk";
 import { makeChunk } from "./fixtures/make-chunk";
+import { VOICE_AGENTS_FEATURE } from "../../__tests__/features";
+import type { AgentInput } from "../../domain";
+import { AudioChunk } from "../../voice/audio-chunk";
 import { extractAudio, messageHasAudio } from "../../voice/messages";
 import { userSimulatorAgent, type UserSimulatorAgentConfig } from "../user-simulator-agent";
-import type { AgentInput } from "../../domain";
 
 // Mock getProjectConfig to avoid filesystem dependency in unit tests.
 vi.mock("../../config", () => ({
@@ -36,21 +34,9 @@ vi.mock("../../config", () => ({
   }),
 }));
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const FEATURE_PATH = resolve(
-  HERE,
-  "..",
-  "..",
-  "..",
-  "..",
-  "specs",
-  "voice-agents.feature"
-);
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
 
 /**
  * Build a minimal {@link AgentInput} stub sufficient for user simulator tests.
@@ -110,7 +96,7 @@ function stubSynth(
     fn ?? defaultFn;
 }
 
-const feature = await loadFeature(FEATURE_PATH);
+const feature = await loadFeature(VOICE_AGENTS_FEATURE);
 
 describeFeature(
   feature,
@@ -158,8 +144,8 @@ describeFeature(
         let sim: ReturnType<typeof userSimulatorAgent>;
         let result: unknown;
 
-        Given('UserSimulatorAgent(voice="openai/nova")', () => {
-          sim = userSimulatorAgent({ voice: "openai/nova" } as UserSimulatorAgentConfig);
+        Given('UserSimulatorAgent(voice="openai/marin")', () => {
+          sim = userSimulatorAgent({ voice: "openai/marin" } as UserSimulatorAgentConfig);
           stubLlm(sim, "I need help with my account");
           stubSynth(sim);
         });
@@ -203,7 +189,7 @@ describeFeature(
             const lowVolume = (_bytes: Uint8Array): Uint8Array =>
               new Uint8Array(4); // silenced — all zeros
 
-            sim = userSimulatorAgent({ voice: "openai/nova" } as UserSimulatorAgentConfig);
+            sim = userSimulatorAgent({ voice: "openai/marin" } as UserSimulatorAgentConfig);
             stubLlm(sim, "Hello?");
             // Stub synth returns recognizable non-zero bytes so we can detect if
             // low_volume ran: if bytes are all zero, the effect applied.
@@ -276,7 +262,7 @@ describeFeature(
             };
 
             const config: UserSimulatorAgentConfig = {
-              voice: "openai/nova",
+              voice: "openai/marin",
               persona: "An elderly confused customer who speaks slowly",
               audioEffects: [cafeNoise, phoneQuality],
             };

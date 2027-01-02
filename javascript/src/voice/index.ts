@@ -26,6 +26,8 @@ export {
 // ./adapter stays internal (the adapter's `agentSpeakingEvent?` field type).
 export { VoiceAgentAdapter } from "./adapter";
 
+export type { PersonVoice } from "./group-call";
+
 // Per-run voice config (Gap #7) — replaces the removed STT global + configure({stt}).
 export {
   resolveVoiceConfig,
@@ -49,10 +51,28 @@ export {
 } from "./adapters/gemini-live";
 
 export {
+  TunnelNotReadyError,
   TwilioAgentAdapter,
+  type TunnelReadiness,
   type TwilioAdapterMode,
   type TwilioAgentAdapterOptions,
 } from "./adapters/twilio";
+
+export type { ExternalUpgradeRequest } from "./adapters/twilio-server";
+
+// Inbound speech gate for the Twilio transport — exported so a caller can
+// reuse the measured defaults (or the gate itself) when tuning
+// `twilioAgent({ speechGate })` for a different line.
+export {
+  DEFAULT_SPEECH_GATE_HANGOVER_MS,
+  DEFAULT_SPEECH_GATE_PREROLL_MS,
+  DEFAULT_SPEECH_GATE_RMS_THRESHOLD,
+  TwilioSpeechGate,
+  pcm16Rms,
+  type TwilioSpeechGateOptions,
+} from "./adapters/twilio-speech-gate";
+
+export { DEFAULT_STREAM_CONNECT_TIMEOUT_MS } from "./adapters/twilio-shared";
 
 export {
   openTwilioTunnel,
@@ -70,12 +90,16 @@ export type {
   VoiceRecording,
 } from "./recording.types";
 
+// The canonical location is the domain layer: these describe the shape of an
+// agent the executor calls into, not a capability the voice channel imposes.
+// Re-exported here rather than imported from `./agent-shapes`, which was a
+// deprecated shim pointing at the same place (#579).
 export {
   isRealtimeUserAgent,
   isVoiceUserSim,
   type RealtimeUserAgent,
   type VoiceUserSimulator,
-} from "./agent-shapes";
+} from "../domain/agents/agent-shapes";
 
 export {
   VoiceRecordingRuntime,
@@ -155,6 +179,18 @@ export {
   transcribeSegments,
   type TranscribeSegmentsOptions,
 } from "./transcribe";
+
+// Where an ElevenLabs request goes, and which credential it carries. Exported
+// so a caller writing its own gate ("do I have what the hosted adapter needs?")
+// asks the same function the adapter does, instead of restating the fallback
+// order and drifting from it.
+export {
+  ELEVENLABS_BASE_URL_ENV,
+  ELEVENLABS_CONVAI_API_KEY_ENV,
+  normalizeElevenLabsBaseUrl,
+  resolveElevenLabsBaseUrl,
+  resolveElevenLabsConvAIApiKey,
+} from "./elevenlabs-base-url";
 
 // Judge STT pre-pass (EDR §3.3 / §7.7) — automatic transcription of audio
 // `file` parts to text BEFORE the judge's buildTranscriptFromMessages. NOT a
