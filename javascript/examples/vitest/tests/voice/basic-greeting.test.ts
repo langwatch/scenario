@@ -70,7 +70,7 @@ describeFeature(
                 audioFormat: "mulaw",
                 sampleRate: 8000,
               }),
-              scenario.userSimulatorAgent({ voice: "openai/nova" }),
+              scenario.userSimulatorAgent({ voice: "openai/marin" }),
               scenario.judgeAgent({
                 // PROMISE-ENCODING (mirror the Python twin + the brief): the bot
                 // must ENGAGE WITH THE SPECIFIC REQUEST, not just emit a canned

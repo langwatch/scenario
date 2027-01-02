@@ -350,6 +350,10 @@ export default defineConfig({
           link: "/agent-integration",
         },
         {
+          text: "A2A",
+          link: "/agent-integration/a2a",
+        },
+        {
           text: "Agno",
           link: "/agent-integration/agno",
         },
@@ -475,6 +479,10 @@ export default defineConfig({
               link: "/voice/recipes/interrupt",
             },
             {
+              text: "Calls With Several People",
+              link: "/voice/recipes/group-call",
+            },
+            {
               text: "Multi-Turn Conversations",
               link: "/voice/recipes/multi-turn",
             },
@@ -504,6 +512,10 @@ export default defineConfig({
         {
           text: "Remote Traces",
           link: "/advanced/remote-traces",
+        },
+        {
+          text: "Evaluators on Scenarios",
+          link: "/advanced/evaluators",
         },
         {
           text: "Custom Judge",
@@ -556,6 +568,10 @@ export default defineConfig({
           link: "/best-practices/the-vibe-eval-loop",
         },
         {
+          text: "Improving Your Agent",
+          link: "/best-practices/improving-your-agent",
+        },
+        {
           text: "Domain-Driven TDD",
           link: "/best-practices/domain-driven-tdd",
         },
@@ -567,6 +583,10 @@ export default defineConfig({
         {
           text: "Tool calling",
           link: "/testing-guides/tool-calling",
+        },
+        {
+          text: "Judge Criteria, Script Assertions and Evaluators",
+          link: "/testing-guides/judge-assertions-and-evaluators",
         },
         {
           text: "Fixtures",

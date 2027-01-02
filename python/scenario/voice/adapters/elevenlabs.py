@@ -46,10 +46,17 @@ import base64
 import json
 import logging
 from collections import deque
-from typing import Any, ClassVar, Deque, Final, Literal, Optional
+from typing import Any, ClassVar, Deque, Final, Literal, Optional, Union
 
 from ..adapter import VoiceAgentAdapter
 from ..audio_chunk import AudioChunk
+from ..broker import (
+    ELEVENLABS_SIGNED_URL_PATH,
+    ElevenLabsMintEndpoint,
+    mint_elevenlabs_signed_url,
+    resolve_elevenlabs_mint_endpoint,
+    warn_direct_dial_fallback,
+)
 from ..capabilities import AdapterCapabilities
 
 
@@ -71,14 +78,31 @@ CONVAI_URL_TEMPLATE = "wss://api.elevenlabs.io/v1/convai/conversation?agent_id={
 SILENCE_TAIL_BYTES = 16000
 
 #: Absolute wall-clock ceiling (seconds) for a single :meth:`recv_audio` call
-#: that keepalive pings do NOT reset. The idle deadline is re-armed on every
-#: inbound frame, pings included (#649), so a slow-but-pinging server is not
+#: that keepalive pings do NOT reset. Until the agent speaks, the idle deadline
+#: is re-armed on every inbound frame, pings included (#649), so a slow-but-pinging server is not
 #: aborted mid-think — but EL ConvAI pings *indefinitely* on a turn it will
 #: never answer with audio (e.g. after it ends/transfers its turn), which would
 #: otherwise wedge the whole multi-turn run (issue #829; the absolute backstop
 #: explicitly deferred in #493). 45s is generous enough for a genuinely slow
 #: agent to respond, but finite so a non-responding turn times out cleanly.
 KEEPALIVE_HARD_CEILING_S: Final[float] = 45.0
+
+#: Inbound EL message types that still mean "the agent's turn is in progress"
+#: once the agent has started speaking: more audio, or the agent working a tool
+#: between two spoken parts of the same turn. Before the agent's first audio of a
+#: turn EVERY frame re-arms the idle deadline (a slow-but-pinging agent is not
+#: cut off mid-think); after it, only these do. Pings, ``vad_score``,
+#: ``context_usage``, text parts and debug events are liveness or bookkeeping,
+#: not speech; letting them re-arm the sub-second tail probe meant an agent with
+#: a steady stream of them never looked quiet, and every turn ended on the 45s
+#: ceiling instead of ``response_tail_silence``. Mirrors the TS
+#: ``AGENT_TURN_ACTIVITY_TYPES``.
+AGENT_TURN_ACTIVITY_TYPES: Final[frozenset[str]] = frozenset(
+    {"audio", "agent_tool_request", "agent_tool_response", "mcp_tool_call"}
+)
+
+#: A recv whose deadline fired this much past its due time ran on a stalled loop.
+LATE_TIMER_WARN_S: Final[float] = 1.0
 
 #: Deep link to the section that expands on both recv_audio timeouts.
 RECEIVE_TIMEOUT_DOCS_URL: Final[str] = (
@@ -260,6 +284,8 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
         agent_id: str,
         api_key: str,
         *,
+        base_url: Optional[str] = None,
+        mint: Union[ElevenLabsMintEndpoint, bool, None] = None,
         system_prompt_override: Optional[str] = None,
         first_message_override: Optional[str] = None,
         dynamic_variables: Optional[dict[str, Any]] = None,
@@ -270,6 +296,28 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
         super().__init__()
         self.agent_id = agent_id
         self._api_key = api_key
+        # Where to mint the session's signed URL. ``False`` skips the mint and
+        # dials the vendor's own websocket directly with ``xi-api-key``, which
+        # is what an unconfigured adapter has always done. An explicit
+        # endpoint, ``base_url=``, or ELEVENLABS_BASE_URL points the mint at a
+        # LangWatch AI Gateway, which mirrors the vendor's signed-URL path:
+        # the gateway checks the virtual key's budget and session cap, mints
+        # the signed URL, and bills the call as one spend record. The
+        # websocket that URL names still belongs to ElevenLabs, so the media
+        # stream runs client to vendor and nothing about latency or the wire
+        # protocol changes. ``api_key`` then carries the virtual key.
+        self._mint: Optional[ElevenLabsMintEndpoint]
+        if mint is False:
+            self._mint = None
+        elif isinstance(mint, ElevenLabsMintEndpoint):
+            self._mint = mint
+        else:
+            self._mint = resolve_elevenlabs_mint_endpoint(
+                base_url=base_url, api_key=api_key
+            )
+        #: The gateway's id for the current session, empty unless a gateway
+        #: minted it.
+        self._broker_session_id: str = ""
         # Per-session overrides applied via conversation_initiation_client_data
         # at the start of every WS connect. Used by demos that need a
         # different prompt shape (e.g. verbose for interrupt demos) without
@@ -328,6 +376,21 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
         #: SET when agent audio begins (pauses the idle mic so EL's idle prompt
         #: never trips); CLEARED when a new user turn is enqueued.
         self.awaiting_user_turn: bool = False
+        #: Server-side tools the agent started this turn and has not answered yet
+        #: (``agent_tool_request`` minus ``agent_tool_response``). While one runs
+        #: the agent is mid-turn even if it already spoke; it keeps
+        #: :attr:`_agent_tool_turn_open` set past audio that arrives mid-tool.
+        #: Cleared with :attr:`awaiting_user_turn`.
+        self._agent_tools_in_flight: int = 0
+        #: TRUE from the agent's first ``agent_tool_request`` of a turn until its
+        #: audio resumes after the last tool answered. Tool completion is not
+        #: speech: the agent still has to generate the spoken answer from the
+        #: result, which can take longer than ``response_tail_silence``. While
+        #: set, every frame re-arms the recv deadline and the idle budget is
+        #: ``response_timeout``, so a silent tool or a slow post-tool answer is
+        #: not cut off by the sub-second tail probe. Cleared with
+        #: :attr:`awaiting_user_turn`.
+        self._agent_tool_turn_open: bool = False
 
         # Transcript observability — updated on each transcript event.
         self.last_user_transcript: Optional[str] = None
@@ -342,6 +405,17 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
     @property
     def url(self) -> str:
         return CONVAI_URL_TEMPLATE.format(agent_id=self.agent_id)
+
+    @property
+    def brokered(self) -> bool:
+        """Whether the live session was minted by a gateway, not the vendor.
+
+        Only true after ``connect()``, and only when the mint answered with
+        ``X-LangWatch-Session-Id``. Configuration cannot set it, because the
+        response is the one thing that cannot be told a lie about what
+        answered.
+        """
+        return self._broker_session_id != ""
 
     def __repr__(self) -> str:  # redact credentials
         return f"ElevenLabsAgentAdapter(agent_id={self.agent_id!r}, api_key='***')"  # noqa: S105
@@ -361,11 +435,36 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
         """
         import websockets
 
+        self._broker_session_id = ""
+
+        # A minted signed URL already carries the session's authentication in
+        # its query string, so no key travels on the socket. Without a mint
+        # endpoint the adapter dials the vendor's own websocket with
+        # ``xi-api-key``, exactly as it always has.
+        target_url = self.url
+        headers = {"xi-api-key": self._api_key}
+        if self._mint is not None:
+            result = await mint_elevenlabs_signed_url(self._mint, self.agent_id)
+            if result.minted:
+                target_url = result.credential
+                headers = {}
+                self._broker_session_id = result.session_id
+            else:
+                # No mint route: a plain proxy, or a gateway older than this
+                # feature. Dial the vendor directly, and say so, because an
+                # unbilled session otherwise looks identical to a billed one.
+                # A refusal never reaches here: it raises inside the mint.
+                warn_direct_dial_fallback(
+                    self._mint.base_url,
+                    ELEVENLABS_SIGNED_URL_PATH,
+                    "the api_key passed to the adapter",
+                )
+
         self._ws = await websockets.connect(
-            self.url,
-            additional_headers={"xi-api-key": self._api_key},
+            target_url,
+            additional_headers=headers,
         )
-        logger.debug("ElevenLabsAgentAdapter: connected to %s", self.url)
+        logger.debug("ElevenLabsAgentAdapter: connected (brokered=%s)", self.brokered)
 
         # Stamp EL-specific attrs onto the active ``voice.adapter.connect`` span
         # (opened by the executor connect loop). Base spans are name-owned; the
@@ -375,7 +474,11 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
 
         set_span_attributes(
             _otel_trace.get_current_span(),
-            {"voice.elevenlabs.agent_id": self.agent_id},
+            {
+                "voice.elevenlabs.agent_id": self.agent_id,
+                "voice.elevenlabs.brokered": self.brokered,
+                "voice.elevenlabs.session_id": self._broker_session_id or None,
+            },
         )
 
         # The NARROW prompt/first-message knobs build an `agent` override that is
@@ -537,6 +640,8 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
         # Reset the post-response pause so a reconnect starts in the
         # closing-silence state — the next user turn streams its silence again.
         self.awaiting_user_turn = False
+        self._agent_tools_in_flight = 0
+        self._agent_tool_turn_open = False
 
     async def _pump_loop(self) -> None:
         """Tick every :data:`PUMP_INTERVAL_S` until cancelled."""
@@ -617,6 +722,8 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
             return
         # A real user turn is starting → lift the post-response pause.
         self.awaiting_user_turn = False
+        self._agent_tools_in_flight = 0
+        self._agent_tool_turn_open = False
         # Count the turn ONCE per non-empty call (not once per 20 ms frame) so
         # the counter still counts turns.
         self.audio_commit_count += 1
@@ -691,6 +798,10 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
         ``adapters/elevenlabs.ts:513-514``).
         """
         self.awaiting_user_turn = True
+        # Audio after the last tool answered is the post-tool answer: back to
+        # the tail probe.
+        if self._agent_tools_in_flight == 0:
+            self._agent_tool_turn_open = False
 
     # ------------------------------------------------------------------ I/O
 
@@ -739,6 +850,8 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
         # ``adapters/elevenlabs.ts:710``). Empty chunks carry no turn.
         if transcript or chunk.data:
             self.awaiting_user_turn = False
+            self._agent_tools_in_flight = 0
+            self._agent_tool_turn_open = False
 
         if self._turn_commit_mode == "text" and transcript:
             # Text-only commit: no user_audio_chunk is sent, so EL's STT never
@@ -791,11 +904,14 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
         Receive the next audio chunk from ElevenLabs.
 
         ``timeout`` bounds **inter-message silence** — the maximum gap between
-        any two received frames — NOT the total duration of the call. Every
-        received frame (**keep-alive pings included**) resets the idle
-        deadline, so this returns when an ``audio`` event arrives and raises
-        :class:`asyncio.TimeoutError` only after ``timeout`` seconds elapse
-        with **no message of any kind**. Pings are replied to inline;
+        any two received frames — NOT the total duration of the call. Until
+        the agent has spoken this turn, every received frame (**keep-alive
+        pings included**) resets the idle deadline, so this returns when an
+        ``audio`` event arrives and raises :class:`asyncio.TimeoutError` only
+        after ``timeout`` seconds elapse with **no message of any kind**. Once
+        the agent has spoken (and no server tool it started is still running),
+        only :data:`AGENT_TURN_ACTIVITY_TYPES` reset it, so the drain's tail
+        probe ends on audio silence. Pings are replied to inline;
         transcript events update instance attributes for observability; most
         other event types are swallowed without error.
 
@@ -825,8 +941,16 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
         if self._ws is None:
             raise RuntimeError("ElevenLabsAgentAdapter: not connected")
 
+        from opentelemetry import trace as _otel_trace
+        from .._telemetry import set_span_attributes
+
         start = asyncio.get_running_loop().time()
-        deadline = start + timeout
+        # The idle budget the deadline was last armed with: ``timeout``, or
+        # ``response_timeout`` while an agent tool turn is open (see
+        # ``_agent_tool_turn_open``).
+        tool_turn_budget = max(timeout, self.response_timeout)
+        idle_budget = tool_turn_budget if self._agent_tool_turn_open else timeout
+        deadline = start + idle_budget
         # Absolute wall-clock ceiling that keepalive pings do NOT reset (#829 /
         # the deferred #493 backstop). EL ConvAI pings indefinitely on a turn it
         # will never answer with audio (e.g. after it ends or transfers its
@@ -840,14 +964,54 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
         # case: idle 60s, ceiling max(60, 45) = 60s. Nothing received means the
         # socket was silent throughout, so the idle diagnosis is the true one.
         saw_inbound_frame = False
+        # Wait diagnosis: which EL message types reached this recv. Logged when
+        # it ends on a deadline, so a slow turn names its cause: a frame type
+        # re-arming the wait, or (nothing arrived, yet the deadline fired late) a
+        # stalled event loop in the host.
+        frames_by_type: dict[str, int] = {}
 
         def timeout_error() -> asyncio.TimeoutError:
             """The rejection for whichever bound expired. A socket that went
             completely quiet and one that pings steadily without ever speaking
             are different problems, so they get different messages."""
-            if saw_inbound_frame and hard_deadline <= deadline:
+            is_ceiling = saw_inbound_frame and hard_deadline <= deadline
+            now = asyncio.get_running_loop().time()
+            late_s = max(0.0, now - min(deadline, hard_deadline))
+            details = {
+                "end": "ceiling" if is_ceiling else "idle",
+                "timeout_s": idle_budget,
+                "waited_s": round(now - start, 3),
+                "late_s": round(late_s, 3),
+                "after_agent_audio": self.awaiting_user_turn,
+                "frames_by_type": frames_by_type,
+            }
+            # Same attrs as the JS adapter, onto the active ``voice.audio.receive``
+            # span, so the trace shows why the wait ended without the debug log.
+            set_span_attributes(
+                _otel_trace.get_current_span(),
+                {
+                    "voice.elevenlabs.receive_wait_end": details["end"],
+                    "voice.elevenlabs.receive_wait_ms": round((now - start) * 1000),
+                    "voice.elevenlabs.receive_wait_late_ms": round(late_s * 1000),
+                    "voice.elevenlabs.receive_wait_frames": json.dumps(frames_by_type),
+                },
+            )
+            if is_ceiling:
+                logger.warning(
+                    "ElevenLabsAgentAdapter: recv_audio ended on the absolute "
+                    "ceiling; frames_by_type shows what kept the wait open: %s",
+                    details,
+                )
                 return asyncio.TimeoutError(_ceiling_timeout_message(timeout, ceiling))
-            return asyncio.TimeoutError(_idle_timeout_message(timeout))
+            if late_s > LATE_TIMER_WARN_S:
+                logger.warning(
+                    "ElevenLabsAgentAdapter: recv_audio deadline fired late; the "
+                    "host event loop was stalled: %s",
+                    details,
+                )
+            else:
+                logger.debug("ElevenLabsAgentAdapter: recv_audio ended on its idle deadline: %s", details)
+            return asyncio.TimeoutError(_idle_timeout_message(idle_budget))
 
         while True:
             now = asyncio.get_running_loop().time()
@@ -874,18 +1038,40 @@ class ElevenLabsAgentAdapter(VoiceAgentAdapter):
                     "ending turn with empty chunk"
                 )
                 return AudioChunk(data=b"")
-            # A received message (ping included) proves the socket is alive, so
-            # re-arm the idle deadline. Placed BEFORE json.loads so ANY frame —
-            # even a non-JSON/malformed one — counts as a liveness signal.
             saw_inbound_frame = True
-            deadline = asyncio.get_running_loop().time() + timeout
             try:
                 event = json.loads(raw) if isinstance(raw, str) else json.loads(raw.decode())
             except Exception:
+                event = None
+            etype = event.get("type", "") if isinstance(event, dict) else ""
+
+            # Track running server-side tools before the re-arm decision, so a
+            # frame that arrives while one runs, or before the agent speaks its
+            # post-tool answer, keeps the turn open.
+            if etype == "agent_tool_request":
+                self._agent_tools_in_flight += 1
+                self._agent_tool_turn_open = True
+            elif etype == "agent_tool_response":
+                self._agent_tools_in_flight = max(0, self._agent_tools_in_flight - 1)
+
+            # A received message (ping included) proves the socket is alive, so
+            # re-arm the idle deadline, even for a non-JSON/malformed frame. Once
+            # the agent has spoken this turn and no tool turn is open, only turn
+            # activity re-arms it (AGENT_TURN_ACTIVITY_TYPES), so the tail probe
+            # measures audio silence rather than socket silence. While a tool
+            # turn is open every frame re-arms it, on the response budget.
+            key = etype or "unknown"
+            frames_by_type[key] = frames_by_type.get(key, 0) + 1
+            tool_turn = self._agent_tool_turn_open
+            agent_quiet_candidate = self.awaiting_user_turn and not tool_turn
+            if not agent_quiet_candidate or etype in AGENT_TURN_ACTIVITY_TYPES:
+                idle_budget = tool_turn_budget if tool_turn else timeout
+                deadline = asyncio.get_running_loop().time() + idle_budget
+
+            if not isinstance(event, dict):
                 logger.debug("ElevenLabsAgentAdapter: non-JSON message, skipping")
                 continue
 
-            etype = event.get("type", "")
             logger.debug("ElevenLabsAgentAdapter: recv event %s", etype)
 
             if etype == "audio":

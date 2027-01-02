@@ -13,6 +13,12 @@ on:
     branches:
       - main
   pull_request:
+    # `ready_for_review` is what runs the heavy job for a pull request that
+    # opened as a draft, which every release-please pull request now does. The
+    # default trigger types do not include it, so without this line the last run
+    # on a draft, with the heavy job skipped, would stand as the required check
+    # for a release nobody tested. See specs/release-pr-drafts.feature.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 env:
@@ -50,7 +56,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v3
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
-          version: 10.12.1
+          version: 10.34.10
 
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0

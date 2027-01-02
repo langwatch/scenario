@@ -266,6 +266,15 @@ def convert_api_span(
         if isinstance(completion_tokens, int):
             attributes[AttributeKey.GenAIUsageOutputTokens] = completion_tokens
 
+    contexts = span_data.get("contexts")
+    if isinstance(contexts, list) and contexts:
+        try:
+            attributes[AttributeKey.LangWatchRAGContexts] = json.dumps(contexts)
+        except (TypeError, ValueError):
+            logger.debug(
+                "Skipped non-serializable contexts on remote span", exc_info=True
+            )
+
     params = span_data.get("params")
     if isinstance(params, dict) and params:
         try:
@@ -359,6 +368,10 @@ class _TraceFetchState:
     error_span_id: Optional[int] = None
     """The synthetic error span recorded for this trace, so an extension wait
     can retract it when the trace settles after all."""
+    wrapped: bool = False
+    """Every remote span whose parent is not another remote span has remote
+    children. Ancestors export after their descendants, so such a trace is
+    complete; for a flat trace a later batch may still be on its way."""
 
 
 class RemoteTraceFetcher:
@@ -431,6 +444,20 @@ class RemoteTraceFetcher:
             states = self._registry.get(thread_id, {})
             return not any(
                 (state := states.get(trace_id)) is not None and state.settled
+                for trace_id in trace_ids
+            )
+
+    def all_complete(self, *, thread_id: str, trace_ids: Sequence[str]) -> bool:
+        """True when every given trace settled and has a wrapping agent span.
+
+        Only then does a missing span show that the call did not happen.
+        """
+        with self._registry_lock:
+            states = self._registry.get(thread_id, {})
+            return all(
+                (state := states.get(trace_id)) is not None
+                and state.settled
+                and state.wrapped
                 for trace_id in trace_ids
             )
 
@@ -711,7 +738,7 @@ class RemoteTraceFetcher:
             if isinstance(raw_spans, list):
                 spans_data = [s for s in raw_spans if isinstance(s, dict)]
 
-        remote_span_count, parents_resolved = self._merge_spans(
+        remote_span_count, parents_resolved, wrapped = self._merge_spans(
             spans_data,
             thread_id=thread_id,
             trace_id=trace_id,
@@ -721,6 +748,7 @@ class RemoteTraceFetcher:
 
         if remote_span_count >= 1 and parents_resolved:
             state.settled = True
+            state.wrapped = wrapped
         return remote_span_count
 
     def _merge_spans(
@@ -731,7 +759,7 @@ class RemoteTraceFetcher:
         trace_id: str,
         state: _TraceFetchState,
         collector: JudgeSpanCollector,
-    ) -> "tuple[int, bool]":
+    ) -> "tuple[int, bool, bool]":
         """Converts, filters, deduplicates and feeds spans to the collector.
 
         Scenario infrastructure spans are dropped by name prefix. Span ids
@@ -748,7 +776,8 @@ class RemoteTraceFetcher:
         parent check: their parent is often the still-open local turn span,
         and their ingestion state says nothing about the agent's spans.
         (Missing leaf subtrees are undetectable from the outside; the
-        deadline bounds those.)
+        deadline bounds those.) The third value is
+        :attr:`_TraceFetchState.wrapped` for the fetched set.
         """
         collector_span_ids: Set[int] = set()
         for local_span in collector.get_spans_for_thread(thread_id):
@@ -767,6 +796,7 @@ class RemoteTraceFetcher:
             if isinstance(span_id_raw, str) and span_id_raw:
                 fetched_span_ids.add(_hex_or_hashed_id(span_id_raw, bits=64))
 
+        remote_parents: Dict[int, Optional[int]] = {}
         remote_span_count = 0
         parents_resolved = len(spans_data) > 0
 
@@ -794,8 +824,10 @@ class RemoteTraceFetcher:
             if not is_local_echo:
                 remote_span_count += 1
                 parent_id_raw = span_data.get("parent_id")
+                remote_parents[span_id] = None
                 if isinstance(parent_id_raw, str) and parent_id_raw:
                     parent_id = _hex_or_hashed_id(parent_id_raw, bits=64)
+                    remote_parents[span_id] = parent_id
                     if (
                         parent_id not in fetched_span_ids
                         and parent_id not in collector_span_ids
@@ -807,7 +839,16 @@ class RemoteTraceFetcher:
             state.merged_span_ids.add(span_id)
             collector.on_end(converted)
 
-        return remote_span_count, parents_resolved
+        entry_span_ids = [
+            span_id
+            for span_id, parent_id in remote_parents.items()
+            if parent_id not in remote_parents
+        ]
+        parent_ids = set(remote_parents.values())
+        wrapped = bool(entry_span_ids) and all(
+            span_id in parent_ids for span_id in entry_span_ids
+        )
+        return remote_span_count, parents_resolved, wrapped
 
     def _mark_failed(
         self,

@@ -69,18 +69,26 @@ import { openai } from "@ai-sdk/openai";
 // map, so Node resolves these deep paths as literal files. Extensionless they
 // only resolve under bundler semantics (vitest/tsx/webpack) and crash plain
 // `node` consumers of the published dist/index.mjs with ERR_MODULE_NOT_FOUND.
-import { AudioInterface } from "@elevenlabs/elevenlabs-js/api/resources/conversationalAi/conversation/AudioInterface.js";
-import { Conversation } from "@elevenlabs/elevenlabs-js/api/resources/conversationalAi/conversation/Conversation.js";
-import type { ConversationClient } from "@elevenlabs/elevenlabs-js/api/resources/conversationalAi/conversation/interfaces/ConversationClient";
-import type { WebSocketFactory } from "@elevenlabs/elevenlabs-js/api/resources/conversationalAi/conversation/interfaces/WebSocketInterface";
-import { ElevenLabsClient } from "@elevenlabs/elevenlabs-js/Client.js";
 import type { LanguageModel } from "ai";
 
 import { AgentRole } from "../../domain/agents";
 import { Logger } from "../../utils/logger";
 import { VoiceAgentAdapter } from "../adapter";
+import { agentPlayback } from "../agent-playback";
 import { AudioChunk } from "../audio-chunk";
 import { AdapterCapabilities } from "../capabilities";
+import {
+  resolveElevenLabsBaseUrl,
+  resolveElevenLabsConvAIApiKey,
+} from "../elevenlabs-base-url";
+import {
+  type ElevenLabsAudioInterface,
+  type ElevenLabsAudioInterfaceCtor,
+  type ElevenLabsConversation,
+  type ElevenLabsConversationClient,
+  type ElevenLabsWebSocketFactory,
+  loadElevenLabsConversationRuntime,
+} from "../elevenlabs-sdk";
 import { currentSpan, setSpanAttributes } from "../telemetry";
 import {
   COMPOSABLE_VOICE_LLM_MODEL,
@@ -117,7 +125,7 @@ const PUMP_INTERVAL_MS = 20;
  * Absolute wall-clock ceiling (seconds) for a single {@link
  * ElevenLabsAgentAdapter.receiveAudio} call that liveness frames do NOT reset.
  *
- * The idle deadline (`timeout`) is re-armed on every inbound frame, pings included
+ * Until the agent speaks, the idle deadline (`timeout`) is re-armed on every inbound frame, pings included
  * (the liveness-driven idle-timer reset via {@link onMessage}), so a
  * slow-but-pinging server is not aborted mid-think. But EL ConvAI keeps pinging
  * *indefinitely* on a turn it will never answer with audio (e.g. after it ends or
@@ -128,6 +136,29 @@ const PUMP_INTERVAL_MS = 20;
  * non-responding turn times out cleanly and the drain moves on.
  */
 const KEEPALIVE_HARD_CEILING_S = 45;
+
+/**
+ * Inbound EL message types that still mean "the agent's turn is in progress" once
+ * the agent has started speaking: more audio, or the agent working a tool between
+ * two spoken parts of the same turn.
+ *
+ * Before the agent's first audio of a turn EVERY frame re-arms the idle deadline,
+ * so a slow-but-pinging agent is not cut off mid-think. After it, only these do.
+ * Pings, `vad_score`, `context_usage`, text parts and debug events are liveness or
+ * bookkeeping, not speech; letting them re-arm the sub-second tail probe meant an
+ * agent with a steady stream of them never looked quiet, and every turn ended on
+ * the 45s ceiling instead of `responseTailSilence`. Same rule the official EL
+ * client uses: "speaking" ends when the audio does, whatever else is on the wire.
+ */
+const AGENT_TURN_ACTIVITY_TYPES = new Set([
+  "audio",
+  "agent_tool_request",
+  "agent_tool_response",
+  "mcp_tool_call",
+]);
+
+/** A receive whose deadline fired this much past its due time ran on a stalled event loop. */
+const LATE_TIMER_WARN_MS = 1000;
 
 /** Deep link to the section that expands on both receiveAudio timeouts. */
 const RECEIVE_TIMEOUT_DOCS_URL =
@@ -206,33 +237,41 @@ const SILENCE_FRAME = Buffer.alloc(PUMP_FRAME_BYTES);
  * members private — the closures are created inside the adapter and close over
  * `this`.
  */
-class BridgeAudioInterface extends AudioInterface {
-  constructor(
-    private readonly hooks: {
-      onStart: (inputCallback: (audio: Buffer) => void) => void;
-      onStop: () => void;
-      onOutput: (audio: Buffer) => void;
-      onInterrupt: () => void;
-    },
-  ) {
-    super();
-  }
+interface BridgeAudioHooks {
+  onStart: (inputCallback: (audio: Buffer) => void) => void;
+  onStop: () => void;
+  onOutput: (audio: Buffer) => void;
+  onInterrupt: () => void;
+}
 
-  override start(inputCallback: (audio: Buffer) => void): void {
-    this.hooks.onStart(inputCallback);
-  }
+/**
+ * Built rather than declared, because the base class arrives with the SDK and
+ * the SDK is only loaded once a session actually starts. A module-scope
+ * `class ... extends AudioInterface` would need it at import time, which is
+ * what used to put 4,549 ElevenLabs modules into every consumer's graph.
+ */
+function createBridgeAudioInterface(
+  AudioInterfaceBase: ElevenLabsAudioInterfaceCtor,
+  hooks: BridgeAudioHooks,
+): ElevenLabsAudioInterface {
+  class BridgeAudioInterface extends AudioInterfaceBase {
+    start(inputCallback: (audio: Buffer) => void): void {
+      hooks.onStart(inputCallback);
+    }
 
-  override stop(): void {
-    this.hooks.onStop();
-  }
+    stop(): void {
+      hooks.onStop();
+    }
 
-  override output(audio: Buffer): void {
-    this.hooks.onOutput(audio);
-  }
+    output(audio: Buffer): void {
+      hooks.onOutput(audio);
+    }
 
-  override interrupt(): void {
-    this.hooks.onInterrupt();
+    interrupt(): void {
+      hooks.onInterrupt();
+    }
   }
+  return new BridgeAudioInterface();
 }
 
 /** A non-null, non-array object — the only value kind {@link deepMerge} recurses into. */
@@ -272,8 +311,32 @@ function deepMerge(
 export interface ElevenLabsAgentAdapterOptions {
   /** ID of the ElevenLabs Conversational AI agent (provisioned in the EL dashboard). */
   agentId: string;
-  /** ElevenLabs API key (`xi-api-key`). */
-  apiKey: string;
+  /**
+   * The key sent as `xi-api-key`. Falls back to `ELEVENLABS_CONVAI_API_KEY`,
+   * then `ELEVENLABS_API_KEY`.
+   *
+   * Against a gateway this carries a LangWatch virtual key rather than an
+   * ElevenLabs one, which is why it has its own variable. See
+   * {@link resolveElevenLabsConvAIApiKey}.
+   */
+  apiKey?: string;
+  /**
+   * Base URL for the ElevenLabs REST API, passed straight to the SDK client's
+   * own `baseUrl` option. Falls back to `ELEVENLABS_BASE_URL`.
+   *
+   * Points the signed-URL handshake at a LangWatch AI Gateway, which mirrors
+   * the vendor's own mint path: the gateway checks the virtual key's budget
+   * and session cap, mints the signed URL, and bills the call as one spend
+   * record. The websocket the URL names still belongs to ElevenLabs, so the
+   * media stream runs client to vendor and nothing about latency or the wire
+   * protocol changes.
+   *
+   * Unset here and in the environment, the SDK talks to ElevenLabs directly as
+   * it always has. The variable covers this adapter only; see
+   * {@link resolveElevenLabsBaseUrl} for why the speech-to-text and
+   * text-to-speech leaves take an explicit option instead.
+   */
+  baseUrl?: string;
   /**
    * Per-session system prompt override applied via the SDK's
    * `conversationConfigOverride.agent.prompt.prompt`. Lets demos use a different
@@ -332,14 +395,14 @@ export interface ElevenLabsAgentAdapterOptions {
    * runs against an in-memory socket (no network). Production callers leave this
    * unset; the SDK's `DefaultWebSocketFactory` (the `ws` package) is used.
    */
-  webSocketFactory?: WebSocketFactory;
+  webSocketFactory?: ElevenLabsWebSocketFactory;
   /**
    * SDK conversation client used ONLY for the `requiresAuth` signed-URL handshake
    * — injected for unit tests so `startSession()` does not make a real
    * `getSignedUrl` HTTP call. Production callers leave this unset; the adapter's
-   * authenticated {@link ElevenLabsClient} is used.
+   * own authenticated `ElevenLabsClient` is used.
    */
-  conversationClient?: ConversationClient;
+  conversationClient?: ElevenLabsConversationClient;
 }
 
 /**
@@ -349,6 +412,7 @@ export interface ElevenLabsAgentAdapterOptions {
  * {@link AudioInterface} and start the session), stream PCM16 audio chunks at
  * real-mic cadence, and drain agent audio the SDK pushes via `output()`.
  */
+
 export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
   override role = AgentRole.AGENT;
 
@@ -362,15 +426,16 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
 
   readonly agentId: string;
   private readonly apiKey: string;
+  private readonly baseUrl?: string;
   private readonly systemPromptOverride?: string;
   private readonly firstMessageOverride?: string;
   private readonly dynamicVariables?: Record<string, string | number | boolean>;
   private readonly overrides?: Record<string, unknown>;
-  private readonly webSocketFactory?: WebSocketFactory;
-  private readonly conversationClient?: ConversationClient;
+  private readonly webSocketFactory?: ElevenLabsWebSocketFactory;
+  private readonly conversationClient?: ElevenLabsConversationClient;
 
   /** Live SDK session; null whenever disconnected (or before the first connect). */
-  private conversation: Conversation | null = null;
+  private conversation: ElevenLabsConversation | null = null;
   /**
    * The SDK's mic-input sink, captured when the SDK calls `AudioInterface.start`
    * on session open. The continuous mic pump feeds it one frame per tick; the SDK
@@ -383,8 +448,12 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
   private readonly audioQueue: AudioChunk[] = [];
   /** Resolvers waiting on the next agent audio chunk (FIFO). */
   private readonly waiters: Array<(chunk: AudioChunk) => void> = [];
-  /** Idle-timer-reset callbacks for active receiveAudio calls — called on every inbound frame. */
-  private readonly timerResetters: Array<() => void> = [];
+  /**
+   * Inbound-frame hooks for active receiveAudio calls — called on every inbound
+   * frame with its EL `type`. Each one counts the frame and decides whether it
+   * re-arms that receive's idle deadline (see {@link AGENT_TURN_ACTIVITY_TYPES}).
+   */
+  private readonly timerResetters: Array<(etype: string) => void> = [];
 
   /**
    * Continuous mic pump outbound queue: 20 ms PCM frames enqueued by {@link
@@ -420,6 +489,26 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
    */
   private awaitingUserTurn = false;
 
+  /**
+   * Server-side tool calls the agent started this turn and has not yet answered
+   * (`agent_tool_request` minus `agent_tool_response`). While one is running the
+   * agent is mid-turn even if it already spoke ("let me check that…"); it keeps
+   * {@link agentToolTurnOpen} set past audio that arrives mid-tool. Cleared with
+   * {@link awaitingUserTurn}.
+   */
+  private agentToolsInFlight = 0;
+
+  /**
+   * TRUE from the agent's first `agent_tool_request` of a turn until its audio
+   * resumes after the last tool answered. Tool completion is not speech: the
+   * agent still has to generate the spoken answer from the result, which can take
+   * longer than `responseTailSilence`. While set, every inbound frame re-arms the
+   * receive deadline and the idle budget is `responseTimeout`, so a silent tool or
+   * a slow post-tool answer is not cut off by the sub-second tail probe. Cleared
+   * with {@link awaitingUserTurn}.
+   */
+  private agentToolTurnOpen = false;
+
   lastUserTranscript: string | null = null;
   lastAgentTranscript: string | null = null;
 
@@ -438,6 +527,50 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
   private readonly logger = new Logger("ElevenLabsAgentAdapter");
 
   /**
+   * EL's own conversation id, captured off `conversation_initiation_metadata`.
+   * Undefined until that event arrives (or the adapter never connected).
+   */
+  private _conversationId?: string;
+
+  /** Whether {@link _conversationId} has been stamped onto a span yet — the
+   * connect span (if still open) or, as a fallback, the first sendAudio. */
+  private _conversationIdStamped = false;
+
+  /** EL's own conversation id for this call, once known. */
+  get conversationId(): string | undefined {
+    return this._conversationId;
+  }
+
+  /**
+   * Stamp {@link _conversationId} onto whatever span is active right now, once
+   * it has actually landed on a span.
+   *
+   * The `isRecording()` check is what makes the retry work, and it is load
+   * bearing. `conversation_initiation_metadata` arrives asynchronously and
+   * routinely lands *after* `connect()` resolved and the connect span was
+   * ended in its `finally`. The async callback still carries that ended span
+   * in its captured context, so `currentSpan()` returns a non-null but dead
+   * span, and `setSpanAttributes` silently drops the write on a span that is
+   * no longer recording.
+   *
+   * Marking the id stamped on that dropped write is what used to make the loss
+   * permanent rather than merely late: it poisoned the guard flag, so the
+   * `sendAudio` fallback below — which runs inside a reliably open span on the
+   * first turn carrying user audio — returned early and never retried. The
+   * conversation id then never reached any span, and the whole-call recording
+   * could not be resolved for that run at all.
+   *
+   * So only count it stamped when the span was live enough to take it.
+   */
+  private stampConversationIdIfPending(): void {
+    if (this._conversationId === undefined || this._conversationIdStamped) return;
+    const span = currentSpan();
+    if (!span?.isRecording()) return;
+    setSpanAttributes(span, { "voice.elevenlabs.conversation_id": this._conversationId });
+    this._conversationIdStamped = true;
+  }
+
+  /**
    * How many user turns this adapter committed by streaming real PCM. The
    * voice-specific assertion keys on this together with {@link
    * lastUserTranscript}: a non-empty `user_transcript` after `audioCommitCount`
@@ -450,7 +583,8 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
   constructor(options: ElevenLabsAgentAdapterOptions) {
     super();
     this.agentId = options.agentId;
-    this.apiKey = options.apiKey;
+    this.apiKey = resolveElevenLabsConvAIApiKey(options.apiKey);
+    this.baseUrl = resolveElevenLabsBaseUrl(options.baseUrl);
     this.systemPromptOverride = options.systemPromptOverride;
     this.firstMessageOverride = options.firstMessageOverride;
     this.dynamicVariables = options.dynamicVariables;
@@ -474,7 +608,15 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
     setSpanAttributes(currentSpan(), {
       "voice.elevenlabs.agent_id": this.agentId,
     });
-    const client = new ElevenLabsClient({ apiKey: this.apiKey });
+    const { AudioInterface, Conversation, ElevenLabsClient } =
+      await loadElevenLabsConversationRuntime();
+    // `baseUrl` is the SDK's documented custom-URL option. Undefined leaves
+    // the SDK on its own default host, so an unconfigured adapter is
+    // byte-for-byte the request it sent before.
+    const client = new ElevenLabsClient({
+      apiKey: this.apiKey,
+      ...(this.baseUrl ? { baseUrl: this.baseUrl } : {}),
+    });
 
     // The adapter's NARROW prompt/first-message knobs build an `agent` override
     // that is always sent (an empty `agent` object is a no-op) so the handshake
@@ -497,7 +639,7 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
       agent: agentOverride,
     });
 
-    const audioInterface = new BridgeAudioInterface({
+    const audioInterface = createBridgeAudioInterface(AudioInterface, {
       onStart: (inputCallback) => this.onAudioStart(inputCallback),
       onStop: () => this.onAudioStop(),
       onOutput: (audio) => this.onAgentAudio(audio),
@@ -525,10 +667,10 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
       // and to `client` for getSignedUrl. Set only by unit tests.
       webSocketFactory: this.webSocketFactory,
       conversationClient: this.conversationClient,
-      callbackUserTranscript: (transcript) => {
+      callbackUserTranscript: (transcript: string) => {
         this.lastUserTranscript = transcript;
       },
-      callbackAgentResponse: (response) => {
+      callbackAgentResponse: (response: string) => {
         // #734 (AC4) — measure how far this transcript event lags the audio it
         // describes. A lag exceeding `responseTailSilence` is a turn whose
         // transcript would have LOST the drain-close race pre-fix; the grace-wait
@@ -544,13 +686,14 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
         });
         this.lastAgentTranscript = response;
       },
-      callbackAgentResponseCorrection: (_original, corrected) => {
+      callbackAgentResponseCorrection: (_original: string, corrected: string) => {
         // Post-barge-in correction replaces the agent transcript.
         this.lastAgentTranscript = corrected;
+        agentPlayback(this).replyText = corrected;
       },
       // Fires for EVERY inbound message (ping included) AFTER the SDK has routed it
       // — our universal liveness + terminal-turn hook. See onMessage.
-      callbackMessageReceived: (message) => this.onMessage(message),
+      callbackMessageReceived: (message: unknown) => this.onMessage(message),
     });
 
     // The SDK re-emits WS errors as an `error` event on the Conversation itself; an
@@ -585,6 +728,8 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
     // user turn ({@link enqueueSpeech} clears the flag). Idempotent — the FIRST
     // agent frame of the response is the real transition; later frames re-assert it.
     this.awaitingUserTurn = true;
+    // Audio after the last tool answered is the post-tool answer: back to the tail probe.
+    if (this.agentToolsInFlight === 0) this.agentToolTurnOpen = false;
     // #734 — stamp the last agent-audio arrival so callbackAgentResponse can log
     // transcript-lag-vs-audio-drain. Every frame re-stamps; the field therefore
     // holds the LAST audio frame of the turn, the tightest baseline for the lag.
@@ -600,12 +745,12 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
   }
 
   /**
-   * EL signalled a barge-in. Swallowed: the SDK already drops post-interrupt agent
-   * audio by `event_id`, so there is nothing extra to do here (parity with the
-   * prior adapter, which also swallowed `interruption`).
+   * EL signalled a barge-in. The SDK already drops post-interrupt agent audio by
+   * `event_id`; what arrived before has to stop playing too.
    */
   private onAgentInterrupt(): void {
-    // no-op
+    this.audioQueue.length = 0;
+    this.agentStoppedTalking();
   }
 
   /** Called when the SDK re-emits a WS `error` on the Conversation. */
@@ -651,6 +796,8 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
       "voice.elevenlabs.pump.silence_frames_sent": this.pumpStats.silenceFramesSent,
       "voice.elevenlabs.pump.unexpected_errors": this.pumpStats.unexpectedErrors,
     });
+    this._conversationId = undefined;
+    this._conversationIdStamped = false;
     const conversation = this.conversation;
     this.conversation = null;
     this.inputCallback = null;
@@ -700,6 +847,8 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
     // Reset the post-response pause so a reconnect starts in the closing-silence
     // state — the next user turn streams its closing silence as normal.
     this.awaitingUserTurn = false;
+    this.agentToolsInFlight = 0;
+    this.agentToolTurnOpen = false;
   }
 
   /**
@@ -764,6 +913,9 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
     if (!this.isConnected()) {
       throw new Error("ElevenLabsAgentAdapter: not connected");
     }
+    // Fallback stamp: if the conversation id arrived after the connect span
+    // closed, this is the first later span we're guaranteed to see.
+    this.stampConversationIdIfPending();
 
     // Continuous mic: instead of bursting the whole turn's PCM, slice the spoken
     // PCM into 20 ms frames and ENQUEUE them. The always-on pump (running since
@@ -778,6 +930,12 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
     // text and DISCARDED the audio so EL's STT never ran (the text-commit
     // regression).
     this.enqueueSpeech(chunk.data);
+  }
+
+  async callerSoundPlayed(): Promise<void> {
+    while (this.isConnected() && this.outboundFrames.length > 0) {
+      await new Promise((resolve) => setTimeout(resolve, PUMP_INTERVAL_MS));
+    }
   }
 
   /**
@@ -800,6 +958,8 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
     // A real user turn is starting → lift the post-response pause so the closing
     // silence streams again once this speech drains (see pumpTick).
     this.awaitingUserTurn = false;
+    this.agentToolsInFlight = 0;
+    this.agentToolTurnOpen = false;
     // #734 — a new user turn opens a new agent turn; clear the last-audio stamp so
     // callbackAgentResponse measures transcript lag against THIS turn's audio only.
     // Without this, a turn whose transcript arrives with no fresh audio frame would
@@ -860,6 +1020,50 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
       // means the socket was silent throughout, so the idle diagnosis is the true
       // one however the two timers happen to be ordered.
       let sawInboundFrame = false;
+      // Wait diagnosis: which EL message types reached this receive, and when its
+      // idle deadline was last armed. Logged when the receive ends on a deadline, so
+      // a slow turn names its cause: a frame type re-arming the wait, or (nothing
+      // arrived, yet the deadline fired late) a stalled event loop in the host.
+      const startedAtMs = Date.now();
+      let idleArmedAtMs = startedAtMs;
+      // The idle budget the deadline was last armed with: `timeout`, or
+      // `responseTimeout` while an agent tool turn is open (see agentToolTurnOpen).
+      const toolTurnBudgetS = Math.max(timeout, this.responseTimeout);
+      let idleBudgetS = this.agentToolTurnOpen ? toolTurnBudgetS : timeout;
+      const framesByType: Record<string, number> = {};
+      // Captured now: the deadline callbacks run outside this call's span context.
+      const span = currentSpan();
+
+      const reportWait = (end: "idle" | "ceiling") => {
+        const nowMs = Date.now();
+        const waitedMs = nowMs - startedAtMs;
+        const dueMs = end === "idle" ? idleArmedAtMs + idleBudgetS * 1000 : startedAtMs + ceilingS * 1000;
+        const lateMs = Math.max(0, nowMs - dueMs);
+        const details = {
+          end,
+          timeoutS: timeout,
+          waitedMs,
+          lateMs,
+          afterAgentAudio: this.awaitingUserTurn,
+          framesByType,
+        };
+        setSpanAttributes(span, {
+          "voice.elevenlabs.receive_wait_end": end,
+          "voice.elevenlabs.receive_wait_ms": waitedMs,
+          "voice.elevenlabs.receive_wait_late_ms": lateMs,
+          "voice.elevenlabs.receive_wait_frames": JSON.stringify(framesByType),
+        });
+        if (end === "ceiling" || lateMs > LATE_TIMER_WARN_MS) {
+          this.logger.warn(
+            end === "ceiling"
+              ? "receiveAudio ended on the absolute ceiling; framesByType shows what kept the wait open"
+              : "receiveAudio deadline fired late; the host event loop was stalled",
+            details,
+          );
+        } else {
+          this.logger.debug("receiveAudio ended on its idle deadline", details);
+        }
+      };
 
       const cleanup = () => {
         clearTimeout(timer);
@@ -872,7 +1076,8 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
 
       const onIdleTimeout = () => {
         cleanup();
-        reject(new Error(idleTimeoutMessage(timeout)));
+        reportWait("idle");
+        reject(new Error(idleTimeoutMessage(idleBudgetS)));
       };
 
       const onCeilingTimeout = () => {
@@ -881,17 +1086,28 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
           return;
         }
         cleanup();
+        reportWait("ceiling");
         reject(new Error(ceilingTimeoutMessage(timeout, ceilingS)));
       };
 
-      // Re-arm the IDLE deadline on every received message (pings included) so a
-      // slow-but-healthy server that keeps pinging while processing does not trip
-      // the timer. Matches the Python recv_audio sliding-idle-deadline. The hard
-      // ceiling is deliberately NOT reset here.
-      const resetTimer = () => {
+      // Re-arm the IDLE deadline on inbound frames so a slow-but-healthy server
+      // that keeps pinging while processing does not trip the timer. Matches the
+      // Python recv_audio sliding-idle-deadline. Once the agent has spoken this
+      // turn, only turn activity re-arms it (AGENT_TURN_ACTIVITY_TYPES), so the
+      // tail probe measures audio silence rather than socket silence. While an
+      // agent tool turn is open every frame re-arms it, on the response budget. The
+      // hard ceiling is deliberately NOT reset here.
+      const resetTimer = (etype: string) => {
         sawInboundFrame = true;
+        const key = etype || "unknown";
+        framesByType[key] = (framesByType[key] ?? 0) + 1;
+        const toolTurn = this.agentToolTurnOpen;
+        const agentQuietCandidate = this.awaitingUserTurn && !toolTurn;
+        if (agentQuietCandidate && !AGENT_TURN_ACTIVITY_TYPES.has(etype)) return;
+        idleBudgetS = toolTurn ? toolTurnBudgetS : timeout;
+        idleArmedAtMs = Date.now();
         clearTimeout(timer);
-        timer = setTimeout(onIdleTimeout, timeout * 1000);
+        timer = setTimeout(onIdleTimeout, idleBudgetS * 1000);
       };
 
       const waiter = (chunk: AudioChunk) => {
@@ -899,7 +1115,7 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
         resolve(chunk);
       };
 
-      timer = setTimeout(onIdleTimeout, timeout * 1000);
+      timer = setTimeout(onIdleTimeout, idleBudgetS * 1000);
       hardTimer = setTimeout(onCeilingTimeout, ceilingS * 1000);
       this.timerResetters.push(resetTimer);
       this.waiters.push(waiter);
@@ -942,9 +1158,11 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
    * which fires for EVERY message (ping, audio, transcript, …) AFTER the SDK has
    * routed it. Two jobs, both ours rather than the SDK's:
    *
-   *  - LIVENESS: any inbound frame re-arms all active receiveAudio idle deadlines so
-   *    a slow-but-pinging server does not spuriously time out (the sliding
-   *    idle-deadline). The SDK already auto-pongs pings; we only need the reset.
+   *  - LIVENESS: inbound frames re-arm active receiveAudio idle deadlines so a
+   *    slow-but-pinging server does not spuriously time out (the sliding
+   *    idle-deadline). Once the agent has spoken this turn only turn activity
+   *    re-arms them ({@link AGENT_TURN_ACTIVITY_TYPES}). The SDK already
+   *    auto-pongs pings; we only need the reset.
    *  - TERMINAL TURN: a `client_tool_call` is a tool-only / non-audio terminal — this
    *    adapter ships no client_tool_result path, so EL produces no spoken audio for
    *    it. Resolve the parked receiver with an empty chunk so the drain exits cleanly
@@ -953,11 +1171,24 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
    * Exposed via the class (not a closure) so unit tests can drive it directly.
    */
   onMessage(message: unknown): void {
-    // Liveness reset first — every inbound frame counts.
-    for (const resetter of this.timerResetters) resetter();
-
     const event = (message ?? {}) as Record<string, unknown>;
     const etype = (event.type as string | undefined) ?? "";
+
+    // Track running server-side tools before the reset, so a frame that arrives
+    // while one runs, or before the agent speaks its post-tool answer, keeps the
+    // turn open.
+    if (etype === "agent_tool_request") {
+      this.agentToolsInFlight += 1;
+      this.agentToolTurnOpen = true;
+    }
+    if (etype === "agent_tool_response") {
+      this.agentToolsInFlight = Math.max(0, this.agentToolsInFlight - 1);
+    }
+
+    // Liveness reset first. Each active receive decides whether this frame type
+    // re-arms it (every type before the agent speaks or while a tool runs, turn
+    // activity otherwise).
+    for (const resetter of this.timerResetters) resetter(etype);
 
     if (etype === "client_tool_call") {
       // Active-waiters-only: if a receive is in flight, hand it the empty terminal;
@@ -1003,6 +1234,15 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
     }
 
     if (etype === "conversation_initiation_metadata") {
+      const meta =
+        (event.conversation_initiation_metadata_event as
+          | Record<string, unknown>
+          | undefined) ?? {};
+      const conversationId = meta.conversation_id as string | undefined;
+      if (conversationId) {
+        this._conversationId = conversationId;
+        this.stampConversationIdIfPending();
+      }
       this.warnOnFormatDrift(event);
     }
 

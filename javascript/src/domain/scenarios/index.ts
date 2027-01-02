@@ -2,12 +2,22 @@ import { ModelMessage } from "ai";
 import type { AudioChunk } from "../../voice/audio-chunk";
 import type { VoiceConfig } from "../../voice/config";
 import type { VoiceEvent } from "../../voice/recording.types";
+import type {
+  ConnectedAgentFunction,
+  ConnectedAgentParameterValue,
+} from "../agents/connected-agent.types";
 import { AgentAdapter } from "../agents/index";
+import type { ScenarioEvaluator, ScenarioFieldValue } from "../core/evaluations";
 import { ScenarioExecutionStateLike, ScenarioResult } from "../core/execution";
 
 export const DEFAULT_MAX_TURNS = 10;
 export const DEFAULT_VERBOSE = false;
 export const DEFAULT_TRACE_WAIT_TIMEOUT_MS = 30_000;
+/**
+ * OTel BatchSpanProcessor exports every 5s by default (JS, Python, Go, Java,
+ * and the LangWatch SDKs), plus about 2s for ingest and network.
+ */
+export const DEFAULT_TRACE_QUIET_PERIOD_MS = 7_000;
 
 /**
  * Configuration for LangWatch event reporting.
@@ -41,13 +51,34 @@ export interface ScenarioConfig {
   description: string;
 
   /**
-   * The agents participating in the scenario.
+   * The agents participating in the scenario. An {@link AgentAdapter}, or
+   * the function `connectAgent` from the LangWatch SDK returns, which runs
+   * as the agent under test with no adapter.
    */
-  agents: AgentAdapter[];
+  agents: (AgentAdapter | ConnectedAgentFunction)[];
+  /**
+   * Run parameters for the connected agent functions in {@link agents}.
+   * A parameter not set here takes the default the function declares.
+   */
+  parameters?: Record<string, ConnectedAgentParameterValue>;
   /**
    * The script of steps to execute for the scenario.
    */
   script?: ScriptStep[];
+
+  /**
+   * Values the scenario carries next to its description, keyed by field
+   * name, for example a golden SQL query or a table schema. Evaluator
+   * inputs read them through `scenario.field(name)` or by inference.
+   */
+  fields?: Record<string, ScenarioFieldValue>;
+
+  /**
+   * LangWatch evaluators to run once the scenario has a verdict. Their
+   * results land on {@link ScenarioResult.evaluations} and on the run in
+   * LangWatch; a required evaluator that fails fails the scenario.
+   */
+  evaluators?: ScenarioEvaluator[];
 
   /**
    * Whether to output verbose logging.
@@ -159,6 +190,9 @@ export interface ScenarioConfig {
    * Can also be set project-wide in `scenario.config.js`; this per-run value
    * wins.
    *
+   * When neither is set, the LangWatch project's recommendation is used
+   * before the default.
+   *
    * @default 30000
    */
   traceWaitTimeoutMs?: number;
@@ -173,9 +207,34 @@ export interface ScenarioConfig {
    * Can also be set project-wide in `scenario.config.js`; this per-run value
    * wins.
    *
+   * When neither is set, the LangWatch project's recommendation is used
+   * before the default.
+   *
    * @default the resolved traceWaitTimeoutMs
    */
   traceWaitExtensionMs?: number;
+
+  /**
+   * How long in milliseconds the remote span set of a trace has to stay
+   * unchanged, after every span's parent has resolved, before the judge
+   * treats the trace as complete. A leaf tool span still in flight leaves no
+   * unresolved parent behind, so without this wait the verdict can be made
+   * on a trace that was one span short. Only used when
+   * {@link fetchRemoteTraces} is enabled, and bounded by
+   * {@link traceWaitTimeoutMs}: at the deadline a complete trace settles
+   * anyway.
+   *
+   * It is paid once per verdict, so lowering it makes verdicts faster and
+   * raises the chance of judging a trace that was still arriving. Zero
+   * settles on the first poll whose parents all resolve.
+   *
+   * Can also be set project-wide in `scenario.config.js`; this per-run value
+   * wins. When neither is set, the LangWatch project's recommendation is used
+   * (derived from its observed span arrival gaps), then the default.
+   *
+   * @default 7000
+   */
+  traceQuietPeriodMs?: number;
 
   /**
    * LangWatch reporting configuration.
@@ -207,9 +266,11 @@ export interface ScenarioConfig {
 export interface ScenarioConfigFinal
   extends Omit<
     ScenarioConfig,
-    "id" | "script" | "threadId" | "verbose" | "maxTurns"
+    "id" | "agents" | "script" | "threadId" | "verbose" | "maxTurns"
   > {
   id: string;
+  /** Every agent as an adapter: connected agent functions are wrapped by then. */
+  agents: AgentAdapter[];
   script: ScriptStep[];
 
   verbose: boolean;

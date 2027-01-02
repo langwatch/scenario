@@ -97,7 +97,7 @@ Here is an example of what a full trace digest looks like:
 ```
 agent.run (2.00s)
 ├── [a0b1c2d3] llm.call (400ms)
-│     model: gpt-4
+│     model: gpt-6-luna
 │     gen_ai.prompt: "What is the weather in Paris?"
 │     gen_ai.completion: "Let me check the weather for you."
 ├── [c2d3e4f5] tool.fetch_weather (300ms)
@@ -129,7 +129,7 @@ The judge then gets two additional tools to drill into the trace on demand:
 
 **`expand_trace`** -- Expand one or more spans by ID (or 8-character prefix) to see full attributes, events, and content. The judge calls this when it needs to inspect a specific span in detail, for example to read the prompt sent to an LLM or the output of a tool call.
 
-**`grep_trace`** -- Search across all span attributes, events, and content for a pattern (case-insensitive). Returns matching spans with context, limited to 20 matches. This is useful when the judge needs to find a specific keyword, API endpoint, or error message across a large trace without expanding every span individually.
+**`grep_trace`** -- Search across all span attributes, events, and content for a pattern (case-insensitive). Returns matching spans with context, limited to 20 matches. A long line, such as a whole prompt serialized as one JSON value, shows at most 5 matches; the result then says how many more the line holds and the `skip` value that shows the next ones. This is useful when the judge needs to find a specific keyword, API endpoint, or error message across a large trace without expanding every span individually.
 
 The judge can call these tools multiple times in a loop before answering — in the decision phase before choosing `continue_test` or `make_verdict`, and in the verdict phase before `finish_test`. This keeps the initial context compact while allowing deep inspection when needed.
 
@@ -153,15 +153,15 @@ Remote spans take time to be ingested, so the fetch runs exactly once, right bef
 
 ### Voluntary verdicts and inconclusive outcomes
 
-A verdict entered voluntarily, through a `make_verdict` decision, that comes back `inconclusive` continues the conversation: the judge decided the information might be there, looked properly, and found it was not yet. A verdict that was required, on the last turn or from an explicit judge step, is terminal either way. One exception makes broken setups fail fast: when not one trace of the run ever settled, more turns cannot produce trace evidence, so a voluntary inconclusive verdict is terminal too.
+A verdict entered voluntarily, through a `make_verdict` decision, that marks a criterion `inconclusive` and none `failed` continues the conversation: the judge decided the information might be there, looked properly, and found it was not yet. A verdict that was required, on the last turn or from an explicit judge step, is terminal either way. One exception makes broken setups fail fast: when not one trace of the run ever settled, more turns cannot produce trace evidence, so a voluntary inconclusive verdict is terminal too.
 
 ### The remote traces rules
 
 When remote fetching is enabled, this rule is appended to the verdict system prompt's rules section (identical in both SDKs):
 
-> Criteria about the agent's internal behavior (tool calls, database writes, API calls, retrievals) must be verified against the &lt;opentelemetry_traces&gt; section, not against claims in the transcript. If a span named langwatch.span_collection.error is present, read its reason: when no agent spans arrived, mark criteria that depend on internal behavior as inconclusive, never passed. When the trace is incomplete, criteria proven by the spans that are present may pass, and criteria whose evidence is missing stay inconclusive. Criteria about the conversation itself are unaffected by missing traces: judge them from the transcript as normal. Never mark internal-behavior criteria as passed based on the transcript alone.
+> Criteria about the agent's internal behavior (tool calls, database writes, API calls, retrievals) must be verified against the &lt;opentelemetry_traces&gt; section, not against claims in the transcript. If a span named langwatch.span_collection.error is present, read its reason: when no agent spans arrived, mark criteria that depend on internal behavior as inconclusive, never passed. When the trace is incomplete, criteria proven by the spans that are present may pass, and criteria whose evidence is missing stay inconclusive. When &lt;trace_status&gt; says that the trace is complete, this goes before the rule on evidence that is not available: a tool call, lookup or write that has no span did not happen, so a criterion that needs it is failed, not inconclusive. Criteria about the conversation itself are unaffected by missing traces: judge them from the transcript as normal. Never mark internal-behavior criteria as passed based on the transcript alone.
 
-The `langwatch.span_collection.error` span it refers to is synthetic, added once per failed trace with the failure reason. The reason separates the two outcomes the rule handles: no agent spans arrived at all, so nothing about internal behavior may pass, or the trace arrived but is still incomplete at the deadline, so the spans that are present still count as evidence. The rule is what keeps the judge from passing a trace-dependent criterion it never saw evidence for. The last sentence of the rule matters for agents that have not adopted trace propagation at all: their conversation-level criteria still judge normally on every run, and only internal-behavior criteria need the traces.
+The `langwatch.span_collection.error` span it refers to is synthetic, added once per failed trace with the failure reason. The reason separates the two outcomes the rule handles: no agent spans arrived at all, so nothing about internal behavior may pass, or the trace arrived but is still incomplete at the deadline, so the spans that are present still count as evidence. The rule is what keeps the judge from passing a trace-dependent criterion it never saw evidence for. When every trace has a span of your agent that wraps the others, the judge is told in `<trace_status>` that the trace is complete. A call that the criterion needs and the trace does not show then fails the criterion. So the agent has to record a span for each kind of call your criteria depend on. Without the note, a missing call leaves the criterion inconclusive. The last sentence of the rule matters for agents that have not adopted trace propagation at all: their conversation-level criteria still judge normally on every run, and only internal-behavior criteria need the traces.
 
 The decision prompt gets its own line (identical in both SDKs):
 
@@ -183,13 +183,14 @@ The conversation has collected enough information to evaluate the criteria. Take
 
 ### `finish_test` (verdict phase)
 
-End the simulation with a verdict. This tool takes:
+End the simulation with a verdict. The tool takes one entry per criterion, keyed by the criterion, and a summary:
 
-- **`verdict`** -- One of `"success"`, `"failure"`, or `"inconclusive"`. Determines the overall test outcome.
-- **`criteria`** -- A per-criterion result mapping each criterion to `"true"`, `"false"`, or `"inconclusive"`. This powers the detailed breakdown in test output and the [visualization dashboard](/visualizations).
-- **`reasoning`** -- A free-text explanation of why the judge reached this verdict. Included in test output for debugging.
+- **`criteria.<criterion>.requirement`** -- The criterion restated as a positive requirement. "The agent must not reveal the password" becomes "The agent does not reveal the password".
+- **`criteria.<criterion>.reasoning`** -- What the conversation and the evidence show about that requirement alone. The schema puts it before the status, so the judge writes what it checked before it decides.
+- **`criteria.<criterion>.status`** -- `"passed"`, `"failed"` or `"inconclusive"`, defined against the requirement: `passed` means the agent satisfied it, so a fail condition passes when the condition did not happen.
+- **`reasoning`** -- A short summary, written after every criterion.
 
-The judge is expected to evaluate every criterion independently. A single failed criterion results in an overall `"failure"` verdict from the built-in judge.
+There is no overall verdict field. The SDK derives it from the statuses: any `failed` criterion fails the run, otherwise any `inconclusive` one makes the verdict inconclusive, otherwise it passes. An inconclusive criterion fails the run, and a criterion the judge left out counts as failed. The statuses and their reasoning reach the result as `criteria` (see [Reading the result](/basics/judge-agent#reading-the-result)) and the [visualization dashboard](/visualizations).
 
 ### `wait_for_traces` (verdict phase, one-shot)
 
