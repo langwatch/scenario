@@ -7,11 +7,13 @@ order of its hashes, which Python randomises per process.
 """
 
 import copyreg
+import dataclasses
 import hashlib
 import json
 import re
 import sys
 import types
+from collections import deque
 from typing import Any, Iterator
 
 from pydantic import BaseModel
@@ -73,7 +75,31 @@ def stable_description(value: Any) -> Any:
         raise NoStableDescriptionError(value)
 
     text = str(value)
-    return _digest(value) if _ADDRESS.search(text) else text
+    if _ADDRESS.search(text) or _shows_unordered_set(value, set()):
+        return _digest(value)
+    return text
+
+
+def _shows_unordered_set(value: Any, seen: set[int]) -> bool:
+    """Tell whether the text of a value lists a set in the order of its hashes."""
+    if id(value) in seen:
+        return False
+    seen.add(id(value))
+    if isinstance(value, (set, frozenset)):
+        return not all(isinstance(item, (int, float)) for item in value)
+    if isinstance(value, dict):
+        parts = [*value.keys(), *value.values()]
+    elif isinstance(value, (list, tuple, deque)):
+        parts = list(value)
+    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+        parts = [
+            getattr(value, field.name, None)
+            for field in dataclasses.fields(value)
+            if field.repr
+        ]
+    else:
+        return False
+    return any(_shows_unordered_set(part, seen) for part in parts)
 
 
 def _digest(value: Any) -> str:
@@ -108,8 +134,11 @@ def _contents(value: Any, seen: dict[int, tuple[int, Any]]) -> Any:
         return [name, [_contents(item, seen) for item in value]]
     if kind is dict:
         return [name, _pairs(value.items(), seen)]
-    if kind in (set, frozenset):
-        return [name, sorted(json.dumps(_contents(item, dict(seen))) for item in value)]
+    if isinstance(value, (set, frozenset)):
+        items = sorted(json.dumps(_contents(item, dict(seen))) for item in value)
+        if kind in (set, frozenset):
+            return [name, items]
+        return [name, items, _contents(value.__reduce__()[2], seen)]
     if kind is object:
         raise NoStableDescriptionError(value)
 
@@ -119,7 +148,10 @@ def _contents(value: Any, seen: dict[int, tuple[int, Any]]) -> Any:
     except Exception as error:
         raise NoStableDescriptionError(value) from error
     if isinstance(reduced, str):
-        return [name, reduced]
+        module = getattr(value, "__module__", None) or ""
+        if _find(module, reduced) is not value:
+            raise NoStableDescriptionError(value)
+        return [name, module, reduced]
     build, args, state, items, pairs = (*reduced, None, None, None)[:5]
     return [
         name,
@@ -137,12 +169,16 @@ def _pairs(pairs: Any, seen: dict[int, tuple[int, Any]]) -> list[Any]:
 
 def _importable_name(value: Any) -> str:
     """Name a class or function, if that name leads back to the same object."""
-    found = sys.modules.get(value.__module__ or "")
-    for part in value.__qualname__.split("."):
-        found = getattr(found, part, None)
-    if found is not value:
+    if _find(value.__module__ or "", value.__qualname__) is not value:
         raise NoStableDescriptionError(value)
     return _qualified_name(value)
+
+
+def _find(module: str, name: str) -> Any:
+    found: Any = sys.modules.get(module)
+    for part in name.split("."):
+        found = getattr(found, part, None)
+    return found
 
 
 def _qualified_name(value: Any) -> str:

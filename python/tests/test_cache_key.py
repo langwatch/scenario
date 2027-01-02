@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import functools
 import importlib
 import logging
 import os
 import subprocess
 import sys
 import threading
+from collections import deque
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,6 +40,19 @@ class SlottedClient:
         self.model = model
 
 
+class Tags(set[str]):
+    def __init__(self, names: list[str], owner: str) -> None:
+        super().__init__(names)
+        self.owner = owner
+
+
+@dataclass
+class Filter:
+    names: Any
+    parent: Any = None
+    lock: Any = field(default=None, repr=False)
+
+
 class Question(BaseModel):
     text: str
     limit: int = 3
@@ -50,6 +66,18 @@ def first_tool() -> None: ...
 
 
 def second_tool() -> None: ...
+
+
+@functools.lru_cache
+def cached_tool() -> None: ...
+
+
+def make_cached_tool(answer: str) -> Callable[[], str]:
+    @functools.lru_cache
+    def tool() -> str:
+        return answer
+
+    return tool
 
 
 @scenario.cache()
@@ -77,12 +105,23 @@ def keys(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
 _CLIENT_SCRIPT = """
 import importlib
 import os
+from collections import deque
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 import scenario
 from scenario.config import ScenarioConfig
 
 cache_module = importlib.import_module("scenario.cache")
+
+
+@dataclass
+class Filter:
+    names: object
+
+
+class Tags(set):
+    pass
 
 
 class Client:
@@ -102,6 +141,12 @@ def answer(
     tool=first_tool,
     labels={("a", 1): {"x", "y", "z"}, b"b": 2},
     tags=frozenset({"red", "green", "blue"}),
+    filters=(
+        Filter({"red", "green", "blue"}),
+        Filter([Filter({"k": {"red", "green", "blue"}})]),
+        deque([{"red", "green", "blue"}]),
+        Tags({"red", "green", "blue"}),
+    ),
 ):
     return os.getpid()
 
@@ -171,6 +216,8 @@ def test_second_process_finds_the_answer_of_the_first(tmp_path: Path) -> None:
         (date(2026, 1, 2), '{"value": "2026-01-02"}'),
         (b"raw", '{"value": "b\'raw\'"}'),
         ({1, 2}, '{"value": "{1, 2}"}'),
+        (Filter("a"), '{"value": "Filter(names=\'a\', parent=None)"}'),
+        (Filter({1, 2}), '{"value": "Filter(names={1, 2}, parent=None)"}'),
         (Question, '{"value": "' + str(Question) + '"}'),
     ],
 )
@@ -190,6 +237,9 @@ def test_ordinary_arguments_keep_their_key(
         lambda: SlottedClient("small"),
         lambda: [{"client": Client("small", parent=Client("large"))}],
         lambda: first_tool,
+        lambda: cached_tool,
+        lambda: Filter({"a", "b"}),
+        lambda: Tags(["a", "b"], owner="c"),
         lambda: Client("small").__init__,
         lambda: {("a", 1): "x"},
         lambda: {b"a": {"b", "c"}},
@@ -224,6 +274,10 @@ def test_equal_arguments_share_a_key(keys: list[str], make: Callable[[], Any]) -
         ({b"a": "x"}, {"b'a'": "x"}),
         ({"a", "b"}, {"a", "c"}),
         ({"1"}, {1}),
+        (Filter({"a", "b"}), Filter({"a", "c"})),
+        (Tags(["a"], owner="b"), Tags(["a"], owner="c")),
+        (Tags(["a"], owner="b"), {"a"}),
+        (deque([{"a", "b"}]), deque([{"a", "c"}])),
     ],
 )
 def test_different_arguments_have_different_keys(
@@ -252,6 +306,7 @@ def test_contents_of_an_object_are_not_written_into_the_key(keys: list[str]) -> 
         lambda: Client("small", parent=threading.Lock()),
         lambda: Client("small", parent=object()),
         lambda: {("a", 1): threading.Lock()},
+        lambda: make_cached_tool("a"),
     ],
 )
 def test_call_runs_uncached_without_a_stable_description(
