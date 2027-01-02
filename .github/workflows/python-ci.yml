@@ -87,6 +87,8 @@ jobs:
               - 'python/**'
               # python/tests/voice/test_feature_file_contract.py pins its counts.
               - 'specs/voice-agents.feature'
+              - 'Makefile'
+              - 'scripts/test-voice-pipecat-lifecycle.sh'
               - '.github/workflows/python-ci.yml'
             examples:
               - 'python/examples/**'
@@ -138,6 +140,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
         working-directory: python
+
+      - name: Test voice Pipecat lifecycle
+        run: make test-voice-pipecat-lifecycle
 
       - name: Verify capability matrix is in sync with AdapterCapabilities
         run: |
