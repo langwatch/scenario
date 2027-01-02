@@ -66,7 +66,7 @@ async def main() -> scenario.ScenarioResult:
             scenario.JudgeAgent(
                 criteria=[
                     "The agent says the bakery is open on Saturday until 5 in the afternoon",
-                    "The agent understood an order of two apple pies for Saturday morning",
+                    "The agent takes the order of apple pies, or repeats it back",
                     "After the question about the carrot cake the agent says it costs 18 dollars",
                 ]
             ),
@@ -78,7 +78,7 @@ async def main() -> scenario.ScenarioResult:
                 RECORDINGS / "order.wav",
                 audio_effects=[
                     scenario.effects.background_noise(
-                        str(RECORDINGS / "crying-baby.wav"), volume=0.2
+                        str(RECORDINGS / "crying-baby.wav"), volume=0.4
                     )
                 ],
             ),

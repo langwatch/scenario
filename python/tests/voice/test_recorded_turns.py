@@ -17,12 +17,28 @@ from scenario.types import AgentInput, AgentReturnTypes
 from scenario.voice import (
     AdapterCapabilities,
     AudioChunk,
+    STTProvider,
     VoiceAgentAdapter,
     create_audio_message,
+    get_stt_provider,
+    set_stt_provider,
 )
 from scenario.voice.messages import extract_audio
 
 SECOND = 24000
+
+
+class _Words(STTProvider):
+    async def transcribe(self, audio: AudioChunk) -> str:
+        return "words"
+
+
+@pytest.fixture(autouse=True)
+def _no_paid_transcription():
+    before = get_stt_provider()
+    set_stt_provider(_Words())
+    yield
+    set_stt_provider(before)
 
 
 def _wav(seconds: float) -> bytes:
@@ -169,6 +185,30 @@ async def test_a_recording_interrupts_a_background_agent_turn():
     assert agent.cancels == 1
     assert agent.seconds() == [0.5, 0.2]
     assert "user_interrupt" in [event.type for event in result.timeline or []]
+
+
+@pytest.mark.asyncio
+async def test_a_prebuilt_message_reaches_an_agent_that_reads_audio_itself():
+    memo = {
+        "role": "user",
+        "content": [{"type": "input_audio", "input_audio": {"data": "AA==", "format": "wav"}}],
+    }
+    read: list = []
+
+    class _Model(scenario.AgentAdapter):
+        async def call(self, input: AgentInput) -> AgentReturnTypes:
+            read.append(input.new_messages[0].get("content"))
+            return "Heard it."
+
+    result = await scenario.run(
+        name="memo",
+        description="A model reads audio itself",
+        agents=[_Model(), _Judge()],
+        script=[scenario.user(memo), scenario.agent(), scenario.succeed()],  # type: ignore[arg-type]
+    )
+
+    assert result.success
+    assert read == [memo["content"]]
 
 
 @pytest.mark.asyncio

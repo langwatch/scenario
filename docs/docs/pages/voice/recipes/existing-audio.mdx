@@ -88,7 +88,7 @@ not need a transcript: Scenario transcribes both sides for the judge.
 | File | Works |
 |---|---|
 | WAV, MP3, M4A, OGG, Opus, FLAC, AAC, WebM | Yes, at any sample rate, including 8 kHz phone audio. The bundled ffmpeg converts it. |
-| The bytes of such a file | Yes, pass them in place of the path. |
+| The bytes of such a file | Yes, pass them in place of the path. Pass M4A by path: many M4A files cannot be read from bytes. |
 | Stereo | Mixed down to mono. Call recordings often have the caller on one channel and the agent on the other, so [keep the caller's channel only](#cut-a-long-recording-into-turns). |
 | Raw audio without a header, such as `.ulaw` | No. Convert it first: `ffmpeg -f mulaw -ar 8000 -i call.ulaw call.wav` |
 | A URL | No. Download the file first. |
@@ -216,14 +216,16 @@ Mix the noise into the recording, to check that the agent still understands the 
 scenario.audio(
     "recordings/order.wav",
     audio_effects=[
-        scenario.effects.background_noise("recordings/crying-baby.wav", volume=0.2)
+        scenario.effects.background_noise("recordings/crying-baby.wav", volume=0.4)
     ],
 )
 ```
 
 ```typescript [typescript]
+import { voice } from "@langwatch/scenario";
+
 scenario.audio("recordings/order.wav", {
-  audioEffects: [voice.effects.backgroundNoise("recordings/crying-baby.wav", 0.2)],
+  audioEffects: [voice.effects.backgroundNoise("recordings/crying-baby.wav", 0.4)],
 })
 ```
 
@@ -240,7 +242,7 @@ Give the judge what the agent must say or do. Check times and events in code:
 
 | Question | Check |
 |---|---|
-| Did it understand the caller? | Judge: "The agent repeats an order of two apple pies for Saturday" |
+| Did it understand the caller? | Judge: "The agent takes the order of apple pies, or repeats it back" |
 | Did it answer the cut-in? | Judge: "After the question about the carrot cake the agent says it costs 18 dollars" |
 | Does it answer fast enough? | `result.latency.p95_response_time` (Python), `result.latency.p95ResponseTime` (TypeScript), in seconds |
 | Did the cut-in happen? | `result.timeline` has a `user_interrupt` event |

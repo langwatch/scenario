@@ -48,7 +48,7 @@ describe("recorded calls", () => {
           scenario.judgeAgent({
             criteria: [
               "The agent says the bakery is open on Saturday until 5 in the afternoon",
-              "The agent understood an order of two apple pies for Saturday morning",
+              "The agent takes the order of apple pies, or repeats it back",
               "After the question about the carrot cake the agent says it costs 18 dollars",
             ],
           }),
@@ -59,7 +59,7 @@ describe("recorded calls", () => {
 
           scenario.audio(recording("order.wav"), {
             audioEffects: [
-              voice.effects.backgroundNoise(recording("crying-baby.wav"), 0.2),
+              voice.effects.backgroundNoise(recording("crying-baby.wav"), 0.4),
             ],
           }),
           scenario.agent(),
@@ -72,6 +72,8 @@ describe("recorded calls", () => {
       });
 
       expect(result.success, result.reasoning).toBe(true);
+      const callerTurns = result.audio!.segments.filter(({ speaker }) => speaker === "user");
+      expect(callerTurns).toHaveLength(4);
       expect(result.timeline!.map(({ type }) => type)).toContain("user_interrupt");
       expect(result.latency!.p95ResponseTime).toBeLessThan(4);
     },

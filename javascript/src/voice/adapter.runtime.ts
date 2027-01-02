@@ -609,7 +609,7 @@ async function awaitAgentTranscript(adapter: VoiceAgentAdapter): Promise<void> {
  * THIS turn's drain. Duck-typed (symmetric with the read) — adapters that do not
  * expose the convention field are left untouched.
  */
-function resetAgentTurnTranscript(adapter: VoiceAgentAdapter): void {
+export function resetAgentTurnTranscript(adapter: VoiceAgentAdapter): void {
   if ("lastAgentTranscript" in (adapter as object)) {
     (adapter as { lastAgentTranscript?: string | null }).lastAgentTranscript =
       null;
@@ -894,7 +894,7 @@ async function drainInner(
     await sleep(HELD_TURN_POLL_MS);
     return true;
   };
-  while (accumulated < hardCeiling) {
+  while (accumulated < hardCeiling && !playback.cancelled) {
     let next: AudioChunk;
     try {
       next = await adapter.receiveAudio(tailSilence);
@@ -908,6 +908,7 @@ async function drainInner(
       terminatedReason = "terminal_chunk";
       break;
     }
+    if (playback.cancelled) break;
     playback.push(next);
     noteReplyText(next);
     chunks.push(next);
@@ -915,6 +916,7 @@ async function drainInner(
     maybeWarnSoftCap();
   }
   while (await stillPlaying());
+  if (playback.cancelled) terminatedReason = "cancelled";
   if (accumulated >= hardCeiling) {
     // Reached the absolute ceiling without a tail-silence / terminal signal — a
     // transport that never signalled end-of-stream. Bounded + warned, never a

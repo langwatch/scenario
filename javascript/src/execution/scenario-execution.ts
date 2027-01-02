@@ -87,6 +87,7 @@ import {
   appendEvent,
   initVoiceExecutorState,
   pickVoiceAdapters,
+  resetAgentTurnTranscript,
   startVoiceAdapters,
   stopVoiceAdapters,
   writeUserSegment,
@@ -123,6 +124,7 @@ import {
   createAudioMessage,
   extractAudio,
   extractTranscript,
+  hasAudio,
   messageHasAudio,
 } from "../voice/messages";
 import { AudioPlaybackSink } from "../voice/playback";
@@ -148,6 +150,9 @@ import type { VoiceExecutorState } from "../voice/voice-executor-state";
  * the script past this.
  */
 const DEFAULT_WAIT_FOR_SPEECH_MS = 15_000;
+
+/** Time past `responseTailSilence` that a cancelled turn gets to end, with its transcription. */
+const CANCELLED_TURN_GRACE_MS = 5000;
 
 /**
  * Manages the execution of a single scenario test.
@@ -1496,7 +1501,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
         return;
       }
     }
-    if (typeof content === "object" && extractAudio(content)) {
+    if (typeof content === "object" && hasAudio(content)) {
       await this.playRecordedTurn(content);
       return;
     }
@@ -1785,12 +1790,13 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
   ): Promise<boolean> {
     const pending = this.pendingAgentTask;
     if (!pending || pending.done) return false;
-    await this.fireUserInterrupt(voicedMessage);
+    const heard = await this.fireUserInterrupt(voicedMessage);
     // Record the barge-in user turn in conversation history so the judge
     // and downstream agents see the correction. Mirrors the recording step in
     // maybeScheduleInterruptedAgentTurn (lines 1539-1543 pattern).
     this.state.addMessage(voicedMessage);
     this.broadcastMessage(voicedMessage);
+    if (heard) this.clearAdapterPendingMessages(heard);
     return true;
   }
 
@@ -2358,13 +2364,14 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       this.interruptBargeInDelayMs = undefined;
       return true;
     }
-    await this.fireUserInterrupt(voicedMessage);
+    const heard = await this.fireUserInterrupt(voicedMessage);
 
     // Record the user interrupt message in the conversation so the judge
     // and subsequent turns see it in context. Mirrors scriptCallAgent's
     // message recording path.
     this.state.addMessage(voicedMessage);
     this.broadcastMessage(voicedMessage);
+    if (heard) this.clearAdapterPendingMessages(heard);
 
     return true;
   }
@@ -2500,11 +2507,15 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
    * inclusive containment in {@link markTruncatedAgentSegments} marks it. This
    * is why we no longer carry a clock-agnostic last-segment workaround AND a
    * cross-clock post-hoc pass (review BLOCKER): one cursor-based mechanism.
+   *
+   * Returns the adapter when the cancelled turn ended before the sound went out.
+   * The answer is then still to come, so the next `agent()` step must not send
+   * the sound again.
    */
   private async fireUserInterrupt(
     voicedMessage: ModelMessage,
     { cancel = true }: { cancel?: boolean } = {},
-  ): Promise<void> {
+  ): Promise<VoiceAgentAdapter | null> {
     // Consume the per-barge-in wait override up front (cleared so a later
     // raw `user()` barge-in can't inherit a stale `interrupt()` budget).
     // Priority: per-barge-in field (set by interrupt() step) → override bag
@@ -2523,8 +2534,10 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
     const pending = this.pendingAgentTask;
     // Precondition (see jsdoc): the sole caller guarantees a live task. Guard
     // defensively rather than emit a bogus event if that ever changes.
-    if (!pending || pending.done) return;
+    if (!pending || pending.done) return null;
     const adapter = this.findVoiceAgentAdapter();
+    let turnEnded = false;
+    let audioSent = false;
 
     // Byte-cursor timestamp for the barge-in. Default for the proceed/raw path;
     // refreshed at the actual barge-in instant in the adapter branch below.
@@ -2594,6 +2607,14 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           // Best-effort: step 2 (push audio) is the load-bearing barge-in.
         }
       }
+      if (nativeFired && agentWasSpeaking) {
+        // End the cancelled turn first, or it would take the answer as its own.
+        playback.cancelled = true;
+        const limitMs = adapter.responseTailSilence * 1000 + CANCELLED_TURN_GRACE_MS;
+        await Promise.race([pending.promise, sleep(limitMs)]);
+        turnEnded = pending.done;
+        if (turnEnded) resetAgentTurnTranscript(adapter);
+      }
 
       // 2. Push the user audio — the bot's VAD detects the overlap and cuts its
       //    reply, even without a native cancel (EL ConvAI, Gemini Live). The
@@ -2602,7 +2623,6 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       //    transport) lands on the cursor BEFORE the barge-in user segment.
       const chunk = extractAudio(voicedMessage);
       const voices = voicesOf(voicedMessage);
-      let audioSent = false;
       if (chunk) {
         const sendStart = playbackNow();
         const cutInFrom = (start: number) => ({
@@ -2678,6 +2698,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
       ...reaction,
       metadata: { source: "barge-in", outcome, native: nativeFired, cancel },
     });
+    return turnEnded && audioSent ? adapter : null;
   }
 
   /**

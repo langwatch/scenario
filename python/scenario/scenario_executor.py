@@ -1271,7 +1271,7 @@ class ScenarioExecutor:
         is a plain string, route through the realtime session's text-input
         channel instead of TTS (per §7.2 L1164-1171).
         """
-        if isinstance(content, dict) and self._extract_audio_from_message(content):
+        if isinstance(content, dict) and self._message_has_audio(content):
             await self._play_recorded_turn(content)
             return
         if isinstance(content, str):
@@ -1376,6 +1376,12 @@ class ScenarioExecutor:
             if isinstance(agent, VoiceAgentAdapter):
                 return agent
         return None
+
+    @staticmethod
+    def _message_has_audio(message) -> bool:
+        from .voice.messages import message_has_audio
+
+        return message_has_audio(message)
 
     @staticmethod
     def _extract_audio_from_message(message):

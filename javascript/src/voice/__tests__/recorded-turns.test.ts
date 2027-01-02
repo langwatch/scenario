@@ -8,14 +8,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { ModelMessage } from "ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PassingJudge } from "./fixtures/passing-judge";
 import { TalkingAgent, tone } from "./fixtures/talking-agent";
 import { VoicedUser } from "./fixtures/voiced-user";
-import type { AgentInput, ScriptStep } from "../../domain";
+import { AgentAdapter, AgentRole, type AgentInput, type ScriptStep } from "../../domain";
 import { ScenarioExecution } from "../../execution/scenario-execution";
-import { agent, audio, interrupt, judge } from "../../script";
+import { agent, audio, interrupt, judge, user } from "../../script";
 import { pcm16ToWav, resolveFfmpegPath } from "../index";
 import { extractAudio } from "../messages";
 
@@ -35,7 +36,12 @@ async function run(
   const reader = new ReadingJudge();
   const agents = [voiceAgent, reader, ...(withSimulator ? [new VoicedUser()] : [])];
   const execution = new ScenarioExecution(
-    { name: "replay", description: "A caller's recording is replayed", agents },
+    {
+      name: "replay",
+      description: "A caller's recording is replayed",
+      agents,
+      voice: { stt: { transcribe: async () => "words" } },
+    },
     [...script, judge()],
     "test-batch-id",
   );
@@ -102,11 +108,42 @@ describe("audio()", () => {
       audio(wav(0.5)),
       agent({ wait: false }),
       audio(wav(0.2)),
+      agent(),
     ]);
 
     expect(voiceAgent.cancels).toBe(1);
     expect(seconds(voiceAgent)).toEqual([0.5, 0.2]);
+    expect(result.audio?.segments.map(({ speaker }) => speaker)).toEqual([
+      "user",
+      "agent",
+      "user",
+      "agent",
+    ]);
     expect(result.timeline?.map(({ type }) => type)).toContain("user_interrupt");
+  });
+
+  it("passes a prebuilt message on unchanged when no agent speaks", async () => {
+    const memo = { role: "user", content: [{ type: "file", mediaType: "audio/wav", data: "AA==" }] };
+    let read: unknown;
+    class ListeningModel extends AgentAdapter {
+      override role = AgentRole.AGENT;
+      async call({ newMessages }: AgentInput) {
+        read = newMessages[0]!.content;
+        return "Heard it.";
+      }
+    }
+    const execution = new ScenarioExecution(
+      {
+        name: "memo",
+        description: "A model reads audio itself",
+        agents: [new ListeningModel(), new PassingJudge()],
+      },
+      [user(memo as ModelMessage), agent(), judge()],
+      "test-batch-id",
+    );
+
+    expect((await execution.execute()).success).toBe(true);
+    expect(read).toEqual(memo.content);
   });
 
   it("applies the audio effects to the recording", async () => {
