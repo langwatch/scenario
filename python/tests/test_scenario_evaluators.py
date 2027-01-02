@@ -830,6 +830,35 @@ class TestRunEvents:
         assert finished[0].to_dict()["results"]["evaluations"][0]["status"] == "failed"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "evaluate_response",
+        [
+            {"status": "pending", "passed": True},
+            {"passed": True},
+            {"status": "processed", "passed": "false"},
+            {"status": "processed", "passed": 1},
+        ],
+    )
+    async def test_invalid_required_evaluator_response_fails_run(
+        self, fake_api: List[Dict[str, Any]]
+    ):
+        result, events = await self._run(
+            [
+                evaluator(
+                    "langevals/exact_match",
+                    mappings={"output": trace.tool_calls("run_sql").last.input, "expected_output": field("golden_sql")},
+                )
+            ]
+        )
+        finished = [event for event in events if isinstance(event, ScenarioRunFinishedEvent)]
+        assert result.success is False
+        assert result.evaluations[0].status == "error"
+        assert result.evaluations[0].passed is None
+        assert "Invalid evaluator response" in (result.evaluations[0].details or "")
+        assert finished[0].to_dict()["status"] == "FAILED"
+        assert finished[0].to_dict()["results"]["verdict"] == "failure"
+
+    @pytest.mark.asyncio
     async def test_skipped_and_error_results_next_to_a_passed_one(self, fake_api: List[Dict[str, Any]]):
         def boom(_: ScenarioState) -> Any:
             raise ValueError("no SQL found")
