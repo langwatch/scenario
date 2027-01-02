@@ -49,7 +49,7 @@ export function pipecatAgent(
 /**
  * OpenAI Realtime agent (the model IS the agent). PRD §4.1 / §5.6.
  *
- * @example scenario.openAIRealtimeAgent({ model: "gpt-realtime-mini", voice: "alloy" })
+ * @example scenario.openAIRealtimeAgent({ model: "gpt-realtime-2.1-mini", voice: "alloy" })
  */
 export function openAIRealtimeAgent(
   init: OpenAIRealtimeAgentAdapterInit = {},
@@ -115,7 +115,7 @@ export function twilioAgent(
 /**
  * Bring-your-own-protocol composable voice agent (STT + LLM + TTS). PRD §5.7.
  *
- * @example scenario.composableAgent({ stt, llm: "openai/gpt-4.1-mini", tts: "openai/nova" })
+ * @example scenario.composableAgent({ stt, llm: "openai/gpt-4.1-mini", tts: "openai/marin" })
  */
 export function composableAgent(
   options: ComposableVoiceAgentOptions,

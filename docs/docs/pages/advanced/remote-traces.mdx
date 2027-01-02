@@ -146,6 +146,7 @@ On timeout or fetch failure, the judge does not silently proceed. A synthetic sp
 
 - `LANGWATCH_API_KEY` must be set (and `LANGWATCH_ENDPOINT` when not using [LangWatch Cloud](https://app.langwatch.ai)); the trace fetch authenticates with the same credentials the scenario uses for reporting.
 - The agent under test must report its traces to the **same LangWatch project** the scenario runs with. If it reports to a different project (or not at all), the fetch finds nothing and trace-dependent criteria come back inconclusive.
+- The agent has to record a span for each kind of call your criteria depend on, for example a database write. In a complete trace, a call without a span counts as a call that was not made.
 
 ---
 

@@ -396,7 +396,7 @@ result = await scenario.run(
             agent_id=os.environ["ELEVENLABS_AGENT_ID"],
             api_key=os.environ["ELEVENLABS_API_KEY"],
         ),
-        scenario.UserSimulatorAgent(voice="openai/nova"),
+        scenario.UserSimulatorAgent(voice="openai/marin"),
         scenario.JudgeAgent(criteria=["Agent greeted warmly"]),
     ],
     script=[scenario.user("Hi"), scenario.agent(), scenario.judge()],

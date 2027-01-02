@@ -34,6 +34,9 @@ BUDGET_MARKERS = (
     "budget_exceeded",
     "budget_scope",
     "ai gateway access is exhausted",
+    # Closes every budget refusal the gateway words itself, also when an example
+    # server passes on only the message.
+    "contact your langwatch admin to raise it",
 )
 
 # A JUnit report from pytest or vitest is kilobytes. Anything past this is not

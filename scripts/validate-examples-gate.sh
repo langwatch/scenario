@@ -75,6 +75,7 @@ while IFS='|' read -r wf verdict detail; do
 done < <(python3 - "$REPO_ROOT" <<'PY'
 import sys, pathlib, yaml
 
+MUST_RUN = "${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--') }}"
 root = pathlib.Path(sys.argv[1])
 # The workflows whose required check the examples suite can block.
 for name in ("python-ci.yml", "javascript-ci.yml"):
@@ -92,6 +93,8 @@ for name in ("python-ci.yml", "javascript-ci.yml"):
             print(f"{name}|raw|'{step.get('name')}' runs the suite directly, so a shared-budget outage blocks every unrelated PR")
         elif "EXAMPLES_TOUCHED" not in env:
             print(f"{name}|noenv|'{step.get('name')}' calls the gate without EXAMPLES_TOUCHED, and the gate refuses to guess")
+        elif " ".join(str(env.get("EXAMPLES_MUST_RUN", "")).split()) != MUST_RUN:
+            print(f"{name}|norelease|'{step.get('name')}' must set EXAMPLES_MUST_RUN to {MUST_RUN}, or a release could go green untested")
         elif "EXAMPLES_REPORT" not in env:
             print(f"{name}|noreport|'{step.get('name')}' calls the gate without EXAMPLES_REPORT, so it cannot classify failures per test")
         elif "$EXAMPLES_REPORT" not in run:

@@ -6,6 +6,7 @@ import {
   ProviderAdaptation,
 } from "./provider-compat";
 import { InvokeLLMParams, InvokeLLMResult } from "./types";
+import { privateProvider, runAbortSignal } from "../tracing/run-context";
 import { Logger } from "../utils/logger";
 
 /**
@@ -32,10 +33,13 @@ export const createLLMInvoker = (
   return async (params) => {
     for (;;) {
       const adapted = applyAdaptations(params, adaptations);
+      const tracer = privateProvider()?.getTracer("ai");
+      const abortSignal = runAbortSignal();
       try {
         return await generate({
           ...adapted,
-          experimental_telemetry: { isEnabled: true },
+          experimental_telemetry: { isEnabled: true, ...(tracer && { tracer }) },
+          ...(abortSignal && { abortSignal }),
         });
       } catch (error) {
         const adaptation = adaptationFor(error, adapted);

@@ -88,7 +88,7 @@ user simulator's TTS pass) from `input.scenarioConfig.voice`, which already arri
 every `AgentAdapter.call()` via `AgentInput.scenarioConfig`. No module-global, no
 `setSttProvider()`, no `scenario.configure({stt})`.
 
-The default provider (OpenAI `gpt-4o-transcribe`) is constructed per-run when `voice.stt`
+The default provider (OpenAI `gpt-transcribe`) is constructed per-run when `voice.stt`
 is unset — a pure default, not shared mutable state.
 
 `scenario.configure({stt})` is removed from the public surface. STT/TTS providers are

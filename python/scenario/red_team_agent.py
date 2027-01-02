@@ -30,6 +30,7 @@ from scenario._utils.utils import await_if_awaitable
 from scenario._utils.provider_compat import ProviderCompat
 
 from ._error_messages import agent_not_configured_error_message
+from .config.model import langwatch_model_refused_for
 from .types import AgentInput, AgentReturnTypes, AgentRole, ScriptStep
 
 
@@ -274,6 +275,8 @@ class RedTeamAgent(AgentAdapter):
 
         if resolved_model is None:
             raise Exception(agent_not_configured_error_message("RedTeamAgent"))
+        langwatch_model_refused_for(resolved_model, "RedTeamAgent")
+        langwatch_model_refused_for(metaprompt_model, "RedTeamAgent")
 
         # Metaprompt model defaults to the main model
         self.metaprompt_model = metaprompt_model or resolved_model

@@ -5,9 +5,11 @@
  * See specs/a2a-agent-adapter.feature and https://a2a-protocol.org/latest/specification/.
  */
 import { randomUUID } from "node:crypto";
-import { context, propagation, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import { SpanKind, SpanStatusCode } from "@opentelemetry/api";
 import { z } from "zod";
 import { AgentAdapter, AgentRole, type AgentInput, type AgentReturnTypes } from "../domain";
+import { buildPropagationHeaders } from "../tracing/propagation";
+import { runTracerProvider } from "../tracing/run-context";
 
 export const A2A_PROTOCOL_VERSION = "1.0";
 const SUPPORTED_BINDINGS = ["JSONRPC", "HTTP+JSON"] as const;
@@ -339,7 +341,7 @@ export class A2AAgent extends AgentAdapter {
       message.taskId = openTask;
     }
 
-    const tracer = trace.getTracer("scenario.a2a");
+    const tracer = runTracerProvider().getTracer("scenario.a2a");
     return tracer.startActiveSpan(
       `invoke_agent ${this.name}`,
       { kind: SpanKind.CLIENT },
@@ -356,7 +358,7 @@ export class A2AAgent extends AgentAdapter {
             "server.address": new URL(iface.url).hostname,
           });
           const headers: Record<string, string> = { "A2A-Version": A2A_PROTOCOL_VERSION };
-          propagation.inject(context.active(), headers);
+          Object.assign(headers, buildPropagationHeaders());
           const result = await this.callMethod(iface, "SendMessage", { message }, headers, sendMessageResultSchema);
           this.openTasks.delete(input.threadId);
           if (result.message) {
