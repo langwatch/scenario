@@ -125,6 +125,17 @@ function collapseDiscoveryHistory(
   return out;
 }
 
+/**
+ * The messages of every step the judge took, each once: within one call, a
+ * step repeats the messages of the steps before it.
+ */
+function stepMessages(completion: InvokeLLMResult): ModelMessage[] {
+  const messages = (completion.steps ?? []).flatMap(
+    (step) => step.response.messages
+  );
+  return [...new Map(messages.map((m) => [JSON.stringify(m), m])).values()];
+}
+
 import {
   buildFinishTestTool,
   mergeCriteriaArgs,
@@ -976,9 +987,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
       // itself (the system prompt and the criteria block).
       const discoveryHistory: ModelMessage[] = [
         ...(params.messages ?? []),
-        ...(completion.steps ?? []).flatMap((step) => [
-          ...step.response.messages,
-        ]),
+        ...stepMessages(completion),
       ];
       return {
         decision: "exhausted",
@@ -1229,7 +1238,9 @@ export class JudgeAgent extends JudgeAgentAdapter {
         !exhaustedEntry &&
         !this.completionCalledTool(completion, "finish_test")
       ) {
-        // Discovery ran out of steps without the verdict: pin finish_test.
+        // Discovery ended without the verdict: pin finish_test, with what the
+        // judge read, which generateText leaves on the steps only.
+        params.messages = [...messages, ...stepMessages(completion)];
         completion = await this.forceVerdict(params);
         verdictWasForced = true;
       }

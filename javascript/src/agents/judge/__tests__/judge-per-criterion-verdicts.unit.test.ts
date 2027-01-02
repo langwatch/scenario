@@ -187,6 +187,12 @@ function makeTraceJudge({
   return { agent, calls };
 }
 
+/** The spans whose content is in the prompt, one entry per occurrence. */
+function spansIn(call: ModelCall): number[] {
+  const matches = JSON.stringify(call.prompt).matchAll(/content-of-span-(\d+)\./g);
+  return [...matches].map((match) => Number(match[1]));
+}
+
 /** Both `ai` behaviours, in the decision call and in the verdict call. */
 function skippingRuns({
   spanCount,
@@ -1037,29 +1043,26 @@ describeFeature(
     Scenario(
       "Plain text after a trace discovery step is asked once more and keeps what was read",
       ({ Given, When, Then, And }) => {
-        const runs = [false, true].map((throwsOnSkip) => ({
-          ...makeTraceJudge({
-            spanCount: 200,
-            replies: [
-              expandSpan(7),
-              "plain text",
-              expandSpan(8),
-              expandSpan(9),
-              FINISH,
-            ],
-            throwsOnSkip,
-          }),
-          result: undefined as JudgeResult | null | undefined,
-        }));
+        const runs = skippingRuns({
+          spanCount: 200,
+          replies: [
+            expandSpan(7),
+            "plain text",
+            expandSpan(8),
+            expandSpan(9),
+            FINISH,
+          ],
+        });
 
         Given(
           "a large trace and a model that answers with plain text after reading one span",
           () => undefined
         );
 
-        When("the judge runs mid-conversation", async () => {
-          for (const run of runs) run.result = await run.agent.call(createInput());
-        });
+        When(
+          "the judge decides mid-conversation and on a judgment request",
+          () => runAll(runs)
+        );
 
         Then(
           "the next call carries the span that was read and a reminder to call one of the tools",
@@ -1091,17 +1094,60 @@ describeFeature(
         });
 
         And(
-          "the forced verdict sees the spans read before and after the reminder",
+          "the forced verdict sees each span read before and after the reminder once",
           () => {
             for (const { calls, result } of runs) {
-              const prompt = JSON.stringify(calls[4]!.prompt);
-              for (const index of [7, 8, 9]) {
-                expect(prompt).toContain(`content-of-span-${index}.`);
-              }
+              expect(spansIn(calls[4]!)).toEqual([7, 8, 9]);
               expect(result?.success).toBe(true);
             }
           }
         );
+      }
+    );
+
+    Scenario(
+      "The forced verdict sees every span the judge read, once",
+      ({ Given, When, Then, And }) => {
+        const runs = skippingRuns({
+          spanCount: 200,
+          replies: [
+            expandSpan(7),
+            expandSpan(8),
+            expandSpan(9),
+            {
+              tool: "finish_test",
+              input: finishWith(["passed", undefined]).toolCalls[0]!.input,
+            },
+            FINISH,
+          ],
+        });
+
+        Given(
+          "a large trace and a model that reads spans until the steps run out",
+          () => undefined
+        );
+
+        When(
+          "the judge decides mid-conversation and on a judgment request",
+          () => runAll(runs)
+        );
+
+        Then("the forced verdict call holds each span that was read once", () => {
+          for (const { calls } of runs) {
+            expect(calls).toHaveLength(5);
+            expect(calls[3]!.tools!.map((tool) => tool.name)).toEqual([
+              "finish_test",
+            ]);
+            expect(spansIn(calls[3]!)).toEqual([7, 8, 9]);
+          }
+        });
+
+        And("so does the question about a criterion it left out", () => {
+          for (const { calls, result } of runs) {
+            expect(spansIn(calls[4]!)).toEqual([7, 8, 9]);
+            expect(result?.success).toBe(true);
+          }
+        });
       }
     );
 

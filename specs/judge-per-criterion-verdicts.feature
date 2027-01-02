@@ -127,10 +127,17 @@ Feature: Per-criterion judge verdicts
   @unit
   Scenario: Plain text after a trace discovery step is asked once more and keeps what was read
     Given a large trace and a model that answers with plain text after reading one span
-    When the judge runs mid-conversation
+    When the judge decides mid-conversation and on a judgment request
     Then the next call carries the span that was read and a reminder to call one of the tools
     And both tries share one budget of discovery steps
-    And the forced verdict sees the spans read before and after the reminder
+    And the forced verdict sees each span read before and after the reminder once
+
+  @unit
+  Scenario: The forced verdict sees every span the judge read, once
+    Given a large trace and a model that reads spans until the steps run out
+    When the judge decides mid-conversation and on a judgment request
+    Then the forced verdict call holds each span that was read once
+    And so does the question about a criterion it left out
 
   @unit
   Scenario: A second skipped call during trace discovery goes to the forced verdict
