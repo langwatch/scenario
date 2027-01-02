@@ -99,7 +99,7 @@ import litellm
 import langwatch
 import langwatch.telemetry.context
 from langwatch.telemetry.tracing import LangWatchTrace
-from opentelemetry import propagate
+from opentelemetry import context, propagate
 from scenario._tracing.sdk_metadata import (
     ATTR_SCENARIO_SDK_NAME,
     ATTR_SCENARIO_SDK_VERSION,
@@ -180,6 +180,7 @@ class ScenarioExecutor:
     _agent_times: Dict[int, float] = {}
     _events: Subject
     _trace: LangWatchTrace
+    _turn_context: Optional[context.Context] = None
     _ffmpeg_playback: Optional["FfmpegPlayback"] = None
 
     event_bus: ScenarioEventBus
@@ -544,6 +545,7 @@ class ScenarioExecutor:
                 "scenario.turn": self._state.current_turn,
             },
         ).__enter__()
+        self._turn_context = context.get_current()
 
         if self._trace.root_span is not None:
             attrs = {
@@ -1073,6 +1075,10 @@ class ScenarioExecutor:
         from .voice.adapter import VoiceAgentAdapter
         from .voice._telemetry import voice_span
 
+        # The verdict closes the last turn before disconnect. Keep its context
+        # local so a later run that fails during connect cannot reuse it.
+        parent = self._turn_context
+        self._turn_context = None
         for agent in self.agents:
             if not isinstance(agent, VoiceAgentAdapter):
                 continue
@@ -1083,6 +1089,7 @@ class ScenarioExecutor:
                 with voice_span(
                     "voice.adapter.disconnect",
                     {"voice.adapter.class": type(agent).__name__},
+                    parent=parent,
                 ):
                     await agent.disconnect()
             except Exception:
