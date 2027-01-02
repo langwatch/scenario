@@ -198,6 +198,10 @@ export class VoiceRecordingRuntime implements VoiceRecording {
           if (evt.type === "agent_start_speaking" && evt.latency !== undefined) {
             e.latency = evt.latency;
           }
+          if (evt.type === "user_interrupt") {
+            if (evt.timeToSilence !== undefined) e.time_to_silence = evt.timeToSilence;
+            if (evt.keptTalking !== undefined) e.kept_talking = evt.keptTalking;
+          }
           return e;
         });
 

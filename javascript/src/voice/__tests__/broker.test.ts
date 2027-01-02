@@ -424,6 +424,28 @@ describe("given a socket that needs a credential", () => {
     expect(warn.mock.calls.map(String).join(" ")).toMatch(/not billed/);
   });
 
+  it("names only the host of the gateway in its messages", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const dialWith = (status: number) =>
+      acquireRealtimeSocketKey(
+        { baseUrl: "https://user:secret@gateway.example/v1", apiKey: "vk-lw" },
+        fallback,
+        {
+          model: "gpt-realtime",
+          fetchImpl: (async () =>
+            new Response("no", { status })) as unknown as typeof fetch,
+          noCredentialMessage,
+        },
+      );
+
+    await expect(dialWith(402)).rejects.toThrow("the gateway at gateway.example refused");
+    await dialWith(404);
+
+    const warning = warn.mock.calls.map(String).join(" ");
+    expect(warning).toContain("not found at gateway.example;");
+    expect(warning).not.toContain("user:");
+  });
+
   it("dials directly with no mint attempt when there is no endpoint", async () => {
     await expect(
       acquireRealtimeSocketKey(null, fallback, {

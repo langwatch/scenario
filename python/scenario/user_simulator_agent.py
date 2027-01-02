@@ -19,6 +19,7 @@ from scenario.cache import scenario_cache
 from scenario.agent_adapter import AgentAdapter
 from scenario._utils.utils import reverse_roles
 from scenario.config import ModelConfig, ScenarioConfig
+from scenario.config.model import langwatch_model_refused_for
 
 from ._error_messages import agent_not_configured_error_message
 from ._utils.provider_compat import ProviderCompat
@@ -108,12 +109,12 @@ class UserSimulatorAgent(AgentAdapter):
 
         # Basic user simulator with default behavior
         user_sim = scenario.UserSimulatorAgent(
-            model="openai/gpt-4.1-mini"
+            model="openai/gpt-6-luna"
         )
 
         # Customized user simulator
         custom_user_sim = scenario.UserSimulatorAgent(
-            model="openai/gpt-4.1-mini",
+            model="openai/gpt-6-luna",
             temperature=0.3,
             system_prompt="You are a technical user who asks detailed questions"
         )
@@ -167,7 +168,7 @@ class UserSimulatorAgent(AgentAdapter):
         Initialize a user simulator agent.
 
         Args:
-            model: LLM model identifier (e.g., "openai/gpt-4.1-mini").
+            model: LLM model identifier (e.g., "openai/gpt-6-luna").
                    If not provided, uses the default model from global configuration.
             api_base: Optional base URL where the model is hosted. If not provided,
                       uses the base URL from global configuration.
@@ -191,11 +192,11 @@ class UserSimulatorAgent(AgentAdapter):
         Example:
             ```
             # Basic user simulator
-            user_sim = UserSimulatorAgent(model="openai/gpt-4.1-mini")
+            user_sim = UserSimulatorAgent(model="openai/gpt-6-luna")
 
             # User simulator with custom persona
             expert_user = UserSimulatorAgent(
-                model="openai/gpt-4.1-mini",
+                model="openai/gpt-6-luna",
                 temperature=0.2,
                 system_prompt='''
                 You are an expert software developer testing an AI coding assistant.
@@ -269,6 +270,7 @@ class UserSimulatorAgent(AgentAdapter):
 
         if not hasattr(self, "model"):
             raise Exception(agent_not_configured_error_message("UserSimulatorAgent"))
+        langwatch_model_refused_for(self.model, "UserSimulatorAgent")
 
     async def call(
         self,

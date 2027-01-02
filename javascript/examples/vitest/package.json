@@ -15,6 +15,7 @@
   "license": "ISC",
   "devDependencies": {
     "@amiceli/vitest-cucumber": "^7.0.0",
+    "@types/ws": "^8.18.1",
     "concurrently": "^10.0.5",
     "dotenv": "^17.2.3",
     "dotenv-cli": "^11.0.0",
@@ -25,11 +26,13 @@
     "@ai-sdk/xai": "3.0.50",
     "@langwatch/scenario": "workspace:*",
     "@openai/agents": "^0.16.0",
+    "@opentelemetry/exporter-trace-otlp-http": "0.301.1",
     "ai": "^6.0.0",
     "express": "^5.1.0",
     "openai": "^6.9.1",
     "vite": "^8.2.1",
-    "vitest": "^4.0.14",
+    "vitest": "^4.1.12",
+    "ws": "^8.23.4",
     "zod": "^4.1.13"
   }
 }

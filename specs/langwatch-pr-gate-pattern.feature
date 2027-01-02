@@ -8,7 +8,7 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     Given the scenario repository on branch `main`
     And the existing workflows `approval-or-hotfix.yml`, `low-risk-evaluation.yml`, `python-ci.yml`, `javascript-ci.yml`, `docs-ci.yml`
     And the existing required status check `check-approval-or-label` on branch protection
-    And the existing secret `LOW_RISK_OPENAI_API_KEY`
+    And the secret `PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY`, a LangWatch AI Gateway virtual key
 
   # ============================================================
   # Cross-cutting (X1..X5) — apply to every PR in the 4-PR sequence
@@ -29,11 +29,12 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     And no reference uses a floating tag like `@v3` or `@main`
 
   @unit
-  Scenario: The existing OpenAI secret name is reused without rotation
-    Given the new `pr-auto-approve.yml` workflow
-    When secret references are inspected
-    Then it references `LOW_RISK_OPENAI_API_KEY`
-    And no PR in the sequence renames, rotates, or introduces a new OpenAI secret name
+  Scenario: The evaluation goes through the LangWatch AI Gateway with a virtual key
+    Given the `pr-auto-approve.yml` workflow
+    When secret references and request URLs are inspected
+    Then it references `PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY`
+    And it calls `https://gateway.langwatch.ai/v1/chat/completions`
+    And it never calls `api.openai.com` directly
 
   @unit
   Scenario: Policy content is untouched across the sequence
@@ -57,20 +58,32 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     Given PR #1 introduces `.github/workflows/pr-auto-approve.yml`
     When the workflow's `on:` block is inspected
     Then it triggers on `pull_request_target`
-    And its `types` list equals `[opened, synchronize, reopened, labeled, unlabeled]`
+    And its `types` list equals `[opened, synchronize, reopened, labeled, unlabeled, edited]`
 
   @integration
   Scenario: preflight job skips fork PRs
     Given a pull_request_target event from a fork
     When the `preflight` job is evaluated
-    Then its `if:` condition is `github.event.pull_request.head.repo.full_name == github.repository`
+    Then its `if:` condition starts with `github.event.pull_request.head.repo.full_name == github.repository`
     And subsequent jobs do not run
 
   @integration
   Scenario: Decision tree order is preserved verbatim from the reference
     Given a PR with no prior approvals and no `firefighting` label
     When the workflow evaluates approval status for the current `head_sha`
-    Then the order of branches is exactly: (a) bot already approved current head_sha → no-op, (b) other approval (human or non-self bot) on current head_sha → no-op, (c) `firefighting` label present → bot APPROVE skipping evaluation, (d) otherwise → LLM evaluation
+    Then the order of branches is exactly: (a) bot already approved current head_sha → no-op, (b) other approval (human or non-self bot) on current head_sha → no-op, (c) `firefighting` label present → bot APPROVE skipping evaluation, (d) a `cve-monitor-signature:` line in the body → the cve-monitor-deps checks, which approve and skip evaluation or comment the failed rule, (e) otherwise → LLM evaluation
+
+  @integration
+  Scenario: A signed CVE Monitor dependency-only PR is approved without the LLM
+    Given a PR by laze-agents[bot] from the same repository into the default branch
+    And its body has a `cve-monitor-signature:` line that verifies over "<owner/repo>#<pr>:<head sha>" with `.github/cve-monitor-pr-signing.pub.pem` from the default branch
+    And every change only moves the version of an existing dependency or pins one the lockfile already has, within its major or out of 0.x, with lockfile sources on the registries only and every new version at least 7 days old
+    And each version that changes stays at one place of its whole file, its table and key, which is a dependency
+    And each manifest and lockfile it changes is a regular file of plain text of a limited length that the rules can read in full
+    And a range counts only when every lockfile in the manifest's folder records it for the same table or list
+    When the `cve-monitor-deps` job runs on default-branch code with the diff read through the API
+    Then the bot APPROVEs the head sha and the LLM evaluation is skipped
+    But when any of those rules fails, it comments the failed rule, approves nothing, and the LLM evaluation runs, which never approves a laze-agents[bot] PR
 
   @integration
   Scenario: Bot no-ops when it has already approved the current head_sha
@@ -94,10 +107,10 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     And the firefighting job has no `needs:` dependency on the `evaluate` job
 
   @unit
-  Scenario: Evaluate job checks out the base SHA, not the PR head
+  Scenario: Evaluate job checks out the default branch, not the PR head
     Given the `evaluate` job in `pr-auto-approve.yml`
     When the checkout step is inspected
-    Then it uses `ref: ${{ github.event.pull_request.base.sha }}`
+    Then it uses `ref: refs/heads/${{ github.event.repository.default_branch }}`
     And it does not check out the PR head SHA
 
   @unit
@@ -150,6 +163,15 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     And that job dismisses the bot's firefighting APPROVE review matching by exact review body
 
   @unit
+  Scenario: Changing the base branch dismisses the bot's approvals
+    Given the bot approved a PR
+    When the base branch of the PR changes (`action == 'edited'` with `changes.base`)
+    Then only the `dismiss-approvals-on-base-change` job runs, with write access to pull requests alone
+    And that job dismisses every APPROVE review of the bot and leaves the reviews of people
+    And that job fails while an APPROVE review of the bot is left
+    And a run that started on the earlier base submits no APPROVE review
+
+  @unit
   Scenario: PR #1 does not modify branch protection on main
     Given the diff of PR #1
     When the repository's branch protection settings for `main` are inspected
@@ -159,7 +181,9 @@ Feature: Adopt langwatch/langwatch PR gate pattern
   Scenario: PR #1 uses the expected concurrency keying
     Given the `concurrency:` block of `pr-auto-approve.yml`
     When the keying is inspected
-    Then `group` equals `pr-auto-approve-${{ github.event.pull_request.number }}`
+    Then `group` starts with `pr-auto-approve-${{ github.event.pull_request.number }}`
+    And an edit that is not a body change on a PR carrying a CVE Monitor signature line gets a group of its own
+    And a change of the base branch gets a group of its own
     And `cancel-in-progress` equals `true`
 
   @unit

@@ -2,13 +2,13 @@
  * Message Sanitization for AI SDK v5
  *
  * AI SDK v5 doesn't support audio file parts in message content,
- * so this utility converts audio data to text transcriptions using Whisper.
+ * so this utility converts audio data to text transcriptions.
  *
  * Use this when passing audio conversations to judge agents or other
  * components that expect text-only content.
  *
  * Features:
- * - Automatic audio transcription via OpenAI Whisper
+ * - Automatic audio transcription via OpenAI
  * - Caching to avoid re-transcribing the same audio
  * - Graceful fallback for transcription errors
  */
@@ -26,7 +26,7 @@ const cache = new Map<string, string>();
  *
  * Process:
  * 1. Scans all message content for audio file parts
- * 2. Transcribes audio using OpenAI Whisper (with caching)
+ * 2. Transcribes audio using OpenAI (with caching)
  * 3. Replaces audio parts with transcribed text
  * 4. Returns sanitized messages compatible with AI SDK v5
  *
@@ -66,7 +66,7 @@ export async function sanitizeMessagesForV5(
 }
 
 /**
- * Transcribes audio data to text using OpenAI Whisper
+ * Transcribes audio data to text using OpenAI
  *
  * @param audioData - Base64-encoded audio data
  * @returns Transcribed text, or error placeholder if transcription fails
@@ -74,9 +74,9 @@ export async function sanitizeMessagesForV5(
 async function transcribeAudio(audioData: string): Promise<string> {
   try {
     const openaiClient = new OpenAI();
-    // Convert base64 audio to File object for Whisper API
+    // Convert base64 audio to File object for the transcription API
     const response = await openaiClient.audio.transcriptions.create({
-      model: "whisper-1",
+      model: "gpt-transcribe",
       file: new File([Buffer.from(audioData, "base64")], "audio.wav", {
         type: "audio/wav",
       }),

@@ -301,7 +301,7 @@ async def _run_echo_test(
     # User simulator with voice so _generate_text runs (free-running).
     user_sim = UserSimulatorAgent(
         model="openai/gpt-4.1-mini",
-        voice="openai/nova",
+        voice="openai/marin",
     )
 
     # Stub TTS so we don't need a real OpenAI TTS key.
@@ -653,7 +653,7 @@ async def test_multi_turn_agent_user_agent():
 
             user_sim = UserSimulatorAgent(
                 model="openai/gpt-4.1-mini",
-                voice="openai/nova",
+                voice="openai/marin",
             )
 
             result = await scenario.arun(
@@ -719,7 +719,7 @@ async def test_no_spurious_response_create_on_user_first():
 
     user_sim = UserSimulatorAgent(
         model="openai/gpt-4.1-mini",
-        voice="openai/nova",
+        voice="openai/marin",
     )
 
     with patch("scenario.voice.synthesize") as mock_tts:

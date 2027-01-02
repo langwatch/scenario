@@ -21,7 +21,7 @@ input to the next.
 
 ```python [python]
 scenario.UserSimulatorAgent(
-    voice="openai/nova",
+    voice="openai/marin",
     audio_effects=[
         scenario.effects.background_noise("cafe", volume=0.4),
         scenario.effects.phone_quality(),
@@ -33,7 +33,7 @@ scenario.UserSimulatorAgent(
 import scenario, { voice } from "@langwatch/scenario";
 
 scenario.userSimulatorAgent({
-  voice: "openai/nova",
+  voice: "openai/marin",
   audioEffects: [
     voice.effects.backgroundNoise("cafe", 0.4),
     voice.effects.phoneQuality(),

@@ -30,7 +30,7 @@ beforeAll(async () => {
 
           // Use real LLM to generate response
           const result = await generateText({
-            model: openai("gpt-5-mini"),
+            model: openai("gpt-6-luna"),
             messages: [
               {
                 role: "system",
@@ -53,7 +53,7 @@ beforeAll(async () => {
         } catch (error) {
           console.error(error);
           res.writeHead(500, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "Internal server error" }));
+          res.end(JSON.stringify({ error: String(error) }));
         }
       });
     } else {
@@ -105,7 +105,7 @@ describe("Testing Remote Agents - JSON Response", () => {
         });
 
         if (!response.ok) {
-          throw new Error(`Remote agent returned HTTP ${response.status}`);
+          throw new Error(`Remote agent returned HTTP ${response.status}: ${await response.text()}`);
         }
 
         // Parse JSON response and return the agent's message
@@ -119,9 +119,9 @@ describe("Testing Remote Agents - JSON Response", () => {
       name: "Weather inquiry via HTTP",
       description: "User asks about weather through HTTP API",
       agents: [
-        scenario.userSimulatorAgent({ model: openai("gpt-5-mini") }),
+        scenario.userSimulatorAgent({ model: openai("gpt-6-luna") }),
         jsonAgentAdapter,
-        scenario.judgeAgent({ model: openai("gpt-5-mini") }),
+        scenario.judgeAgent({ model: openai("gpt-6-luna") }),
       ],
       script: [
         scenario.user("What's the weather like today in Paris? Be specific."),

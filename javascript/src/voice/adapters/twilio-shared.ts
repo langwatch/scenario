@@ -297,7 +297,8 @@ export type MediaStreamEventName =
   | "media"
   | "stop"
   | "dtmf"
-  | "mark";
+  | "mark"
+  | "clear";
 
 /** Parsed Twilio Media Streams event. */
 export interface MediaStreamEvent {
@@ -324,6 +325,7 @@ const KNOWN_EVENTS = new Set<MediaStreamEventName>([
   "stop",
   "dtmf",
   "mark",
+  "clear",
 ]);
 
 /**
@@ -395,7 +397,7 @@ export function parseMediaStreamFrame(text: string): MediaStreamEvent | null {
     return { event: "start", streamSid, callSid, customParameters };
   }
 
-  // connected, stop — no payload-specific fields.
+  // connected, stop, clear — no payload-specific fields.
   return { event: event as MediaStreamEventName, streamSid, callSid };
 }
 

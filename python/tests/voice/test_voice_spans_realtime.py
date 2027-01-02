@@ -342,7 +342,7 @@ async def test_rconnect_stamps_realtime_vendor_attrs_on_connect_span():
     test, test_voice_spans_elevenlabs.py)."""
     exporter = _install_in_memory_provider()
     adapter = OpenAIRealtimeAgentAdapter(
-        model="gpt-realtime-mini",
+        model="gpt-realtime-2.1-mini",
         voice="alloy",
         tools=[{"type": "function", "name": "noop"}],
         # connect() refuses to dial with no credential at all, so the key is
@@ -357,7 +357,7 @@ async def test_rconnect_stamps_realtime_vendor_attrs_on_connect_span():
 
     connect = _by_name(exporter.get_finished_spans())["voice.adapter.connect"]
     assert attrs(connect)["voice.adapter.class"] == "OpenAIRealtimeAgentAdapter"
-    assert attrs(connect)["voice.realtime.model"] == "gpt-realtime-mini"
+    assert attrs(connect)["voice.realtime.model"] == "gpt-realtime-2.1-mini"
     assert attrs(connect)["voice.realtime.voice"] == "alloy"
     assert attrs(connect)["voice.realtime.session_type"] == "realtime"
     assert int_attr(connect, "voice.realtime.tool_count") == 1

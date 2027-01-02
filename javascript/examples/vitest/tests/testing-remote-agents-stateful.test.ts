@@ -41,7 +41,7 @@ beforeAll(async () => {
 
           // Generate response with full history
           const result = await generateText({
-            model: openai("gpt-5-mini"),
+            model: openai("gpt-6-luna"),
             messages: [
               {
                 role: "system",
@@ -68,7 +68,7 @@ beforeAll(async () => {
         } catch (error) {
           console.error(error);
           res.writeHead(500, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "Internal server error" }));
+          res.end(JSON.stringify({ error: String(error) }));
         }
       });
     } else {
@@ -120,7 +120,7 @@ describe("Testing Remote Agents - Stateful with Thread ID", () => {
           }),
         });
         if (!response.ok) {
-          throw new Error(`Remote agent returned HTTP ${response.status}`);
+          throw new Error(`Remote agent returned HTTP ${response.status}: ${await response.text()}`);
         }
         return ((await response.json()) as { response: string }).response;
       },
@@ -131,9 +131,9 @@ describe("Testing Remote Agents - Stateful with Thread ID", () => {
       description:
         "User asks about Paris, then asks a follow-up question that requires context from the previous answer",
       agents: [
-        scenario.userSimulatorAgent({ model: openai("gpt-5-mini") }),
+        scenario.userSimulatorAgent({ model: openai("gpt-6-luna") }),
         statefulAdapter,
-        scenario.judgeAgent({ model: openai("gpt-5-mini") }),
+        scenario.judgeAgent({ model: openai("gpt-6-luna") }),
       ],
       script: [
         scenario.user("Tell me about visiting Paris"),

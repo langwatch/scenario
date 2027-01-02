@@ -1,5 +1,90 @@
 # Changelog
 
+## [2.1.1](https://github.com/langwatch/scenario/compare/javascript/v2.1.0...javascript/v2.1.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **security:** fix CVE-2026-137199, CVE-2025-69264, CVE-2026-150301 and 83 more (cross-spawn, pnpm, hono, ws, starlette) ([#1124](https://github.com/langwatch/scenario/issues/1124)) ([f7c45a4](https://github.com/langwatch/scenario/commit/f7c45a4c3d991d70f454ef0d6b309a6c418ffbed))
+* **voice:** keep the decimal point when checking OpenAI speech ([#1127](https://github.com/langwatch/scenario/issues/1127)) ([26e69e5](https://github.com/langwatch/scenario/commit/26e69e56a68250a9586ccb0d68952bbd2ae2b1be))
+
+## [2.1.0](https://github.com/langwatch/scenario/compare/javascript/v2.0.0...javascript/v2.1.0) (2026-12-27)
+
+
+### Features
+
+* **javascript:** add @langwatch/scenario/eve and run scenarios inside a host framework ([#1120](https://github.com/langwatch/scenario/issues/1120)) ([4029d2b](https://github.com/langwatch/scenario/commit/4029d2b0d8e892fd4e7a5fd56045276624602e80))
+* judge with langwatch/judge-preview using only a LangWatch API key ([#1106](https://github.com/langwatch/scenario/issues/1106)) ([dc6cfef](https://github.com/langwatch/scenario/commit/dc6cfef2f3cc231eda1fe2f0d207355913f3c455))
+
+
+### Bug Fixes
+
+* **examples:** default the A2A example model to gpt-6-luna ([#1095](https://github.com/langwatch/scenario/issues/1095)) ([ea207c7](https://github.com/langwatch/scenario/commit/ea207c7d24c2dea49d4dbec53c0afddb8c62d2ce))
+* **security:** fix 33 advisories (filelock, undici) ([#1082](https://github.com/langwatch/scenario/issues/1082)) ([8e0d092](https://github.com/langwatch/scenario/commit/8e0d092a446aba62a2dea1b7379793a681bc2314))
+* **security:** fix CVE-2026-137194, CVE-2026-137193, CVE-2026-137201 (protobufjs, semver) ([#1123](https://github.com/langwatch/scenario/issues/1123)) ([f841d4d](https://github.com/langwatch/scenario/commit/f841d4d9404059a542a4a2a9593d5ba277bb068b))
+* **security:** fix CVE-2026-140097 (vite) ([#1109](https://github.com/langwatch/scenario/issues/1109)) ([44c3c8d](https://github.com/langwatch/scenario/commit/44c3c8d83e67aca77de3ef0b3cdd52125df3f4c7))
+* **security:** fix GHSA-37g9-w4hg-h9qr (ws) ([#1099](https://github.com/langwatch/scenario/issues/1099)) ([70d89a1](https://github.com/langwatch/scenario/commit/70d89a1f52041f99303ee99b73f6d533b7d871e7))
+* **security:** fix GHSA-w7p6-25gg-jppr and GHSA-6m5v-9gmr-5665 (ws, websockets) ([#1108](https://github.com/langwatch/scenario/issues/1108)) ([25354af](https://github.com/langwatch/scenario/commit/25354affca54d8724b06945213c60ebcb718ef51))
+* **security:** raise @opentelemetry/core, litellm and python-multipart ([#1094](https://github.com/langwatch/scenario/issues/1094)) ([c552bdd](https://github.com/langwatch/scenario/commit/c552bdd429e97c9acc3b1d64a1c17a0d63582a45))
+* **security:** sprint fixes for 41 advisories (litellm, pydantic-ai-slim, httpx2, pydantic) ([#1101](https://github.com/langwatch/scenario/issues/1101)) ([2b3664b](https://github.com/langwatch/scenario/commit/2b3664bb7898a8f1792b7a9fb2ae5236e8a49409))
+* **voice:** move the default OpenAI voice models off the ones being switched off ([#1119](https://github.com/langwatch/scenario/issues/1119)) ([6c60529](https://github.com/langwatch/scenario/commit/6c60529f7616c3f3cb49d979dd525bfa96197026))
+
+
+### Documentation
+
+* **javascript:** say what Scenario does for an eve project ([#1121](https://github.com/langwatch/scenario/issues/1121)) ([e539496](https://github.com/langwatch/scenario/commit/e5394966efb0f3ebde106a8c779f5ea71f76ed5d))
+
+## [2.0.0](https://github.com/langwatch/scenario/compare/javascript/v1.8.3...javascript/v2.0.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **javascript:** run on OpenTelemetry JS 3.x and require langwatch 3.x ([#1059](https://github.com/langwatch/scenario/issues/1059))
+
+### Features
+
+* **javascript:** run on OpenTelemetry JS 3.x and require langwatch 3.x ([#1059](https://github.com/langwatch/scenario/issues/1059)) ([3b97ab8](https://github.com/langwatch/scenario/commit/3b97ab835e9bf4af42a9bd979df3e50a5e9f3737))
+
+## [1.8.3](https://github.com/langwatch/scenario/compare/javascript/v1.8.2...javascript/v1.8.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **security:** raise litellm to 1.112.2, cross-spawn to 7.1 and pyarrow to 26 ([#1079](https://github.com/langwatch/scenario/issues/1079)) ([4729215](https://github.com/langwatch/scenario/commit/47292151b0e71bdc407e839028e74ff1bef89ed6))
+
+## [1.8.2](https://github.com/langwatch/scenario/compare/javascript/v1.8.1...javascript/v1.8.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* make red-team tests work on a fresh install and on gpt-6 models, move the repository to gpt-6-luna ([#1039](https://github.com/langwatch/scenario/issues/1039)) ([28da17f](https://github.com/langwatch/scenario/commit/28da17fedb6752a75a6ec9f10322fc34dd73432b))
+* **security:** close 314 of 324 JS alerts across the scenario workspaces ([#873](https://github.com/langwatch/scenario/issues/873)) ([316cf06](https://github.com/langwatch/scenario/commit/316cf0633a7deb4ffb4281921290db225123f382))
+* **security:** move @langwatch/scenario to zod 4.6.6 and @ag-ui/core 1.0, raise minimatch and glob ([#1070](https://github.com/langwatch/scenario/issues/1070)) ([6cb4093](https://github.com/langwatch/scenario/commit/6cb4093a48773f41f9ab1ebd0b7cb819336fd78a))
+
+
+### Documentation
+
+* dompurify 3.4.17 (one CRITICAL, one HIGH, one LOW covering ([316cf06](https://github.com/langwatch/scenario/commit/316cf0633a7deb4ffb4281921290db225123f382))
+
+## [1.8.1](https://github.com/langwatch/scenario/compare/javascript/v1.8.0...javascript/v1.8.1) (2026-11-22)
+
+
+### Bug Fixes
+
+* **judge:** grep_trace pages past the first 5 matches in a long line ([#1061](https://github.com/langwatch/scenario/issues/1061)) ([e94e913](https://github.com/langwatch/scenario/commit/e94e9135f8cac6e8314372fa8a5724762cb3fa66))
+
+## [1.8.0](https://github.com/langwatch/scenario/compare/javascript/v1.7.0...javascript/v1.8.0) (2026-11-21)
+
+
+### Features
+
+* test any A2A agent from its Agent Card with A2AAgent ([#1055](https://github.com/langwatch/scenario/issues/1055)) ([50abd23](https://github.com/langwatch/scenario/commit/50abd23236e9634481d62d88e5458dc49749ba8a))
+
+
+### Bug Fixes
+
+* **judge:** recompute numbers, reach deep trace text and wait out exporter batches ([#1054](https://github.com/langwatch/scenario/issues/1054)) ([9047e7f](https://github.com/langwatch/scenario/commit/9047e7fae71ff97292523e8611996f99896c9482))
+
 ## [1.7.0](https://github.com/langwatch/scenario/compare/javascript/v1.6.0...javascript/v1.7.0) (2026-10-07)
 
 

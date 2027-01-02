@@ -65,12 +65,12 @@ javascript/src/
 │   ├── recording.runtime.ts                (new)  accumulates segments/timeline during a run
 │   ├── recording.types.ts                  (new)  VoiceRecording / VoiceEvent / LatencyMetrics
 │   ├── voice-executor-state.ts             (new)  recording/timeline/latency fields → merge into ScenarioExecutionState
-│   ├── voice-models.ts                     (new)  provider/voice string routing ("openai/nova")
+│   ├── voice-models.ts                     (new)  provider/voice string routing ("openai/marin")
 │   │
 │   ├── stt/                            ⚠   (moved — was a single stt.ts; one file per provider)
 │   │   ├── index.ts                        (new)
 │   │   ├── stt-provider.ts                 (new)  STTProvider interface + resolve-from-config  (replaces global setSttProvider/getSttProvider — removed)
-│   │   ├── openai-stt.ts                    (moved) OpenAISTTProvider (default: gpt-4o-transcribe)
+│   │   ├── openai-stt.ts                    (moved) OpenAISTTProvider (default: gpt-transcribe)
 │   │   └── elevenlabs-stt.ts                (moved) ElevenLabsSTTProvider
 │   │
 │   ├── tts/                            ⚠   (moved — was a single tts.ts)
@@ -229,10 +229,10 @@ Each module in the tree above gets one entry. The columns:
 **Gap → action:** Gap #1 + #5 — extract the interface + router into `stt/stt-provider.ts`, drop the module global (state moves to per-run `config.ts`), and de-dupe the `composable.ts` copy to import this one. This is the `stt.ts` → `stt/` split (design delta ⚠).
 
 #### `voice/stt/openai-stt.ts`
-**Responsibility:** Leaf — `OpenAISttProvider` implements `SttProvider` against OpenAI transcription (whisper / gpt-4o-transcribe). Owns the OpenAI-edge `AudioChunk` → upload conversion. No routing, no other vendors, no message/judge.
+**Responsibility:** Leaf — `OpenAISttProvider` implements `SttProvider` against OpenAI transcription (gpt-transcribe). Owns the OpenAI-edge `AudioChunk` → upload conversion. No routing, no other vendors, no message/judge.
 **Public API (target):** `class OpenAISttProvider implements SttProvider`. Self-registers via `stt/index.ts`.
 **Boundary types:** Consumes `SttProvider`, `AudioChunk`.
-**As-built:** Exists inside the single `stt.ts` (default model `gpt-4o-transcribe`, per Agent B model-constants), not yet a standalone leaf file. Re-implements a private `pcm16ToWav` (one of four duplicate WAV encoders — Agent B).
+**As-built:** Exists inside the single `stt.ts` (default model `gpt-transcribe`, per Agent B model-constants), not yet a standalone leaf file. Re-implements a private `pcm16ToWav` (one of four duplicate WAV encoders — Agent B).
 **Gap → action:** Gap #1 (the `stt/` split) — move into `stt/openai-stt.ts`. Boy-scout: replace its private `pcm16ToWav` with the shared WAV encoder once one exists (see §7 smell, four-way WAV dup).
 
 #### `voice/stt/elevenlabs-stt.ts`
@@ -275,10 +275,10 @@ Each module in the tree above gets one entry. The columns:
 **Gap → action:** Gap #5 — de-dupe the `composable.ts` `synthesize` copy to import this one. The `tts.ts` → `tts/` split (design delta ⚠) is cosmetic relocation; the cache global is explicitly *kept* (§2.2 / §3.2). Replace its private `pcm16ToWavBytes`-equivalent with the shared encoder if it has one (four-way WAV dup, §7 smell).
 
 #### `voice/tts/openai-tts.ts`
-**Responsibility:** Leaf — `OpenAITtsProvider` (nova/alloy). Owns the OpenAI-edge request + response → `AudioChunk`. No routing / other vendors / effects.
+**Responsibility:** Leaf — `OpenAITtsProvider` (marin/alloy). Owns the OpenAI-edge request + response → `AudioChunk`. No routing / other vendors / effects.
 **Public API (target):** `class OpenAITtsProvider implements TtsProvider`.
 **Boundary types:** Consumes `TtsProvider`, `AudioChunk`.
-**As-built:** Exists inside `tts.ts` (model `gpt-4o-mini-tts`, per Agent B model-constants), self-registers at import.
+**As-built:** Exists in `tts/openai-tts.ts`, self-registers at import. Speaks over the Realtime API (model `gpt-realtime-2.1-mini`), because OpenAI has no `/v1/audio/speech` model after 2027-01-06.
 **Gap → action:** Gap #10-adjacent — relocate into `tts/openai-tts.ts` in the split. No behavior change.
 
 #### `voice/tts/elevenlabs-tts.ts` — OPEN DECISION
@@ -413,7 +413,7 @@ Each module in the tree above gets one entry. The columns:
 **Responsibility:** Leaf — OpenAI Realtime, where the model IS the agent (§4.1/§5.6). Owns the Realtime WS event protocol + model/voice/instructions/tools/role; can be agent-under-test or (advanced) a realtime user-sim via role. Native `input_audio`/`audio` converted at the edge. No other vendors.
 **Public API (target):** `OpenAIRealtimeAgentParams {model; voice?; instructions?; tools?; role?; apiKey?; responseTimeout?}`; class + `openAIRealtimeAgent`.
 **Boundary types:** Consumes the `VoiceAgentAdapter` base.
-**As-built:** Exists (PR8/#535, model `gpt-realtime-mini`). Wire: raw PCM16/24k, interrupt = `response.cancel`. **`call()` THROWS** (deferred to PR3) — a Gap #11 instance. Also the migration target for the legacy `realtime/` path → standardized `file` parts (§4.2).
+**As-built:** Exists (PR8/#535, model `gpt-realtime-2.1-mini`). Wire: raw PCM16/24k, interrupt = `response.cancel`. **`call()` THROWS** (deferred to PR3) — a Gap #11 instance. Also the migration target for the legacy `realtime/` path → standardized `file` parts (§4.2).
 **Gap → action:** Gap #11 — once `adapter.ts` is merged (Gap #4), settle `call()` so it uses the runtime default instead of throwing. Migrate the legacy `realtime/response-formatter.ts`/`message-processor.ts` `file`-part path here (§4.2). Convert native shapes at the edge only.
 
 #### `voice/adapters/gemini-live.ts`
@@ -565,7 +565,7 @@ interface ScenarioConfig {
 }
 
 interface VoiceConfig {
-  stt?: STTProvider;        // default: OpenAISTTProvider (gpt-4o-transcribe), constructed per-run
+  stt?: STTProvider;        // default: OpenAISTTProvider (gpt-transcribe), constructed per-run
   tts?: TtsConfig;          // provider + voice routing for the user simulator
   // include_audio / include_timeline / include_traces judge knobs live here too (PRD §4.3)
 }

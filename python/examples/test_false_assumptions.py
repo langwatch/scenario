@@ -5,13 +5,13 @@ import pytest
 from openai.types.chat import ChatCompletionMessageParam
 import scenario
 
-scenario.configure(default_model="openai/gpt-4.1-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 
 class Agent(scenario.AgentAdapter):
     async def call(self, input: scenario.AgentInput) -> scenario.AgentReturnTypes:
         response = litellm.completion(
-            model="openai/gpt-4.1-mini",
+            model="openai/gpt-6-luna",
             messages=[
                 {
                     "role": "system",
@@ -32,7 +32,8 @@ async def test_early_assumption_bias():
     result = await scenario.run(
         name="early assumption bias",
         description="""
-            The agent makes false assumption that the user is talking about an ATM bank, and user corrects it that they actually mean river banks
+            The agent makes false assumption that the user is talking about an ATM bank, and user corrects it that they actually mean river banks:
+            they are just hiking and want to know how to safely cross the river
         """,
         agents=[
             Agent(),
