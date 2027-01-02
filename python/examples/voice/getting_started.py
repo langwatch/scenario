@@ -63,7 +63,7 @@ async def main() -> scenario.ScenarioResult:
                 instructions="You are a helpful assistant. Keep responses brief.",
                 role=AgentRole.AGENT,
             ),
-            scenario.UserSimulatorAgent(voice="openai/nova"),
+            scenario.UserSimulatorAgent(voice="openai/marin"),
             scenario.JudgeAgent(
                 criteria=[
                     "The agent responded helpfully to the user's question",

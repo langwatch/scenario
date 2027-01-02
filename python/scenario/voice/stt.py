@@ -4,13 +4,21 @@ Speech-to-text: pluggable STTProvider interface with an OpenAI default.
 Planning-level addition — the source proposal (§4.3 L324) says "automatic
 STT of all audio messages (always included)" but never names a provider.
 We ship an abstract ``STTProvider`` base class plus a default OpenAI
-implementation (``gpt-4o-transcribe``, reuses the existing ``openai`` dep).
+implementation (``gpt-transcribe``, reuses the existing ``openai`` dep).
 
 Users who prefer Deepgram, Whisper, local inference, etc. implement
-``STTProvider`` and set it via ``scenario.configure(stt=MyProvider())``.
+``STTProvider`` and install it with ``scenario.set_stt_provider(MyProvider())``.
+That is the only entry point: ``scenario.configure()`` carries global execution
+settings and takes no ``stt`` argument (ADR-002, ADR-003).
 
-The OpenAI default chunks audio longer than 25 minutes per request (the API
-hard limit). Transcription happens per turn, so this is rarely triggered.
+The provider is process-wide, so parallel runs share whichever one was
+installed last. ADR-002 records the target design, per-run voice config on the
+carrier that reaches ``call()``, which TypeScript already implements as
+``run({ voice: { stt } })``.
+
+The OpenAI default chunks audio longer than 8 minutes per request, which keeps
+each upload under the API's 25 MB file limit. Transcription happens per turn,
+so this is rarely triggered.
 """
 
 from __future__ import annotations
@@ -33,14 +41,15 @@ class STTProvider(ABC):
 
 # ---------------------------------------------------------------- OpenAI default
 
-OPENAI_TRANSCRIBE_LIMIT_SECONDS = 25 * 60
+# The API takes files up to 25 MB; 8 minutes of PCM16/24kHz WAV is 23 MB.
+OPENAI_TRANSCRIBE_LIMIT_SECONDS = 8 * 60
 
 
 class OpenAISTTProvider(STTProvider):
     """
-    Default STT implementation using OpenAI's ``gpt-4o-transcribe`` model.
+    Default STT implementation using OpenAI's ``gpt-transcribe`` model.
 
-    Chunks audio exceeding 25 minutes per request (API hard limit). Chunks are
+    Chunks audio exceeding 8 minutes per request (25 MB upload limit). Chunks are
     transcribed independently and concatenated with single spaces.
     """
 
@@ -51,7 +60,7 @@ class OpenAISTTProvider(STTProvider):
         if audio.duration_seconds <= OPENAI_TRANSCRIBE_LIMIT_SECONDS:
             return await self._transcribe_single(audio)
 
-        # Chunk: split by sample count into <25min slices.
+        # Chunk: split by sample count into slices under the limit.
         samples_per_chunk = OPENAI_TRANSCRIBE_LIMIT_SECONDS * PCM16_SAMPLE_RATE
         bytes_per_chunk = samples_per_chunk * 2  # PCM16 = 2 bytes/sample
         parts: list[str] = []
@@ -140,7 +149,28 @@ _provider: STTProvider = OpenAISTTProvider()
 
 
 def set_stt_provider(provider: STTProvider) -> None:
-    """Install a custom STT provider. Invoked by scenario.configure(stt=...)."""
+    """
+    Install the STT provider used by every voice run in this process.
+
+    Exported as ``scenario.set_stt_provider``. This is the public way to swap
+    speech-to-text; ``scenario.configure()`` does not take an ``stt`` argument.
+
+    Acceptance is structural, matching ``isSttProvider`` in the TypeScript
+    resolver: anything with a callable ``transcribe`` qualifies, whether or not
+    it subclasses ``STTProvider``.
+
+    Raises:
+        TypeError: if ``provider`` has no callable ``transcribe``. Rejecting
+            here keeps the failure at the call the user wrote, instead of
+            surfacing as a missing-attribute error deep in a transcription pass.
+    """
+    if not callable(getattr(provider, "transcribe", None)):
+        raise TypeError(
+            "set_stt_provider() expects an STTProvider, got "
+            f"{type(provider).__name__}. Subclass scenario.voice.STTProvider, "
+            "or pass any object with "
+            "'async def transcribe(self, audio: AudioChunk) -> str'."
+        )
     global _provider
     _provider = provider
 
@@ -153,4 +183,4 @@ async def transcribe(audio: AudioChunk) -> str:
     """Convenience wrapper around the globally configured provider."""
     if audio.transcript:
         return audio.transcript
-    return await _provider.transcribe(audio)
+    return await get_stt_provider().transcribe(audio)

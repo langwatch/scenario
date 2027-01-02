@@ -12,6 +12,7 @@
 import { withScenario } from "@langwatch/scenario/integrations/vitest/config";
 import VitestReporter from "@langwatch/scenario/integrations/vitest/reporter";
 import { defineConfig } from "vitest/config";
+import { RETRY_UNLESS_OVER_BUDGET } from "./tests/helpers/retry-unless-over-budget";
 
 /**
  * Export the Vitest configuration wrapped with Scenario integration
@@ -30,8 +31,9 @@ export default withScenario(
       cors: true,
     },
     test: {
-      // Retry failed tests to handle transient AI failures
-      retry: 3,
+      // Retry failed tests to handle transient AI failures. A used-up budget
+      // is not one: a retry gets the same refusal.
+      retry: { count: 3, condition: RETRY_UNLESS_OVER_BUDGET },
 
       // Extended timeout for AI model interactions
       // AI agents can take time to process and respond, especially with

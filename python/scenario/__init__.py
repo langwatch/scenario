@@ -25,7 +25,7 @@ Basic Usage:
     import scenario
 
     # Configure global settings
-    scenario.configure(default_model="openai/gpt-4.1-mini")
+    scenario.configure(default_model="openai/gpt-6-luna")
 
     # Create your agent adapter
     class MyAgent(scenario.AgentAdapter):
@@ -102,7 +102,14 @@ from .config import logging as _logging_config  # noqa: F401
 from . import _tracing  # noqa: F401
 
 # First import non-dependent modules
-from .types import ScenarioResult, AgentInput, AgentRole, AgentReturnTypes, JudgmentRequest
+from .types import (
+    ScenarioResult,
+    AgentInput,
+    AgentRole,
+    AgentReturnTypes,
+    CriterionResult,
+    JudgmentRequest,
+)
 from .config import ScenarioConfig
 
 # Tracing public API
@@ -113,7 +120,10 @@ from ._tracing.live import RealtimeLangWatchSession as realtime_langwatch_sessio
 # Then import modules with dependencies
 from .scenario_executor import run, arun
 from .scenario_state import ScenarioState
+from ._state_views import ToolCall, ToolCalls, TraceView, TurnView
 from .agent_adapter import AgentAdapter
+from .connected_agent import ConnectedAgentAdapter, ConnectedAgentCall
+from .a2a_agent import A2AAgent, A2AError
 from .judge_agent import JudgeAgent
 from .user_simulator_agent import UserSimulatorAgent
 from .red_team_agent import RedTeamAgent
@@ -129,25 +139,42 @@ from ._red_team import (
 )
 from .cache import scenario_cache
 from .script import message, user, agent, judge, proceed, succeed, fail
+from .evaluators import (
+    EvaluationResult,
+    EvaluatorMapping,
+    ScenarioEvaluator,
+    StateMapping,
+    conversation,
+    evaluator,
+    field,
+    scenario_source,
+    trace,
+    value,
+)
 
 # Voice support (issue #350) — sits alongside the text-based script steps.
 # Per the proposal (§1): same scenario.run(), same script DSL, same judge;
 # what changes is the medium, not the paradigm.
 from .voice import (
     AdapterCapabilities,
+    AgentStreamEndedError,
     AudioChunk,
     AudioSegment,
     ComposableVoiceAgent,
     ElevenLabsAgentAdapter,
     ElevenLabsSTTProvider,
     ElevenLabsVoiceAgent,
+    FirstChunkTimeoutError,
     GeminiLiveAgentAdapter,
     LatencyMetrics,
     LiveKitAgentAdapter,
+    ModalityNegotiationError,
     OpenAIRealtimeAgentAdapter,
     OpenAISTTProvider,
     PipecatAgentAdapter,
+    PipecatRecvError,
     STTProvider,
+    TunnelNotReadyError,
     TwilioAgentAdapter,
     UnsupportedCapabilityError,
     VapiAgentAdapter,
@@ -200,6 +227,16 @@ __all__ = [
     "judge",
     "agent",
     "user",
+    # Evaluators on scenario runs
+    "evaluator",
+    "field",
+    "value",
+    "conversation",
+    "trace",
+    "scenario_source",
+    "EvaluationResult",
+    "EvaluatorMapping",
+    "ScenarioEvaluator",
     # Voice script steps
     "audio",
     "dtmf",
@@ -219,6 +256,14 @@ __all__ = [
     "OpenAISTTProvider",
     "STTProvider",
     "UnsupportedCapabilityError",
+    # Voice errors, catchable from the package root. `raise` sites live in
+    # scenario.voice, but a caller writing `except scenario.<Error>` should
+    # not have to know that.
+    "AgentStreamEndedError",
+    "FirstChunkTimeoutError",
+    "ModalityNegotiationError",
+    "PipecatRecvError",
+    "TunnelNotReadyError",
     "VoiceAgentAdapter",
     "VoiceEvent",
     "VoiceRecording",
@@ -242,6 +287,7 @@ __all__ = [
     "realtime_langwatch_session",
     # Types
     "ScenarioResult",
+    "CriterionResult",
     "AgentInput",
     "AgentRole",
     "ScenarioConfig",
@@ -249,6 +295,10 @@ __all__ = [
     # Classes
     "ScenarioState",
     "AgentAdapter",
+    "A2AAgent",
+    "A2AError",
+    "ConnectedAgentAdapter",
+    "ConnectedAgentCall",
     "UserSimulatorAgent",
     "RedTeamAgent",
     "AttackerOutput",

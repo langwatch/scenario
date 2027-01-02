@@ -19,7 +19,7 @@ def wrap_judge_for_audio(judge: scenario.AgentAdapter) -> scenario.AgentAdapter:
     
     The wrapper:
     - Intercepts the judge's call method
-    - Transcribes any audio content to text using Whisper
+    - Transcribes any audio content to text
     - Passes sanitized text-only messages to the judge
     
     Args:
@@ -52,7 +52,7 @@ async def sanitize_messages_for_audio(messages: List[Any]) -> List[Any]:
     
     Process:
     1. Scans all message content for audio file parts
-    2. Transcribes audio using OpenAI Whisper (with caching)
+    2. Transcribes audio using OpenAI (with caching)
     3. Replaces audio parts with transcribed text
     4. Returns sanitized messages
     
@@ -103,7 +103,7 @@ async def sanitize_messages_for_audio(messages: List[Any]) -> List[Any]:
 
 async def transcribe_audio(audio_data: str) -> str:
     """
-    Transcribe audio data to text using OpenAI Whisper
+    Transcribe audio data to text using OpenAI
     
     Args:
         audio_data: Base64-encoded audio data
@@ -115,7 +115,7 @@ async def transcribe_audio(audio_data: str) -> str:
         client = AsyncOpenAI()
         audio_bytes = base64.b64decode(audio_data)
         
-        # Create a file-like object for the Whisper API
+        # Create a file-like object for the transcription API
         response = await client.audio.transcriptions.create(
             model=OPENAI_STT_MODEL,
             file=("audio.wav", audio_bytes, "audio/wav"),

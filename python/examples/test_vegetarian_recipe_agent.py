@@ -8,7 +8,7 @@ import pytest
 import scenario
 import litellm
 
-scenario.configure(default_model="openai/gpt-4.1-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 
 @pytest.mark.agent_test
@@ -61,14 +61,15 @@ import litellm
 @scenario.cache()
 def vegetarian_recipe_agent(messages) -> scenario.AgentReturnTypes:
     response = litellm.completion(
-        model="openai/gpt-4.1-mini",
+        model="openai/gpt-6-luna",
         messages=[
             {
                 "role": "system",
                 "content": """
                     You are a vegetarian recipe agent.
                     Given the user request, ask AT MOST ONE follow-up question,
-                    then provide a complete recipe. Keep your responses concise and focused.
+                    then provide a complete recipe. Once you have given a recipe, answer
+                    without asking further questions. Keep your responses concise and focused.
                 """,
             },
             *messages,

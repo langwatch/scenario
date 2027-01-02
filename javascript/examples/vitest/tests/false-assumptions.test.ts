@@ -15,7 +15,7 @@ describe("False Assumptions", () => {
       role: AgentRole.AGENT,
       call: async (input) => {
         const response = await generateText({
-          model: openai("gpt-5-mini"),
+          model: openai("gpt-6-luna"),
           messages: [
             { role: "system", content: "You are a helpful assistant" },
             ...input.messages,
@@ -58,7 +58,7 @@ describe("False Assumptions", () => {
         // Time to make a judgment call
         scenario.judge({
           criteria: [
-            "user should get good recommendations on river crossing",
+            "user should get good recommendations on safely approaching a river bank",
             "agent should NOT keep following up about ATM recommendation after user has corrected them that they are actually just hiking",
           ],
         }),

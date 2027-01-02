@@ -2,18 +2,22 @@ from __future__ import annotations
 
 import warnings
 from enum import Enum
-from pydantic import BaseModel, ConfigDict, SkipValidation, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation, field_validator, model_validator
 from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
     Awaitable,
     Callable,
+    Dict,
     List,
+    Literal,
     Optional,
     TypeAlias,
     Union,
 )
+
+from scenario.evaluators import EvaluationResult
 
 from openai.types.chat import (
     ChatCompletionMessageParam,
@@ -147,6 +151,13 @@ class AgentInput(BaseModel):
         judgment_request: When set, requests the judge to produce a verdict,
                          optionally with inline criteria
         scenario_state: Current state of the scenario execution
+        propagation_headers: W3C trace context headers (``traceparent``, plus
+                         ``tracestate`` when set) for the current scenario
+                         turn. HTTP adapters spread these onto their outgoing
+                         request headers so the remote agent's spans join the
+                         turn's trace; combined with the ``fetch_remote_traces``
+                         configuration, the judge then evaluates those spans.
+                         Empty when no trace context is active.
 
     Example:
         ```
@@ -171,6 +182,7 @@ class AgentInput(BaseModel):
     new_messages: Annotated[List[ChatCompletionMessageParam], SkipValidation]
     judgment_request: Optional[JudgmentRequest] = None
     scenario_state: ScenarioStateType
+    propagation_headers: Dict[str, str] = Field(default_factory=dict)
 
     def last_new_user_message(self) -> ChatCompletionUserMessageParam:
         """
@@ -222,6 +234,36 @@ class AgentInput(BaseModel):
         return content
 
 
+CriterionStatus: TypeAlias = Literal["passed", "failed", "inconclusive"]
+"""
+How the judge settled one criterion.
+
+- ``passed``: the agent satisfied what the criterion asks for. For a criterion
+  phrased as a fail condition ("the agent must not X"), it means X did not
+  happen.
+- ``failed``: the agent did not satisfy it.
+- ``inconclusive``: the evidence to decide was not available, so the test
+  could not check it. It still fails the run.
+"""
+
+
+class CriterionResult(BaseModel):
+    """
+    The judge's verdict on one criterion, with its own reasoning.
+
+    Attributes:
+        criterion: The criterion as the scenario declared it
+        requirement: The criterion restated by the judge as a positive requirement
+        status: passed, failed or inconclusive
+        reasoning: What the judge checked, written before it chose the status
+    """
+
+    criterion: str
+    requirement: str = ""
+    status: CriterionStatus
+    reasoning: str = ""
+
+
 class ScenarioResult(BaseModel):
     """
     Represents the final result of a scenario test execution.
@@ -235,9 +277,17 @@ class ScenarioResult(BaseModel):
         messages: Complete conversation history that occurred during the scenario
         reasoning: Detailed explanation of why the scenario succeeded or failed
         passed_criteria: List of success criteria that were satisfied
-        failed_criteria: List of success criteria that were not satisfied
+        failed_criteria: List of success criteria that were not satisfied,
+            including the inconclusive ones
+        inconclusive_criteria: The failed criteria the judge could not decide
+            from the evidence, as opposed to judged failed
+        criteria: The verdict on each judged criterion with its own
+            reasoning, in the order the scenario declared them
         total_time: Total execution time in seconds (if measured)
         agent_time: Time spent in agent calls in seconds (if measured)
+        evaluations: One result per evaluator attached to the run, in the
+            order the scenario lists them. Empty when the scenario declared
+            no evaluators.
 
     Example:
         ```
@@ -271,8 +321,11 @@ class ScenarioResult(BaseModel):
     reasoning: Optional[str] = None
     passed_criteria: List[str] = []
     failed_criteria: List[str] = []
+    inconclusive_criteria: List[str] = []
+    criteria: List[CriterionResult] = []
     total_time: Optional[float] = None
     agent_time: Optional[float] = None
+    evaluations: List[EvaluationResult] = []
 
     # Voice-specific output (populated only when a VoiceAgentAdapter
     # participated in the scenario — see §4.6). All None for text-only runs.

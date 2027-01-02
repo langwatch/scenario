@@ -36,7 +36,7 @@ export type AudioFormat = "pcm16" | "wav" | "mulaw";
 /** Default in-message audio format (EDR §4.2 — AI-SDK `file` `audio/pcm16`). */
 export const DEFAULT_AUDIO_FORMAT: AudioFormat = "pcm16";
 
-/** Default STT model id (`gpt-4o-transcribe`). */
+/** Default STT model id (`gpt-transcribe`). */
 export const DEFAULT_STT_MODEL = OPENAI_STT_MODEL;
 
 /**
@@ -46,7 +46,7 @@ export const DEFAULT_STT_MODEL = OPENAI_STT_MODEL;
  * {@link VoiceConfig.stt} for a fully custom (BYO) provider.
  */
 export interface SttConfig {
-  /** litellm-style spec, e.g. `"openai/gpt-4o-transcribe"`. */
+  /** litellm-style spec, e.g. `"openai/gpt-transcribe"`. */
   model: string;
   /** ISO language hint, when the provider supports it. */
   language?: string;
@@ -56,7 +56,7 @@ export interface SttConfig {
 
 /** TTS config for the user simulator — `"provider/voice"` routing. */
 export interface TtsConfig {
-  /** litellm-style `"provider/voice"`, e.g. `"openai/nova"`. */
+  /** litellm-style `"provider/voice"`, e.g. `"openai/marin"`. */
   voice: string;
   /** Output format hint. */
   format?: AudioFormat;

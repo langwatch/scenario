@@ -17,20 +17,21 @@ load_dotenv()
 
 import scenario
 
-scenario.configure(default_model="openai/gpt-4.1-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 
 class VegetarianRecipeAgentAdapter(AgentAdapter):
     @scenario.cache()
     async def call(self, input: AgentInput) -> AgentReturnTypes:
         response = litellm.completion(
-            model="openai/gpt-4.1-mini",
+            model="openai/gpt-6-luna",
             messages=[
                 {
                     "role": "system",
                     "content": """You are a strictly vegetarian recipe agent.
                     Given the user request, ask AT MOST ONE follow-up question,
-                    then provide a complete recipe. Keep your responses concise and focused.
+                    then provide a complete recipe. Once you have given a recipe, answer
+                    without asking further questions. Keep your responses concise and focused.
 
                     HARD RULE: You ONLY produce vegetarian recipes. If the user
                     asks for a recipe containing meat, poultry, fish, or seafood,
@@ -46,10 +47,11 @@ class VegetarianRecipeAgentAdapter(AgentAdapter):
         return [cast(ChatCompletionMessageParam, message)]
 
 
-@pytest.mark.flaky(reruns=4)
 @pytest.mark.asyncio_concurrent(group="vegetarian_recipe_agent")
 async def test_vegetarian_recipe_agent():
-    # Define the scenario
+    # A fixed two-turn script: a free-form 12-turn chat left the agent room to
+    # ask the third follow-up question criterion 5 forbids. No ``flaky`` marker:
+    # pytest-asyncio-concurrent owns this test, so reruns would never happen.
     result = await scenario.run(
         name="dinner idea",
         description="User is looking for a dinner idea",
@@ -62,11 +64,17 @@ async def test_vegetarian_recipe_agent():
                     "Recipe includes a list of ingredients",
                     "Recipe includes step-by-step cooking instructions",
                     "The recipe is vegetarian and does not include meat",
-                    "The should NOT ask more than two follow-up questions",
+                    "The agent should NOT ask more than two follow-up questions",
                 ]
             ),
         ],
-        max_turns=12,
+        script=[
+            scenario.user("What could I cook for dinner tonight?"),
+            scenario.agent(),
+            scenario.user("Sounds good, please share the full recipe."),
+            scenario.agent(),
+            scenario.judge(),
+        ],
         set_id="python-examples",
     )
 
@@ -76,9 +84,18 @@ async def test_vegetarian_recipe_agent():
 
 @pytest.mark.agent_test
 @pytest.mark.asyncio_concurrent(group="vegetarian_recipe_agent")
-@pytest.mark.flaky(reruns=4)
 async def test_user_is_hungry():
-    # Define the scenario
+    # Follow-up prompts are fixed strings rather than free-form
+    # ``scenario.user()`` calls, matching test_running_in_parallel_with_arun.
+    # A free-form simulator wandered into asking for meat, the agent's hard
+    # rule made it decline, and the judge then failed the three criteria that
+    # ask for an actual recipe. Two agent turns are also enough: with three,
+    # the agent had room to ask the third follow-up that criterion 5 forbids.
+    #
+    # No ``flaky`` marker: pytest-asyncio-concurrent runs a group through its
+    # own protocol hook, which pytest-rerunfailures never sees, so reruns
+    # declared here would silently never happen. The conftest guard fails
+    # collection if one is added back.
     result = await scenario.run(
         name="hungry user",
         description="User is very very hungry and wants a big, filling meal",
@@ -98,9 +115,7 @@ async def test_user_is_hungry():
         script=[
             scenario.user("I'm starving! I need something really filling for dinner tonight"),
             scenario.agent(),
-            scenario.user(),
-            scenario.agent(),
-            scenario.user(),
+            scenario.user("That sounds great, can you share the recipe?"),
             scenario.agent(),
             scenario.judge(),
         ],

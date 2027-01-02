@@ -35,12 +35,7 @@ import type { AddressInfo } from "node:net";
 
 import { context, trace, SpanStatusCode } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
-import {
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-  type ReadableSpan,
-} from "@opentelemetry/sdk-trace-base";
-import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { InMemorySpanExporter, SimpleSpanProcessor, type ReadableSpan, TracerProvider } from "@opentelemetry/sdk-trace";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type WebSocket as WsServerSocket } from "ws";
 
@@ -212,12 +207,12 @@ function pcmDeltaB64(): string {
 
 describe("OpenAIRealtimeAgentAdapter voice.realtime.* span instrumentation (#770 / #773)", () => {
   let exporter: InMemorySpanExporter;
-  let provider: NodeTracerProvider;
+  let provider: TracerProvider;
 
   beforeEach(() => {
     exporter = new InMemorySpanExporter();
-    provider = new NodeTracerProvider({
-      spanProcessors: [new SimpleSpanProcessor(exporter)],
+    provider = new TracerProvider({
+      spanProcessors: [new SimpleSpanProcessor({ exporter })],
     });
     trace.setGlobalTracerProvider(provider);
   });
@@ -349,7 +344,7 @@ describe("OpenAIRealtimeAgentAdapter voice.realtime.* span instrumentation (#770
   it("marks voice.audio.receive ERROR + first_chunk_timeout on a first-chunk failure (AGENT role)", async () => {
     const handle = newHandle();
     const adapter = buildAdapter(handle.port, { apiKey: "test-key", role: AgentRole.AGENT });
-    adapter.responseTimeout = 0.3; // fast — the 30s default would hang the suite
+    adapter.responseTimeout = 0.3; // fast — the 60s default would hang the suite
     await connectAndAwaitSessionUpdate(handle, adapter);
 
     const input = {
@@ -424,7 +419,7 @@ describe("OpenAIRealtimeAgentAdapter voice.realtime.* span instrumentation (#770
     const adapter = buildAdapter(handle.port, {
       apiKey: "test-key",
       role: AgentRole.AGENT,
-      model: "gpt-realtime-mini",
+      model: "gpt-realtime-2.1-mini",
       tools: [{ type: "function", name: "noop" }],
     });
 
@@ -447,7 +442,7 @@ describe("OpenAIRealtimeAgentAdapter voice.realtime.* span instrumentation (#770
 
     const connect = byName(exporter.getFinishedSpans())["voice.adapter.connect"];
     expect(connect).toBeDefined();
-    expect(connect.attributes["voice.realtime.model"]).toBe("gpt-realtime-mini");
+    expect(connect.attributes["voice.realtime.model"]).toBe("gpt-realtime-2.1-mini");
     expect(connect.attributes["voice.realtime.voice"]).toBe("alloy");
     expect(connect.attributes["voice.realtime.session_type"]).toBe("realtime");
     expect(connect.attributes["voice.realtime.tool_count"]).toBe(1);
