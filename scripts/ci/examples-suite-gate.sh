@@ -14,6 +14,7 @@
 # Required environment:
 #   EXAMPLES_REPORT      path to the JUnit XML the suite writes
 # Optional:
+#   GH_TOKEN             lets comment-examples-outage.sh write the comment
 #   GITHUB_STEP_SUMMARY  written to when set, so the reason survives the log
 #
 # Usage: examples-suite-gate.sh <command> [args...]
@@ -29,7 +30,8 @@ fi
 output="$(mktemp)"
 trap 'rm -f "$output"' EXIT
 
-"$@" 2>&1 | tee "$output"
+# The token is for the comment below, so the examples do not get it.
+env -u GH_TOKEN -u GITHUB_TOKEN "$@" 2>&1 | tee "$output"
 status="${PIPESTATUS[0]}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

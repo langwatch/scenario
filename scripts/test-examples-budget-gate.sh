@@ -465,17 +465,27 @@ else
   pass "the gate refuses to run without EXAMPLES_REPORT"
 fi
 
+# The comment token can write to pull requests; the examples must not hold it.
+# shellcheck disable=SC2016
+if gate GH_TOKEN=x GITHUB_TOKEN=x EXAMPLES_REPORT=/dev/null bash "$GATE" \
+  bash -c '[ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]' >/dev/null 2>&1; then
+  pass "the examples do not see the token the comment is written with"
+else
+  fail "the examples can read the token the comment is written with"
+fi
+
 echo ""
 echo "=== when the live examples run (specs/live-examples-runs.feature) ==="
 RELEASE=release-please--branches--main--components--python
 # decides <label> <true|false> <event> <head repo> <head ref> <changed> <actor>
 decides() {
-  local label="$1" want="$2" out summary got reason=ok
+  local label="$1" want="$2" out summary got status reason=ok
   out="$(mktemp)"
   summary="$(mktemp)"
   env -u GITHUB_STEP_SUMMARY GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY="$summary" \
     THIS_REPO=o/r EVENT_NAME="$3" HEAD_REPO="$4" HEAD_REF="$5" EXAMPLES_CHANGED="$6" ACTOR="$7" \
     bash "$DECIDE" >/dev/null 2>&1
+  status=$?
   got="$(cat "$out")"
   # A skip must be written down with its reason; a live run reports itself.
   if [ "$want" = false ]; then
@@ -483,10 +493,10 @@ decides() {
   elif [ -s "$summary" ]; then
     reason=unexpected
   fi
-  if [ "$got" = "run=$want" ] && [ "$reason" = ok ]; then
+  if [ "$status" -eq 0 ] && [ "$got" = "run=$want" ] && [ "$reason" = ok ]; then
     pass "$label (run=$want)"
   else
-    fail "$label: expected run=$want, got '${got:-nothing}', summary reason $reason"
+    fail "$label: expected run=$want, got '${got:-nothing}', exit $status, summary reason $reason"
   fi
   rm -f "$out" "$summary"
 }
@@ -515,7 +525,7 @@ done
 echo ""
 # A harness that runs nothing prints the same happy line as one that runs
 # everything. This is what makes the line above mean something.
-EXPECTED_CHECKS=48
+EXPECTED_CHECKS=49
 if [ "$CHECKS" -ne "$EXPECTED_CHECKS" ]; then
   echo "  FAIL: ran $CHECKS checks, expected $EXPECTED_CHECKS; the harness is not running what it claims"
   FAIL=1

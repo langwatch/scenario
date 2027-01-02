@@ -133,9 +133,10 @@ for name, (job, load_name, live_run, load_run, folder) in WORKFLOWS.items():
     )
     check(
         live.get("run") == f"../scripts/ci/examples-suite-gate.sh {live_run}"
-        and "EXAMPLES_REPORT" in (live.get("env") or {}),
+        and "EXAMPLES_REPORT" in (live.get("env") or {})
+        and (live.get("env") or {}).get("GH_TOKEN") == "${{ github.token }}",
         "the live run covers the whole suite, behind the gate",
-        f"'Test (Examples)' must set EXAMPLES_REPORT and run the gate with: {live_run}",
+        f"'Test (Examples)' must set EXAMPLES_REPORT and GH_TOKEN and run the gate with: {live_run}",
     )
     check(
         load.get("run") == load_run and not re.search(r"\bsecrets\.", yaml.safe_dump(load)),

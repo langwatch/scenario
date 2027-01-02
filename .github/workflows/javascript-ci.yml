@@ -162,6 +162,8 @@ jobs:
         run: ../scripts/ci/examples-suite-gate.sh pnpm -F vitest-examples test --reporter=junit --outputFile="$EXAMPLES_REPORT"
         env:
           EXAMPLES_REPORT: ${{ runner.temp }}/examples-junit.xml
+          # For the gate's comment. The gate keeps it from the examples.
+          GH_TOKEN: ${{ github.token }}
           LANGWATCH_API_KEY: ${{ secrets.LANGWATCH_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         working-directory: javascript
