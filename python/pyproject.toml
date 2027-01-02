@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "langwatch-scenario"
-version = "2.0.0"
+version = "2.1.1"
 description = "The end-to-end agent testing library"
 readme = "README.md"
 authors = [{ name = "LangWatch Team", email = "support@langwatch.ai" }]
@@ -50,7 +50,7 @@ dependencies = [
     "imageio-ffmpeg>=0.5.0",
     "numpy>=1.26",
     "webrtcvad-wheels>=2.0",
-    "websockets>=12",
+    "websockets>=14",
     # Twilio transport (TwilioAgentAdapter): REST client + webhook server.
     "twilio>=9.0",
     "fastapi>=0.110",
@@ -146,6 +146,8 @@ constraint-dependencies = [
     "fastapi>=0.163.2",  # security: fastapi GHSA-f56c-v883-vx8r covering 0.123.2-0.163.1
     "markdown>=3.11.3",  # security: Python-Markdown CVE-2019-25781 covering 3.0-3.11.2
     "pydantic>=2.14.2",  # security: pydantic CVE-2026-133424/133426/133428/133429 covering <2.14.2
+    "websockets>=17.4",  # security: websockets GHSA-6m5v-9gmr-5665 covering <17.4 (needs google-genai >=2.33.0, the first to allow websockets 17)
+    "starlette>=1.11.2,<2",  # security: starlette CVE-2026-155725/155940/156195/152758 covering <1.11.2
     "tokenizers>=0.23.3",  # security: tokenizers CVE-2026-85670 covering <=0.23.2
 ]
 

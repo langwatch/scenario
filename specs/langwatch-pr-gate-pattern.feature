@@ -75,12 +75,15 @@ Feature: Adopt langwatch/langwatch PR gate pattern
 
   @integration
   Scenario: A signed CVE Monitor dependency-only PR is approved without the LLM
-    Given a PR by laze-agents[bot] from the same repository
-    And its body has a `cve-monitor-signature:` line that verifies over "<owner/repo>#<pr>:<head sha>" with `.github/cve-monitor-pr-signing.pub.pem` from the base branch
-    And every changed line only moves the version of an existing dependency, within its major, with lockfile sources on the registries only
-    When the `cve-monitor-deps` job runs on base-branch code with the diff read through the API
+    Given a PR by laze-agents[bot] from the same repository into the default branch
+    And its body has a `cve-monitor-signature:` line that verifies over "<owner/repo>#<pr>:<head sha>" with `.github/cve-monitor-pr-signing.pub.pem` from the default branch
+    And every change only moves the version of an existing dependency or pins one the lockfile already has, within its major or out of 0.x, with lockfile sources on the registries only and every new version at least 7 days old
+    And each version that changes stays at one place of its whole file, its table and key, which is a dependency
+    And each manifest and lockfile it changes is a regular file of plain text of a limited length that the rules can read in full
+    And a range counts only when every lockfile in the manifest's folder records it for the same table or list
+    When the `cve-monitor-deps` job runs on default-branch code with the diff read through the API
     Then the bot APPROVEs the head sha and the LLM evaluation is skipped
-    But when any of those rules fails, it comments the failed rule, approves nothing, and the LLM evaluation runs as before
+    But when any of those rules fails, it comments the failed rule, approves nothing, and the LLM evaluation runs, which never approves a laze-agents[bot] PR
 
   @integration
   Scenario: Bot no-ops when it has already approved the current head_sha
@@ -104,10 +107,10 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     And the firefighting job has no `needs:` dependency on the `evaluate` job
 
   @unit
-  Scenario: Evaluate job checks out the base SHA, not the PR head
+  Scenario: Evaluate job checks out the default branch, not the PR head
     Given the `evaluate` job in `pr-auto-approve.yml`
     When the checkout step is inspected
-    Then it uses `ref: ${{ github.event.pull_request.base.sha }}`
+    Then it uses `ref: refs/heads/${{ github.event.repository.default_branch }}`
     And it does not check out the PR head SHA
 
   @unit
@@ -160,6 +163,15 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     And that job dismisses the bot's firefighting APPROVE review matching by exact review body
 
   @unit
+  Scenario: Changing the base branch dismisses the bot's approvals
+    Given the bot approved a PR
+    When the base branch of the PR changes (`action == 'edited'` with `changes.base`)
+    Then only the `dismiss-approvals-on-base-change` job runs, with write access to pull requests alone
+    And that job dismisses every APPROVE review of the bot and leaves the reviews of people
+    And that job fails while an APPROVE review of the bot is left
+    And a run that started on the earlier base submits no APPROVE review
+
+  @unit
   Scenario: PR #1 does not modify branch protection on main
     Given the diff of PR #1
     When the repository's branch protection settings for `main` are inspected
@@ -171,6 +183,7 @@ Feature: Adopt langwatch/langwatch PR gate pattern
     When the keying is inspected
     Then `group` starts with `pr-auto-approve-${{ github.event.pull_request.number }}`
     And an edit that is not a body change on a PR carrying a CVE Monitor signature line gets a group of its own
+    And a change of the base branch gets a group of its own
     And `cancel-in-progress` equals `true`
 
   @unit

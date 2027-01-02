@@ -74,6 +74,7 @@ import type { LanguageModel } from "ai";
 import { AgentRole } from "../../domain/agents";
 import { Logger } from "../../utils/logger";
 import { VoiceAgentAdapter } from "../adapter";
+import { agentPlayback } from "../agent-playback";
 import { AudioChunk } from "../audio-chunk";
 import { AdapterCapabilities } from "../capabilities";
 import {
@@ -688,6 +689,7 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
       callbackAgentResponseCorrection: (_original: string, corrected: string) => {
         // Post-barge-in correction replaces the agent transcript.
         this.lastAgentTranscript = corrected;
+        agentPlayback(this).replyText = corrected;
       },
       // Fires for EVERY inbound message (ping included) AFTER the SDK has routed it
       // — our universal liveness + terminal-turn hook. See onMessage.
@@ -743,12 +745,12 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
   }
 
   /**
-   * EL signalled a barge-in. Swallowed: the SDK already drops post-interrupt agent
-   * audio by `event_id`, so there is nothing extra to do here (parity with the
-   * prior adapter, which also swallowed `interruption`).
+   * EL signalled a barge-in. The SDK already drops post-interrupt agent audio by
+   * `event_id`; what arrived before has to stop playing too.
    */
   private onAgentInterrupt(): void {
-    // no-op
+    this.audioQueue.length = 0;
+    this.agentStoppedTalking();
   }
 
   /** Called when the SDK re-emits a WS `error` on the Conversation. */
@@ -928,6 +930,12 @@ export class ElevenLabsAgentAdapter extends VoiceAgentAdapter {
     // text and DISCARDED the audio so EL's STT never ran (the text-commit
     // regression).
     this.enqueueSpeech(chunk.data);
+  }
+
+  async callerSoundPlayed(): Promise<void> {
+    while (this.isConnected() && this.outboundFrames.length > 0) {
+      await new Promise((resolve) => setTimeout(resolve, PUMP_INTERVAL_MS));
+    }
   }
 
   /**

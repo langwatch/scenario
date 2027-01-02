@@ -70,7 +70,7 @@ from _recording_helper import save_demo_recording  # noqa: E402
 from scenario.voice.adapters._twilio_shared import TwilioRESTHelper  # noqa: E402
 from scenario.voice.testing import TwilioHarness  # noqa: E402
 
-scenario.configure(default_model="openai/gpt-5-mini")
+scenario.configure(default_model="openai/gpt-6-luna")
 
 
 async def _dial_in_from_second_number(*, account_sid: str, auth_token: str, from_number: str, to_number: str) -> str:
@@ -152,7 +152,7 @@ async def main() -> scenario.ScenarioResult:
             ),
             agents=[
                 agent_adapter,
-                scenario.UserSimulatorAgent(voice="openai/nova"),
+                scenario.UserSimulatorAgent(voice="openai/marin"),
                 scenario.JudgeAgent(
                     criteria=[
                         "The agent received audio from the user simulator",

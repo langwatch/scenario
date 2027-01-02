@@ -1,5 +1,6 @@
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import {
+  type LanguageModel,
   ModelMessage,
   ToolSet,
   Tool,
@@ -132,6 +133,7 @@ import {
   unansweredCriteria,
 } from "./criterion-verdicts";
 import { estimateTokens, DEFAULT_TOKEN_THRESHOLD } from "./estimate-tokens";
+import { isLangwatchModel, resolveLangwatchModel } from "../langwatch-model";
 import { JudgeResult } from "./interfaces";
 import { judgeSpanCollector, JudgeSpanCollector } from "./judge-span-collector";
 import { judgeSpanDigestFormatter } from "./judge-span-digest-formatter";
@@ -146,7 +148,10 @@ import {
   DEFAULT_TRACE_QUIET_PERIOD_MS,
   DEFAULT_TRACE_WAIT_TIMEOUT_MS,
 } from "../../domain";
-import { modelSchema } from "../../domain/core/schemas/model.schema";
+import {
+  modelSchema,
+  type ModelConfig,
+} from "../../domain/core/schemas/model.schema";
 import {
   collectMessageTraceIds,
   remoteTraceFetcher,
@@ -163,6 +168,8 @@ import {
   InvokeLLMResult,
 } from "../types";
 
+/** The judge's model settings, with the model ready for a call. */
+type JudgeModelConfig = Omit<ModelConfig, "model"> & { model: LanguageModel };
 
 /**
  * Configuration for the judge agent.
@@ -191,7 +198,7 @@ export interface JudgeAgentConfig extends TestingAgentConfig {
    * the judge receives a structure-only view with expand_trace and
    * grep_trace tools for progressive discovery.
    *
-   * @default 8192
+   * @default 8192. Ignored on LangWatch Judge (preview), which always reads the whole trace
    */
   tokenThreshold?: number;
   /**
@@ -238,7 +245,7 @@ export interface JudgeAgentConfig extends TestingAgentConfig {
  * sync.
  */
 const REMOTE_TRACE_JUDGING_RULE =
-  "Criteria about the agent's internal behavior (tool calls, database writes, API calls, retrievals) must be verified against the <opentelemetry_traces> section, not against claims in the transcript. If a span named langwatch.span_collection.error is present, read its reason: when no agent spans arrived, mark criteria that depend on internal behavior as inconclusive, never passed. When the trace is incomplete, criteria proven by the spans that are present may pass, and criteria whose evidence is missing stay inconclusive. Criteria about the conversation itself are unaffected by missing traces: judge them from the transcript as normal. Never mark internal-behavior criteria as passed based on the transcript alone.";
+  "Criteria about the agent's internal behavior (tool calls, database writes, API calls, retrievals) must be verified against the <opentelemetry_traces> section, not against claims in the transcript. If a span named langwatch.span_collection.error is present, read its reason: when no agent spans arrived, mark criteria that depend on internal behavior as inconclusive, never passed. When the trace is incomplete, criteria proven by the spans that are present may pass, and criteria whose evidence is missing stay inconclusive. When <trace_status> says that the trace is complete, this goes before the rule on evidence that is not available: a tool call, lookup or write that has no span did not happen, so a criterion that needs it is failed, not inconclusive. Criteria about the conversation itself are unaffected by missing traces: judge them from the transcript as normal. Never mark internal-behavior criteria as passed based on the transcript alone.";
 
 /**
  * Re-asks the criteria a finish_test call left without a verdict. The
@@ -254,6 +261,13 @@ const MISSING_VERDICT_PROMPT =
  */
 const UNCONFIRMED_TRACE_NOTE =
   "The remote trace stopped changing, but nothing proves it is complete: spans may still be arriving, since exporters send spans in batches every few seconds. If a criterion depends on spans that are not shown, call wait_for_traces once before judging it.";
+
+/**
+ * Tells the judge that a call without a span did not happen. Only sent when a
+ * wrapping agent span confirms every trace. The Python SDK uses the same text.
+ */
+const COMPLETE_TRACE_NOTE =
+  "The trace is complete: all the spans the agent recorded have arrived.";
 
 /**
  * Appended to a custom system prompt on decision calls, so custom judge
@@ -480,6 +494,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
   private logger = new Logger("JudgeAgent");
   private readonly spanCollector: JudgeSpanCollector;
   private readonly tokenThreshold: number;
+  private readsWholeTrace = false;
   private readonly maxDiscoverySteps: number;
   role: AgentRole = AgentRole.JUDGE;
   criteria: string[];
@@ -495,6 +510,8 @@ export class JudgeAgent extends JudgeAgentAdapter {
     this.criteria = cfg.criteria ?? [];
     this.spanCollector = cfg.spanCollector ?? judgeSpanCollector;
     this.tokenThreshold = cfg.tokenThreshold ?? DEFAULT_TOKEN_THRESHOLD;
+    // A `langwatch/` id is checked here, so a missing key fails before the run starts.
+    if (cfg.model) resolveLangwatchModel(cfg.model);
     this.maxDiscoverySteps = cfg.maxDiscoverySteps ?? 10;
   }
 
@@ -697,6 +714,23 @@ export class JudgeAgent extends JudgeAgentAdapter {
 
     const projectConfig = await getProjectConfig();
 
+    const parsedConfig = modelSchema.parse({
+      ...projectConfig?.defaultModel,
+      ...cfg,
+    });
+    const resolvedModel = resolveLangwatchModel(parsedConfig.model);
+    // Resolved before any remote call or STT, so a refused model never pays for one.
+    // LangWatch Judge (preview) takes only the judge's own sampling settings, and reads the
+    // whole trace because it never calls the discovery tools.
+    this.readsWholeTrace = isLangwatchModel(resolvedModel);
+    const mergedConfig = {
+      ...parsedConfig,
+      model: resolvedModel,
+      ...(this.readsWholeTrace
+        ? { temperature: cfg.temperature, maxTokens: cfg.maxTokens }
+        : {}),
+    };
+
     // Remote trace fetching: the per-run scenario config wins over the
     // project-wide scenario.config.js defaults.
     const fetchRemoteTraces =
@@ -759,11 +793,6 @@ export class JudgeAgent extends JudgeAgentAdapter {
     const transcript = JudgeUtils.buildTranscriptFromMessages(
       messagesForTranscript,
     );
-
-    const mergedConfig = modelSchema.parse({
-      ...projectConfig?.defaultModel,
-      ...cfg,
-    });
 
     let verdictForced: boolean;
     let exhaustedEntry = false;
@@ -867,7 +896,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
     criteria: string[];
     transcript: string;
     fetchRemoteTraces: boolean;
-    mergedConfig: ReturnType<typeof modelSchema.parse>;
+    mergedConfig: JudgeModelConfig;
   }): Promise<
     | { decision: "continue" | "verdict" }
     | { decision: "exhausted"; discoveryRecap: ModelMessage[] }
@@ -1003,7 +1032,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
     traceWaitExtensionMs: number;
     traceQuietPeriodMs: number;
     traceFetcher: RemoteTraceFetcher;
-    mergedConfig: ReturnType<typeof modelSchema.parse>;
+    mergedConfig: JudgeModelConfig;
     verdictForced: boolean;
     exhaustedEntry: boolean;
     discoveryRecap: ModelMessage[];
@@ -1065,6 +1094,14 @@ export class JudgeAgent extends JudgeAgentAdapter {
       const spans = this.spanCollector.getSpansForThread(input.threadId);
       const { digest, isLargeTrace } = this.buildTraceDigest(spans);
 
+      const isTraceComplete =
+        remoteTraceIds.length > 0 && allSettled && !unconfirmed;
+      const traceStatus = isTraceComplete
+        ? COMPLETE_TRACE_NOTE
+        : waitExtensionAvailable && unconfirmed
+          ? UNCONFIRMED_TRACE_NOTE
+          : undefined;
+
       const extraContext =
         input.judgmentRequest?.additionalContext ??
         input.judgmentRequest?.context;
@@ -1072,8 +1109,8 @@ export class JudgeAgent extends JudgeAgentAdapter {
         (extraContext
           ? `\n    <additional_context>\n    ${extraContext}\n    </additional_context>`
           : "") +
-        (waitExtensionAvailable && unconfirmed
-          ? `\n    <trace_status>\n    ${UNCONFIRMED_TRACE_NOTE}\n    </trace_status>`
+        (traceStatus
+          ? `\n    <trace_status>\n    ${traceStatus}\n    </trace_status>`
           : "");
 
       const contentForJudge = buildJudgeContent({
@@ -1174,7 +1211,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
         );
         waitExtensionAvailable = false;
         waitedOnce = true;
-        ({ unconfirmed } = await traceFetcher.extendSettle({
+        ({ allSettled, unconfirmed } = await traceFetcher.extendSettle({
           ...settleTarget,
           timeoutMs: traceWaitExtensionMs,
         }));
@@ -1291,7 +1328,9 @@ export class JudgeAgent extends JudgeAgentAdapter {
   } {
     const fullDigest = judgeSpanDigestFormatter.format(spans);
     const isLargeTrace =
-      spans.length > 0 && estimateTokens(fullDigest) > this.tokenThreshold;
+      spans.length > 0 &&
+      !this.readsWholeTrace &&
+      estimateTokens(fullDigest) > this.tokenThreshold;
 
     const digest = isLargeTrace
       ? judgeSpanDigestFormatter.formatStructureOnly(spans) +

@@ -51,7 +51,11 @@ import {
   streamWsUrl,
   validateE164,
 } from "./twilio-shared";
-import { TwilioSpeechGate, type TwilioSpeechGateOptions } from "./twilio-speech-gate";
+import {
+  DEFAULT_SPEECH_GATE_RMS_THRESHOLD,
+  TwilioSpeechGate,
+  type TwilioSpeechGateOptions,
+} from "./twilio-speech-gate";
 
 export { TunnelNotReadyError, type TunnelReadiness } from "./twilio-shared";
 
@@ -270,6 +274,7 @@ export class TwilioAgentAdapter extends VoiceAgentAdapter {
   // wherever the queue's buffered audio is cleared; the lifetime counters are
   // stamped onto the disconnect span next to the frame counters.
   private readonly _speechGate: TwilioSpeechGate | null;
+  override readonly speechRms: number;
   private _connected = false;
   // Set true by the media-stream loop's terminal path (stop / socket close /
   // throw) the moment it enqueues the end-of-call sentinel. Once the call has
@@ -327,6 +332,8 @@ export class TwilioAgentAdapter extends VoiceAgentAdapter {
     this.validateSignature = options.validateSignature ?? true;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this._rest = options.rest ?? null;
+    this.speechRms =
+      (options.speechGate || undefined)?.rmsThreshold ?? DEFAULT_SPEECH_GATE_RMS_THRESHOLD;
     this._speechGate =
       options.speechGate === false ? null : new TwilioSpeechGate(options.speechGate ?? {});
   }

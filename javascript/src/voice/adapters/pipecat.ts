@@ -309,7 +309,8 @@ export class PipecatAgentAdapter extends VoiceAgentAdapter {
 
   /** Whether the Media Streams WebSocket is open (Gap #11). */
   override isConnected(): boolean {
-    return this.ws !== null;
+    if (this.ws === null) return false;
+    return !this.inbox?.closed || this.inbox.queue.length > 0;
   }
 
   override async disconnect(): Promise<void> {
@@ -479,6 +480,12 @@ export class PipecatAgentAdapter extends VoiceAgentAdapter {
       this.bufferMulaw(frame.payloadMulaw);
     } else if (frame.event === "stop") {
       this.flushBufferedMulaw();
+    } else if (frame.event === "clear") {
+      // The bot heard the caller and asks its peer to stop playing.
+      this.mulawChunks = [];
+      this.mulawChunksByteLength = 0;
+      this.inbox.queue = [];
+      this.agentStoppedTalking();
     }
   }
 

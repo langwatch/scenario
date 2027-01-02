@@ -27,6 +27,7 @@ from scenario.agent_adapter import AgentAdapter
 from scenario.cache import context_scenario
 from scenario.config import ScenarioConfig
 from scenario.judge_agent import (
+    COMPLETE_TRACE_NOTE,
     REMOTE_TRACES_DECISION_RULE,
     REMOTE_TRACES_JUDGE_RULE,
 )
@@ -433,7 +434,10 @@ async def test_voluntary_inconclusive_verdict_is_terminal_when_no_trace_ever_set
 
 @pytest.mark.asyncio
 async def test_judge_system_prompt_carries_the_trace_verification_rule():
-    """@scenario Fetch failure produces a synthetic error span and inconclusive criteria guidance"""
+    """
+    @scenario Fetch failure produces a synthetic error span and inconclusive criteria guidance
+    @scenario A complete trace without the span shows that the call did not happen
+    """
     fetcher = RecordingFetcher()
     judge = JudgeAgent(
         criteria=["Test criterion"],
@@ -461,6 +465,78 @@ async def test_judge_system_prompt_carries_the_trace_verification_rule():
     system_message = completion.call_args.kwargs["messages"][0]
     assert system_message["role"] == "system"
     assert REMOTE_TRACES_JUDGE_RULE in system_message["content"]
+    assert (
+        "has no span did not happen, so a criterion that needs it is failed"
+        in system_message["content"]
+    )
+
+
+def _agent_span(span_id: str, parent_id: Optional[str] = None) -> Dict[str, Any]:
+    return {
+        "trace_id": TRACE_A,
+        "span_id": span_id,
+        "parent_id": parent_id,
+        "name": "agent step",
+        "type": "span",
+        "timestamps": {"started_at": 1721382486895, "finished_at": 1721382488392},
+    }
+
+
+async def _verdict_content(spans: List[Dict[str, Any]]) -> str:
+    async def fetch(trace_id: str) -> Dict[str, Any]:
+        return {"trace_id": trace_id, "spans": spans}
+
+    judge = JudgeAgent(
+        criteria=["The agent issues the refund"],
+        model="openai/gpt-6-luna",
+        remote_trace_fetcher=RemoteTraceFetcher(fetch_trace=fetch),
+        span_collector=JudgeSpanCollector(),
+    )
+    token = _cache_context()
+    try:
+        with patch(
+            "scenario.judge_agent.litellm.completion",
+            return_value=_finish_test_response(),
+        ) as completion:
+            await judge.call(
+                _agent_input(
+                    messages=[
+                        {"role": "user", "content": "hello", "trace_id": TRACE_A}
+                    ],
+                    judgment_request=JudgmentRequest(),
+                )
+            )
+    finally:
+        context_scenario.reset(token)
+    return completion.call_args.kwargs["messages"][1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_wrapped_trace_is_called_complete():
+    """@scenario A trace with a wrapping agent span is complete without the extra wait"""
+    content = await _verdict_content(
+        [_agent_span("a" * 16), _agent_span("b" * 16, parent_id="a" * 16)]
+    )
+
+    assert f"<trace_status>\n{COMPLETE_TRACE_NOTE}\n</trace_status>" in content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "spans",
+    [
+        [_agent_span("a" * 16)],
+        [
+            _agent_span("a" * 16),
+            _agent_span("b" * 16, parent_id="a" * 16),
+            _agent_span("c" * 16),
+        ],
+    ],
+    ids=["one span", "one wrapped span and one flat span"],
+)
+async def test_a_flat_trace_is_never_called_complete(spans: List[Dict[str, Any]]):
+    """@scenario A flat trace is never called complete"""
+    assert "<trace_status>" not in await _verdict_content(spans)
 
 
 @pytest.mark.asyncio

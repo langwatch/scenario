@@ -2,7 +2,7 @@
 Unit tests for the default STT provider identity + hard-dep presence.
 
 Covers:
-    - get_stt_provider() defaults to OpenAISTTProvider with gpt-4o-transcribe.
+    - get_stt_provider() defaults to OpenAISTTProvider with gpt-transcribe.
     - Every hard voice dep is importable (no stale package metadata).
     - Bundled noise WAVs ship inside the package at scenario/voice/assets/noise/.
 """
@@ -15,7 +15,7 @@ from scenario.voice import OpenAISTTProvider, get_stt_provider
 def test_default_stt_provider_is_openai_gpt4o_transcribe():
     provider = get_stt_provider()
     assert isinstance(provider, OpenAISTTProvider)
-    assert provider.model == "gpt-4o-transcribe"
+    assert provider.model == "gpt-transcribe"
 
 
 def test_every_hard_voice_dep_imports():

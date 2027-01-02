@@ -57,7 +57,12 @@ const serverSpans: { traceparent: string; serverTraceId: string }[] = [];
 let server: Server;
 let baseUrl = "";
 
-const readJson = async (req: IncomingMessage) => {
+type JsonRpcRequest = {
+  id: string;
+  params: { message: { contextId: string; parts: { text: string }[] } };
+};
+
+const readJson = async (req: IncomingMessage): Promise<JsonRpcRequest> => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(Buffer.from(chunk));
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -89,10 +94,9 @@ const agentCard = () => ({
 });
 
 /** JSON-RPC `SendMessage`: keeps one chat history per `contextId`. */
-const sendMessage = async (req: IncomingMessage) => {
-  const body = await readJson(req);
+const sendMessage = async (body: JsonRpcRequest, req: IncomingMessage) => {
   const message = body.params.message;
-  const contextId: string = message.contextId;
+  const contextId = message.contextId;
   const history = histories.get(contextId) ?? [];
   histories.set(contextId, history);
   history.push({ role: "user", content: message.parts[0].text });
@@ -159,7 +163,15 @@ beforeAll(async () => {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(agentCard()));
       } else if (req.method === "POST" && req.url === "/a2a") {
-        const reply = await sendMessage(req);
+        const body = await readJson(req);
+        const reply = await sendMessage(body, req).catch((error: unknown) => {
+          console.error(error);
+          return {
+            jsonrpc: "2.0",
+            id: body.id,
+            error: { code: -32603, message: String(error) },
+          };
+        });
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(reply));
       } else {
