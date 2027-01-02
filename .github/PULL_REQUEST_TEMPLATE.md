@@ -27,5 +27,5 @@ Closes #
 <!--
 Before marking ready (see CONTRIBUTING.md → Pull Request Process):
 - Keep this description up to date with the current head; no PII; reference only linkable, persistent things (issues/PRs, commit SHAs, in-repo paths, public URLs) — not internal AC numbers or working docs a reviewer can't open.
-- Open as draft until CI is green; mark ready only once it passes.
+- The tests are skipped on a draft. Mark the pull request ready for review to run them. From a fork, a maintainer has to start the run.
 -->
