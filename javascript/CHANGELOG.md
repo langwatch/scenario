@@ -1,5 +1,195 @@
 # Changelog
 
+## [2.1.1](https://github.com/langwatch/scenario/compare/javascript/v2.1.0...javascript/v2.1.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **security:** fix CVE-2026-137199, CVE-2025-69264, CVE-2026-150301 and 83 more (cross-spawn, pnpm, hono, ws, starlette) ([#1124](https://github.com/langwatch/scenario/issues/1124)) ([f7c45a4](https://github.com/langwatch/scenario/commit/f7c45a4c3d991d70f454ef0d6b309a6c418ffbed))
+* **voice:** keep the decimal point when checking OpenAI speech ([#1127](https://github.com/langwatch/scenario/issues/1127)) ([26e69e5](https://github.com/langwatch/scenario/commit/26e69e56a68250a9586ccb0d68952bbd2ae2b1be))
+
+## [2.1.0](https://github.com/langwatch/scenario/compare/javascript/v2.0.0...javascript/v2.1.0) (2026-12-27)
+
+
+### Features
+
+* **javascript:** add @langwatch/scenario/eve and run scenarios inside a host framework ([#1120](https://github.com/langwatch/scenario/issues/1120)) ([4029d2b](https://github.com/langwatch/scenario/commit/4029d2b0d8e892fd4e7a5fd56045276624602e80))
+* judge with langwatch/judge-preview using only a LangWatch API key ([#1106](https://github.com/langwatch/scenario/issues/1106)) ([dc6cfef](https://github.com/langwatch/scenario/commit/dc6cfef2f3cc231eda1fe2f0d207355913f3c455))
+
+
+### Bug Fixes
+
+* **examples:** default the A2A example model to gpt-6-luna ([#1095](https://github.com/langwatch/scenario/issues/1095)) ([ea207c7](https://github.com/langwatch/scenario/commit/ea207c7d24c2dea49d4dbec53c0afddb8c62d2ce))
+* **security:** fix 33 advisories (filelock, undici) ([#1082](https://github.com/langwatch/scenario/issues/1082)) ([8e0d092](https://github.com/langwatch/scenario/commit/8e0d092a446aba62a2dea1b7379793a681bc2314))
+* **security:** fix CVE-2026-137194, CVE-2026-137193, CVE-2026-137201 (protobufjs, semver) ([#1123](https://github.com/langwatch/scenario/issues/1123)) ([f841d4d](https://github.com/langwatch/scenario/commit/f841d4d9404059a542a4a2a9593d5ba277bb068b))
+* **security:** fix CVE-2026-140097 (vite) ([#1109](https://github.com/langwatch/scenario/issues/1109)) ([44c3c8d](https://github.com/langwatch/scenario/commit/44c3c8d83e67aca77de3ef0b3cdd52125df3f4c7))
+* **security:** fix GHSA-37g9-w4hg-h9qr (ws) ([#1099](https://github.com/langwatch/scenario/issues/1099)) ([70d89a1](https://github.com/langwatch/scenario/commit/70d89a1f52041f99303ee99b73f6d533b7d871e7))
+* **security:** fix GHSA-w7p6-25gg-jppr and GHSA-6m5v-9gmr-5665 (ws, websockets) ([#1108](https://github.com/langwatch/scenario/issues/1108)) ([25354af](https://github.com/langwatch/scenario/commit/25354affca54d8724b06945213c60ebcb718ef51))
+* **security:** raise @opentelemetry/core, litellm and python-multipart ([#1094](https://github.com/langwatch/scenario/issues/1094)) ([c552bdd](https://github.com/langwatch/scenario/commit/c552bdd429e97c9acc3b1d64a1c17a0d63582a45))
+* **security:** sprint fixes for 41 advisories (litellm, pydantic-ai-slim, httpx2, pydantic) ([#1101](https://github.com/langwatch/scenario/issues/1101)) ([2b3664b](https://github.com/langwatch/scenario/commit/2b3664bb7898a8f1792b7a9fb2ae5236e8a49409))
+* **voice:** move the default OpenAI voice models off the ones being switched off ([#1119](https://github.com/langwatch/scenario/issues/1119)) ([6c60529](https://github.com/langwatch/scenario/commit/6c60529f7616c3f3cb49d979dd525bfa96197026))
+
+
+### Documentation
+
+* **javascript:** say what Scenario does for an eve project ([#1121](https://github.com/langwatch/scenario/issues/1121)) ([e539496](https://github.com/langwatch/scenario/commit/e5394966efb0f3ebde106a8c779f5ea71f76ed5d))
+
+## [2.0.0](https://github.com/langwatch/scenario/compare/javascript/v1.8.3...javascript/v2.0.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **javascript:** run on OpenTelemetry JS 3.x and require langwatch 3.x ([#1059](https://github.com/langwatch/scenario/issues/1059))
+
+### Features
+
+* **javascript:** run on OpenTelemetry JS 3.x and require langwatch 3.x ([#1059](https://github.com/langwatch/scenario/issues/1059)) ([3b97ab8](https://github.com/langwatch/scenario/commit/3b97ab835e9bf4af42a9bd979df3e50a5e9f3737))
+
+## [1.8.3](https://github.com/langwatch/scenario/compare/javascript/v1.8.2...javascript/v1.8.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **security:** raise litellm to 1.112.2, cross-spawn to 7.1 and pyarrow to 26 ([#1079](https://github.com/langwatch/scenario/issues/1079)) ([4729215](https://github.com/langwatch/scenario/commit/47292151b0e71bdc407e839028e74ff1bef89ed6))
+
+## [1.8.2](https://github.com/langwatch/scenario/compare/javascript/v1.8.1...javascript/v1.8.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* make red-team tests work on a fresh install and on gpt-6 models, move the repository to gpt-6-luna ([#1039](https://github.com/langwatch/scenario/issues/1039)) ([28da17f](https://github.com/langwatch/scenario/commit/28da17fedb6752a75a6ec9f10322fc34dd73432b))
+* **security:** close 314 of 324 JS alerts across the scenario workspaces ([#873](https://github.com/langwatch/scenario/issues/873)) ([316cf06](https://github.com/langwatch/scenario/commit/316cf0633a7deb4ffb4281921290db225123f382))
+* **security:** move @langwatch/scenario to zod 4.6.6 and @ag-ui/core 1.0, raise minimatch and glob ([#1070](https://github.com/langwatch/scenario/issues/1070)) ([6cb4093](https://github.com/langwatch/scenario/commit/6cb4093a48773f41f9ab1ebd0b7cb819336fd78a))
+
+
+### Documentation
+
+* dompurify 3.4.17 (one CRITICAL, one HIGH, one LOW covering ([316cf06](https://github.com/langwatch/scenario/commit/316cf0633a7deb4ffb4281921290db225123f382))
+
+## [1.8.1](https://github.com/langwatch/scenario/compare/javascript/v1.8.0...javascript/v1.8.1) (2026-11-22)
+
+
+### Bug Fixes
+
+* **judge:** grep_trace pages past the first 5 matches in a long line ([#1061](https://github.com/langwatch/scenario/issues/1061)) ([e94e913](https://github.com/langwatch/scenario/commit/e94e9135f8cac6e8314372fa8a5724762cb3fa66))
+
+## [1.8.0](https://github.com/langwatch/scenario/compare/javascript/v1.7.0...javascript/v1.8.0) (2026-11-21)
+
+
+### Features
+
+* test any A2A agent from its Agent Card with A2AAgent ([#1055](https://github.com/langwatch/scenario/issues/1055)) ([50abd23](https://github.com/langwatch/scenario/commit/50abd23236e9634481d62d88e5458dc49749ba8a))
+
+
+### Bug Fixes
+
+* **judge:** recompute numbers, reach deep trace text and wait out exporter batches ([#1054](https://github.com/langwatch/scenario/issues/1054)) ([9047e7f](https://github.com/langwatch/scenario/commit/9047e7fae71ff97292523e8611996f99896c9482))
+
+## [1.7.0](https://github.com/langwatch/scenario/compare/javascript/v1.6.0...javascript/v1.7.0) (2026-10-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **domain:** UserSimulatorAgentWithVoice is no longer exported from @langwatch/scenario. Use VoiceUserSimulator, which has the identical shape.
+
+### Features
+
+* **judge:** per-criterion verdicts, fail-condition polarity and provider compatibility ([#1006](https://github.com/langwatch/scenario/issues/1006)) ([0698d00](https://github.com/langwatch/scenario/commit/0698d00d0fee261b3fa05e1131044be686f484dc))
+* **voice/twilio:** a-leg external-number dialing for TwilioAgentAdapter ([#982](https://github.com/langwatch/scenario/issues/982)) ([29dea33](https://github.com/langwatch/scenario/commit/29dea3374ef4abffbd25233a3bfff4184fd6852d))
+
+
+### Bug Fixes
+
+* **execution:** clear the sampled barge-in delay on every skip path ([#578](https://github.com/langwatch/scenario/issues/578)) ([#964](https://github.com/langwatch/scenario/issues/964)) ([3076e37](https://github.com/langwatch/scenario/commit/3076e37e92752c3d2de3e8fda54bb8fcabd54f3d))
+* **judge, tracing, user-simulator:** criteria key mapping, trace quiet period, empty-answer retry ([#1001](https://github.com/langwatch/scenario/issues/1001)) ([55de202](https://github.com/langwatch/scenario/commit/55de2020c6e3de07cc4508f0b10b78ddb73d3491))
+* **voice:** end a Twilio call cleanly on agent hangup, and keep the call in one trace ([#989](https://github.com/langwatch/scenario/issues/989)) ([b604977](https://github.com/langwatch/scenario/commit/b6049773618b3554f89de88b59d6644da10f5970))
+* **voice:** end the ElevenLabs agent turn when its audio stops ([#1013](https://github.com/langwatch/scenario/issues/1013)) ([e6335ed](https://github.com/langwatch/scenario/commit/e6335edd3a9d6b1f298b1561033fd59a9f33a069))
+
+
+### Miscellaneous
+
+* **release:** ship the javascript voice work as 1.7.0 ([#988](https://github.com/langwatch/scenario/issues/988)) ([805630c](https://github.com/langwatch/scenario/commit/805630cb56541bcdf8fdb4983a7565b95be5e8cd))
+
+
+### Code Refactoring
+
+* **domain:** drop the agent-shapes re-export shim ([#579](https://github.com/langwatch/scenario/issues/579)) ([#950](https://github.com/langwatch/scenario/issues/950)) ([edf7000](https://github.com/langwatch/scenario/commit/edf70006909f7028a75f42b9d0b999f6c9eb46a0))
+
+## [1.6.0](https://github.com/langwatch/scenario/compare/javascript/v1.5.0...javascript/v1.6.0) (2026-09-06)
+
+
+### Features
+
+* evaluators on scenario runs with mappings as functions of the state ([#966](https://github.com/langwatch/scenario/issues/966)) ([a2c8070](https://github.com/langwatch/scenario/commit/a2c8070f5120b59330d34b526c8ac37c8e2fc4f9))
+* **javascript:** claude code adapter returns structured messages, shapes the CLI env and leaves no orphan process ([#972](https://github.com/langwatch/scenario/issues/972)) ([11d7f14](https://github.com/langwatch/scenario/commit/11d7f1424b2e5e3054da868982f7e03f08084577))
+
+
+### Bug Fixes
+
+* **#922:** always report a scenario run as finished, and make event delivery retry ([#928](https://github.com/langwatch/scenario/issues/928)) ([7f5e220](https://github.com/langwatch/scenario/commit/7f5e220a4678345912e6842cc6f9fce4ea6aa42a))
+* evaluator client refuses redirects, saved evaluators declare their inputs, repeated tool calls stay distinct ([#971](https://github.com/langwatch/scenario/issues/971)) ([212728e](https://github.com/langwatch/scenario/commit/212728e3c34b65f87d9c7176245913c9a6e384ff))
+
+## [1.5.0](https://github.com/langwatch/scenario/compare/javascript/v1.4.0...javascript/v1.5.0) (2026-09-01)
+
+
+### Features
+
+* agent adapters carry a name and runs report their agents ([#952](https://github.com/langwatch/scenario/issues/952)) ([6df4e12](https://github.com/langwatch/scenario/commit/6df4e1296f23079e70a1ea7c40dd0877bbd15d7a))
+* scenario.run accepts a connected agent function ([#954](https://github.com/langwatch/scenario/issues/954)) ([5cb7758](https://github.com/langwatch/scenario/commit/5cb7758a1197a7e97e023257e68608a86d05b968))
+
+
+### Miscellaneous
+
+* **audio-examples:** bring the fourth sibling into the shared judge criteria ([#682](https://github.com/langwatch/scenario/issues/682)) ([#936](https://github.com/langwatch/scenario/issues/936)) ([5e1bd79](https://github.com/langwatch/scenario/commit/5e1bd79fff5ce5733dd60db915bf2a91a552c861))
+
+
+### Code Refactoring
+
+* **voice:** one constructor for a background agent turn ([#576](https://github.com/langwatch/scenario/issues/576)) ([#949](https://github.com/langwatch/scenario/issues/949)) ([52006f0](https://github.com/langwatch/scenario/commit/52006f08e3faa76f50ea5e2bcfc0674fc19c104e))
+
+## [1.4.0](https://github.com/langwatch/scenario/compare/javascript/v1.3.0...javascript/v1.4.0) (2026-08-26)
+
+
+### Features
+
+* **voice:** let the realtime adapters mint through a voice gateway ([#935](https://github.com/langwatch/scenario/issues/935)) ([a3f40b4](https://github.com/langwatch/scenario/commit/a3f40b4dbfd25528df5c9c06e51563d47ba92f6f))
+* **voice:** mint every JavaScript voice session through the gateway ([#937](https://github.com/langwatch/scenario/issues/937)) ([fae2e9c](https://github.com/langwatch/scenario/commit/fae2e9c6b6aa4c8571986b3f7ce23afe5a92e2c4))
+
+
+### Miscellaneous
+
+* **deps-dev:** bump @amiceli/vitest-cucumber from 6.5.0 to 7.0.0 in /javascript ([#816](https://github.com/langwatch/scenario/issues/816)) ([2bccab9](https://github.com/langwatch/scenario/commit/2bccab9305b7a4734682ef7675bef29cea54e69d))
+* **deps-dev:** bump @amiceli/vitest-cucumber in /javascript ([2bccab9](https://github.com/langwatch/scenario/commit/2bccab9305b7a4734682ef7675bef29cea54e69d))
+* **deps-dev:** bump @types/node ([71ffc8e](https://github.com/langwatch/scenario/commit/71ffc8e1bf17a0f20c082698601f13b706d67071))
+* **deps-dev:** bump @types/node from 24.12.4 to 26.2.0 in /javascript in the types group across 1 directory ([#811](https://github.com/langwatch/scenario/issues/811)) ([71ffc8e](https://github.com/langwatch/scenario/commit/71ffc8e1bf17a0f20c082698601f13b706d67071))
+* **deps-dev:** bump @typescript/native-preview ([dfc7f98](https://github.com/langwatch/scenario/commit/dfc7f9821a085a457d789c2414deccab19db9d31))
+* **deps-dev:** bump @typescript/native-preview from 7.0.0-dev.20251128.1 to 7.0.0-dev.20260707.2 in /javascript in the typescript-native-preview group across 1 directory ([#810](https://github.com/langwatch/scenario/issues/810)) ([dfc7f98](https://github.com/langwatch/scenario/commit/dfc7f9821a085a457d789c2414deccab19db9d31))
+* **deps-dev:** bump @vitejs/plugin-react from 5.2.0 to 6.0.5 in /javascript ([#819](https://github.com/langwatch/scenario/issues/819)) ([5417d51](https://github.com/langwatch/scenario/commit/5417d5111587f55ef31eecd0fd701c70697a138a))
+* **deps-dev:** bump @vitejs/plugin-react in /javascript ([5417d51](https://github.com/langwatch/scenario/commit/5417d5111587f55ef31eecd0fd701c70697a138a))
+* **deps-dev:** bump concurrently from 9.2.1 to 10.0.5 in /javascript ([#821](https://github.com/langwatch/scenario/issues/821)) ([eb7ff06](https://github.com/langwatch/scenario/commit/eb7ff0618cec1111ad3a10481eddca32f61fd7ff))
+* **deps-dev:** bump globals from 16.5.0 to 17.11.0 in /javascript ([#818](https://github.com/langwatch/scenario/issues/818)) ([3f74952](https://github.com/langwatch/scenario/commit/3f74952274cb3b04119af255d0dc43f28c990bc8))
+* **deps-dev:** bump vitest-mock-extended from 3.1.0 to 5.1.1 in /javascript ([#817](https://github.com/langwatch/scenario/issues/817)) ([a79a3a2](https://github.com/langwatch/scenario/commit/a79a3a26824c923c71e85eb564893b07caba9c4c))
+* **deps-dev:** bump vitest-mock-extended in /javascript ([a79a3a2](https://github.com/langwatch/scenario/commit/a79a3a26824c923c71e85eb564893b07caba9c4c))
+* **deps:** bump lucide-react from 0.555.0 to 1.31.0 in /javascript ([#822](https://github.com/langwatch/scenario/issues/822)) ([f30fbdb](https://github.com/langwatch/scenario/commit/f30fbdb924f1e02670218ede3b3c9fe33de5be1b))
+* **deps:** bump the minor-and-patch group across 2 directories with 24 updates ([#923](https://github.com/langwatch/scenario/issues/923)) ([8263c6f](https://github.com/langwatch/scenario/commit/8263c6feca84cc00ddae67a9967ff9f43aba0649))
+* **deps:** bump the opentelemetry group across 1 directory with 4 updates ([#844](https://github.com/langwatch/scenario/issues/844)) ([dcf9d8e](https://github.com/langwatch/scenario/commit/dcf9d8e581562e03ad0693f985dc8a5e810862d9))
+* **deps:** bump the vitest group across 1 directory with 2 updates ([#805](https://github.com/langwatch/scenario/issues/805)) ([658bfde](https://github.com/langwatch/scenario/commit/658bfde0a3bad6f71c33dd42c08524ddcf9ed6e0))
+* **deps:** the ElevenLabs SDK installs only for the people who use it ([#945](https://github.com/langwatch/scenario/issues/945)) ([8b6de26](https://github.com/langwatch/scenario/commit/8b6de2653f77f07785d90e07255ed07d30161f41))
+
+## [1.3.0](https://github.com/langwatch/scenario/compare/javascript/v1.2.0...javascript/v1.3.0) (2026-08-18)
+
+
+### Features
+
+* judge fetches remote traces with per-turn trace propagation ([#909](https://github.com/langwatch/scenario/issues/909)) ([149778c](https://github.com/langwatch/scenario/commit/149778cc222252db05cfb534e397bf7975a8fff3))
+
+## [1.2.0](https://github.com/langwatch/scenario/compare/javascript/v1.1.1...javascript/v1.2.0) (2026-08-17)
+
+
+### Features
+
+* **judge:** minTurns — a guaranteed-turns floor the judge cannot end early ([#900](https://github.com/langwatch/scenario/issues/900)) ([c9b58bb](https://github.com/langwatch/scenario/commit/c9b58bbf730d5a90ea8a1c2c8310d5b9748565ed))
+
 ## [1.1.1](https://github.com/langwatch/scenario/compare/javascript/v1.1.0...javascript/v1.1.1) (2026-08-13)
 
 

@@ -1,13 +1,16 @@
 import { ModelMessage } from "ai";
 
+import { toLanguageModel } from "./ai-sdk-7-model";
 import { createLLMInvoker } from "./llm-invoker.factory";
 import { TestingAgentConfig, InvokeLLMParams, InvokeLLMResult } from "./types";
 import { messageRoleReversal } from "./utils";
 import { getProjectConfig } from "../config";
 import { AgentInput, UserSimulatorAgentAdapter } from "../domain";
+import { refuseLangwatchModelFor } from "./langwatch-model";
 import { modelSchema } from "../domain/core/schemas/model.schema";
 import { Logger } from "../utils/logger";
 import { AudioChunk } from "../voice/audio-chunk";
+import { isCallNote } from "../voice/call-check";
 import { resolveVoiceConfig } from "../voice/config";
 import { transcribeAudioMessages } from "../voice/judge-stt";
 import { createAudioMessage } from "../voice/messages";
@@ -21,7 +24,7 @@ import { synthesize } from "../voice/tts";
  */
 export interface UserSimulatorVoiceConfig {
   /**
-   * TTS voice identifier in `provider/voice_name` format, e.g. `"openai/nova"`.
+   * TTS voice identifier in `provider/voice_name` format, e.g. `"openai/marin"`.
    * When present, each simulator turn is synthesized to audio via this voice.
    */
   voice?: string;
@@ -87,7 +90,7 @@ ${personaBlock}`.trim();
  *
  * Voice turns carry the canonical AI-SDK audio `file` part (`{ type: "file",
  * mediaType: "audio/pcm16", … }`, see `voice/messages.ts`) which text-only
- * models like `gpt-4.1-mini` reject. This helper keeps `text` parts as-is and
+ * models like `gpt-6-luna` reject. This helper keeps `text` parts as-is and
  * replaces audio-only messages with an `[audio message]` placeholder so the
  * LLM still has a structural turn in the right position.
  *
@@ -173,6 +176,9 @@ function stripAudioContent(messages: ModelMessage[]): ModelMessage[] {
   });
 }
 
+/** How many times the simulator asks the model before an empty answer fails the turn. */
+const MAX_EMPTY_COMPLETION_ATTEMPTS = 3;
+
 class UserSimulatorAgent extends UserSimulatorAgentAdapter {
   private logger = new Logger(this.constructor.name);
 
@@ -225,6 +231,8 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
 
   constructor(private readonly cfg?: UserSimulatorAgentConfig) {
     super();
+    if (cfg?.name) this.name = cfg.name;
+    refuseLangwatchModelFor({ model: cfg?.model, agent: "userSimulatorAgent" });
   }
 
   /**
@@ -340,7 +348,7 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
           "[scenario] UserSimulatorAgent.voiceifyText: no voice resolved — " +
             "sending a TEXT user turn to the agent under test. A voice agent " +
             "(e.g. ElevenLabs) will receive text, not audio. Set `voice` on the " +
-            "UserSimulatorAgent (e.g. { voice: 'openai/nova' }) or via run-level voice config.",
+            "UserSimulatorAgent (e.g. { voice: 'openai/marin' }) or via run-level voice config.",
         );
       }
       return textMessage;
@@ -427,6 +435,14 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
     // constructor) can still throw here. Catch it and continue with the original
     // messages so `call()` still reaches the existing `[audio message]` path
     // rather than aborting the whole turn on a config error.
+    const projectConfig = await getProjectConfig();
+    // Merged and checked first, so a refused model never pays for the STT pre-pass.
+    const mergedConfig = modelSchema.parse({
+      ...projectConfig?.defaultModel,
+      ...config,
+    });
+    refuseLangwatchModelFor({ model: mergedConfig.model, agent: "userSimulatorAgent" });
+
     let preparedMessages = input.messages;
     if (hasAudioWithoutTranscript(input.messages)) {
       try {
@@ -451,7 +467,9 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
 
     // Strip audio content from messages before sending to text LLM (§4.2 — the
     // LLM that generates text is always text-only; audio is synthesized separately).
-    const strippedMessages = stripAudioContent(preparedMessages);
+    const strippedMessages = stripAudioContent(
+      preparedMessages.filter((message) => !isCallNote(message)),
+    );
 
     const messages: ModelMessage[] = [
       { role: "system", content: systemPrompt },
@@ -459,25 +477,39 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
       ...strippedMessages,
     ];
 
-    const projectConfig = await getProjectConfig();
-    // Merge the agent config with the project config and validate
-    const mergedConfig = modelSchema.parse({
-      ...projectConfig?.defaultModel,
-      ...config,
-    });
-
     // User to assistant role reversal (mirrors Python's role reversal to avoid LLM bias).
     const reversedMessages = messageRoleReversal(messages);
 
-    const completion = await this.invokeLLM({
-      model: mergedConfig.model,
-      messages: reversedMessages,
-      temperature: mergedConfig.temperature,
-      maxOutputTokens: mergedConfig.maxTokens,
-    });
+    // A model that answers nothing is usually a transient miss: the next
+    // call over the same messages answers normally. Ending the run on the
+    // first empty answer reads to the user as the simulator going silent
+    // mid-conversation, so ask again before giving up. The judge is not
+    // retried this way: it answers with tool calls and empty text is normal
+    // there, which is why this lives here and not in createLLMInvoker.
+    let messageContent = "";
+    for (
+      let attempt = 1;
+      attempt <= MAX_EMPTY_COMPLETION_ATTEMPTS && !messageContent;
+      attempt++
+    ) {
+      const completion = await this.invokeLLM({
+        model: toLanguageModel(mergedConfig.model),
+        messages: reversedMessages,
+        temperature: mergedConfig.temperature,
+        maxOutputTokens: mergedConfig.maxTokens,
+      });
 
-    const messageContent = completion.text;
+      messageContent = completion.text ?? "";
+      if (!messageContent && attempt < MAX_EMPTY_COMPLETION_ATTEMPTS) {
+        this.logger.warn(
+          `The model returned no content on attempt ${attempt} of ${MAX_EMPTY_COMPLETION_ATTEMPTS}; asking again`
+        );
+      }
+    }
+
     if (!messageContent) {
+      // The platform classifies the failure on this message, so it stays
+      // exactly as it was.
       throw new Error("No response content from LLM");
     }
 
@@ -512,10 +544,10 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
  *                          Omitted by default for compatibility with reasoning models.
  * @param config.maxTokens The maximum number of tokens to generate.
  *                        If not provided, uses model defaults.
- * @param config.name The name of the agent.
+ * @param config.name The name of the agent. `users()` picks a person by it.
  * @param config.systemPrompt Custom system prompt to override default user simulation behavior.
  *                           Use this to create specialized user personas or behaviors.
- * @param config.voice TTS voice identifier in `provider/voice_name` format (e.g. `"openai/nova"`).
+ * @param config.voice TTS voice identifier in `provider/voice_name` format (e.g. `"openai/marin"`).
  *                    When set, each simulator turn is synthesized to audio.
  * @param config.persona Optional persona description appended to the system prompt.
  * @param config.audioEffects Optional audio effect functions applied after TTS synthesis.
@@ -552,7 +584,7 @@ class UserSimulatorAgent extends UserSimulatorAgentAdapter {
  *     agents: [
  *       myAgent,
  *       userSimulatorAgent({
- *         voice: "openai/nova",
+ *         voice: "openai/marin",
  *         persona: "An elderly customer confused by technology",
  *         audioEffects: [],
  *       })

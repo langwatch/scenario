@@ -34,7 +34,7 @@ with open(sys.argv[1]) as f:
 on = d.get('on', d.get(True))
 prt = on.get('pull_request_target', {}) if isinstance(on, dict) else {}
 types = prt.get('types', [])
-expected = ['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled']
+expected = ['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled', 'edited']
 if types != expected:
     print("bad: " + str(types))
     sys.exit(1)
@@ -52,7 +52,10 @@ with open(sys.argv[1]) as f:
     d = yaml.safe_load(f)
 preflight = d.get('jobs', {}).get('preflight', {})
 cond = preflight.get('if', '').strip()
-expected = 'github.event.pull_request.head.repo.full_name == github.repository'
+# The fork guard, then: an edit runs the jobs only when it changes the body of
+# a PR carrying a CVE Monitor signature line (cve-monitor-deps), and not its base.
+expected = ("github.event.pull_request.head.repo.full_name == github.repository && "
+            "(github.event.action != 'edited' || !github.event.changes.base && github.event.changes.body && contains(github.event.pull_request.body, 'cve-monitor-signature:'))")
 if cond != expected:
     print("bad: " + repr(cond))
     sys.exit(1)
@@ -95,10 +98,10 @@ EOF
 then pass "decision tree order"; else fail "decision tree order"; fi
 
 # ---------------------------------------------------------------------------
-# evaluate job checks out base SHA
+# evaluate job checks out the default branch
 # ---------------------------------------------------------------------------
 echo ""
-echo "--- evaluate checks out base SHA ---"
+echo "--- evaluate checks out the default branch ---"
 if python3 - "$WF" <<'EOF'
 import yaml, sys
 with open(sys.argv[1]) as f:
@@ -108,7 +111,7 @@ for s in steps:
     uses = s.get('uses', '')
     if uses.startswith('actions/checkout'):
         ref = s.get('with', {}).get('ref', '')
-        expected = '${{ github.event.pull_request.base.sha }}'
+        expected = 'refs/heads/${{ github.event.repository.default_branch }}'
         if ref != expected:
             print("bad ref: " + repr(ref))
             sys.exit(1)
@@ -116,7 +119,50 @@ for s in steps:
 print("bad: no checkout step found")
 sys.exit(1)
 EOF
-then pass "base SHA checkout"; else fail "base SHA checkout"; fi
+then pass "default branch checkout"; else fail "default branch checkout"; fi
+
+# ---------------------------------------------------------------------------
+# cve-monitor-deps: signed CVE Monitor dependency-only PRs, default-branch code only
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- cve-monitor-deps job ---"
+if python3 - "$WF" <<'EOF'
+import yaml, sys
+with open(sys.argv[1]) as f:
+    d = yaml.safe_load(f)
+jobs = d.get('jobs', {})
+job = jobs.get('cve-monitor-deps')
+if not job:
+    print("bad: job missing")
+    sys.exit(1)
+needs = job.get('needs', [])
+if isinstance(needs, str):
+    needs = [needs]
+if needs != ['preflight']:
+    print("bad: cve-monitor-deps.needs=" + str(needs))
+    sys.exit(1)
+cond = job.get('if', '')
+for part in ("github.event.pull_request.head.repo.full_name == github.repository",
+             "needs.preflight.outputs.short_circuit != 'true'",
+             "!contains(needs.preflight.outputs.labels, ',firefighting,')",
+             "github.event.pull_request.base.ref == github.event.repository.default_branch",
+             "contains(github.event.pull_request.body, 'cve-monitor-signature:')"):
+    if part not in cond:
+        print("bad: cve-monitor-deps.if lacks " + part)
+        sys.exit(1)
+checkouts = [s for s in job.get('steps', []) if s.get('uses', '').startswith('actions/checkout')]
+if len(checkouts) != 1 or checkouts[0].get('with', {}).get('ref') != 'refs/heads/${{ github.event.repository.default_branch }}':
+    print("bad: cve-monitor-deps must check out the default branch, once")
+    sys.exit(1)
+ev = jobs.get('evaluate', {})
+ev_needs = ev.get('needs', [])
+if isinstance(ev_needs, str):
+    ev_needs = [ev_needs]
+if 'cve-monitor-deps' not in ev_needs or "needs.cve-monitor-deps.outputs.approved != 'true'" not in ev.get('if', ''):
+    print("bad: evaluate must wait for cve-monitor-deps and skip when it approved")
+    sys.exit(1)
+EOF
+then pass "cve-monitor-deps checks out the default branch only and gates evaluate"; else fail "cve-monitor-deps job wrong"; fi
 
 # ---------------------------------------------------------------------------
 # UNTRUSTED_USER_INPUT delimiters in user message
@@ -208,6 +254,29 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# dismiss-approvals-on-base-change job: no needs, no checkout, PR access only
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- dismiss-approvals-on-base-change job ---"
+if python3 - "$WF" <<'EOF'
+import yaml, sys
+with open(sys.argv[1]) as f:
+    d = yaml.safe_load(f)
+job = d.get('jobs', {}).get('dismiss-approvals-on-base-change')
+if not job:
+    print("bad: job missing")
+    sys.exit(1)
+cond = job.get('if', '').strip()
+expected = ("github.event.action == 'edited' && github.event.changes.base && "
+            "github.event.pull_request.head.repo.full_name == github.repository")
+uses = [s.get('uses', '').split('@')[0] for s in job.get('steps', [])]
+if cond != expected or 'needs' in job or job.get('permissions') != {'pull-requests': 'write'} or uses != ['actions/github-script']:
+    print("bad: " + str({'if': cond, 'needs': job.get('needs'), 'permissions': job.get('permissions'), 'uses': uses}))
+    sys.exit(1)
+EOF
+then pass "dismiss-approvals-on-base-change runs alone on a base change"; else fail "dismiss-approvals-on-base-change job wrong"; fi
+
+# ---------------------------------------------------------------------------
 # AC-1.11: REMOVED — this check asserted approval-or-hotfix.yml and
 # low-risk-evaluation.yml still existed (PR #1 must not delete them). Both
 # workflows were intentionally deleted in PR #4 of the gate-swap sequence, so
@@ -238,7 +307,11 @@ with open(sys.argv[1]) as f:
 conc = d.get('concurrency', {})
 group = conc.get('group', '')
 cip = conc.get('cancel-in-progress', False)
-expected_group = 'pr-auto-approve-${{ github.event.pull_request.number }}'
+# Per PR; an edit that is not a body change on a PR carrying a CVE Monitor
+# signature line, or that changes the base branch, gets a group of its own, so
+# it cannot cancel a run in flight and no later event cancels it.
+expected_group = ("pr-auto-approve-${{ github.event.pull_request.number }}"
+                  "${{ !(github.event.action != 'edited' || !github.event.changes.base && github.event.changes.body && contains(github.event.pull_request.body, 'cve-monitor-signature:')) && format('-other-edit-{0}', github.run_id) || '' }}")
 if group != expected_group or cip is not True:
     print("bad group=" + repr(group) + " cancel-in-progress=" + str(cip))
     sys.exit(1)
@@ -275,20 +348,75 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# LOW_RISK_OPENAI_API_KEY + policy path .github/ (not dev/docs/ or docs/)
+# Gateway virtual key + policy path .github/ (not dev/docs/ or docs/)
 # ---------------------------------------------------------------------------
 echo ""
-echo "--- LOW_RISK_OPENAI_API_KEY + policy path ---"
-if grep -q 'LOW_RISK_OPENAI_API_KEY' "$WF"; then
-  pass "LOW_RISK_OPENAI_API_KEY referenced"
+echo "--- Gateway virtual key + policy path ---"
+if grep -q 'secrets.PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY' "$WF" \
+  && grep -q 'https://gateway.langwatch.ai/v1/chat/completions' "$WF"; then
+  pass "evaluation goes through the LangWatch AI Gateway with PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY"
 else
-  fail "LOW_RISK_OPENAI_API_KEY not found"
+  fail "evaluation must call https://gateway.langwatch.ai/v1/chat/completions with PR_AUTO_APPROVE_GATEWAY_VIRTUAL_KEY"
+fi
+
+# The evaluation step reads its model from a repo variable, so a retired model is a settings
+# change (#1107): MODEL from vars.AUTO_APPROVE_MODEL, bound into the PAYLOAD jq call, never literal.
+if python3 - "$WF" <<'EOF'
+import re, sys, yaml
+with open(sys.argv[1]) as f:
+    d = yaml.safe_load(f)
+steps = [s for s in d.get('jobs', {}).get('evaluate', {}).get('steps', []) if s.get('id') == 'llm']
+if len(steps) != 1:
+    print("bad: expected one llm step in the evaluate job, found " + str(len(steps)))
+    sys.exit(1)
+step = steps[0]
+model_env = str(step.get('env', {}).get('MODEL', ''))
+# Shell comment lines are ignored: only the code that builds the payload counts.
+run = '\n'.join(l for l in step.get('run', '').splitlines() if not l.lstrip().startswith('#'))
+payload = re.search(r"PAYLOAD=\$\(jq -n(.*?)\}'\s*\)", run, re.S)
+problems = []
+if not re.fullmatch(r"\$\{\{\s*vars\.AUTO_APPROVE_MODEL\s*\|\|\s*'[^']+'\s*\}\}", model_env):
+    problems.append("MODEL env does not read vars.AUTO_APPROVE_MODEL: " + repr(model_env))
+if payload is None:
+    problems.append("no PAYLOAD=$(jq -n ...) call found")
+else:
+    body = payload.group(1)
+    if not re.search(r'--arg\s+model\s+"\$MODEL"', body):
+        problems.append('PAYLOAD does not bind --arg model "$MODEL"')
+    if not re.search(r'"?\bmodel"?\s*:\s*\$model\b', body):
+        problems.append("PAYLOAD model is not $model")
+    if re.search(r'"?\bmodel"?\s*:(?!\s*\$model\b)', body):
+        problems.append("PAYLOAD hard-codes a model")
+if problems:
+    print("bad: " + "; ".join(problems))
+    sys.exit(1)
+EOF
+then pass "evaluation model read from vars.AUTO_APPROVE_MODEL, not hard-coded"
+else fail "evaluation model must come from vars.AUTO_APPROVE_MODEL (MODEL env, --arg model \"\$MODEL\", model: \$model)"; fi
+
+if grep -q 'api.openai.com' "$WF"; then
+  fail "workflow calls api.openai.com directly; CI holds no raw provider keys"
+else
+  pass "no direct provider call"
 fi
 
 if grep -q 'cat \.github/LOW_RISK_PULL_REQUESTS.md' "$WF"; then
   pass "policy path is .github/ (canonical process-doc location)"
 else
   fail "policy path wrong — expected 'cat .github/LOW_RISK_PULL_REQUESTS.md'"
+fi
+
+# The checks either side of this one read the REFERENCE. None of them read the
+# file, so deleting the policy outright left every check green and the
+# workflow `cat`-ing a path that is not there: the same staleness this script
+# exists to catch, one level down.
+# `-s`, not `-f`, to match what the workflow itself enforces: it refuses an
+# empty policy at run time (`[ ! -s ... ]`), so a check that accepted one would
+# report green over a state the workflow rejects.
+if [ -s "$REPO_ROOT/.github/LOW_RISK_PULL_REQUESTS.md" ]; then
+  pass "the policy document the workflow reads exists and is not empty"
+else
+  fail "policy document missing or empty at .github/LOW_RISK_PULL_REQUESTS.md (the workflow cats it at run time)"
 fi
 
 if grep -q 'dev/docs/' "$WF"; then

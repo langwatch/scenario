@@ -74,6 +74,7 @@ pivot) — the judge cannot see truncation from a transcript.
 |---|---|---|---|---|
 | `interruption_recovery/` | live Pipecat bot | full.wav + manifest | ✅ truncated≥1 | §6.2. `agent({ wait: false }) + user()` and `interrupt()` fire real barge-ins (`fired_after_speech`); ≥1 agent reply truncated + recovery audio after. Judge: recovered + engaged the user's specific requests. |
 | `gemini_live_interruption/` | live Gemini Live | full.wav + manifest | ✅ truncated≥1 | Server-VAD barge-in on Gemini (NO client cancel). Verbose prompt → long reply cut short; the cut-off segment is flagged truncated (clock-agnostic marking, since Gemini receives faster than real-time). |
+| `interruption_reactions_gpt_live_1_2/`, `interruption_reactions_gpt_realtime_2_1/` | own WebSocket adapter, `interrupt({ cancel: false })` | full.wav + manifest | by the agent itself | One call per model with a "yes, yes", a question, a correction and a stop. The manifest holds `time_to_silence` and `kept_talking` for each cut-in. One run per model is an example, not a ranking. |
 | `elevenlabs_interruption/` | live EL ConvAI | full.wav + manifest | ✅ truncated≥1 | Un-gated after 3/3 clean live runs (#731). A successful run captures TWO truncated agent segments + a pivot to business hours. Skips when ElevenLabs or OpenAI credentials are absent. NOT faked — the code asserts a real truncated segment. Mechanism also proven non-flakily on Gemini (same server-VAD class). |
 
 ### Persona / pain-pattern demos

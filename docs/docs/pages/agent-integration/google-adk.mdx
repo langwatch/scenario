@@ -19,7 +19,7 @@ from google.adk.models.lite_llm import LiteLlm
 
 agent = Agent(
     name="customer_support_agent",
-    model=LiteLlm(model="openai/gpt-4.1-mini"),
+    model=LiteLlm(model="openai/gpt-6-luna"),
     description="Customer support agent for XPTO Telecom",
     instruction=SYSTEM_PROMPT,
     tools=[
@@ -42,6 +42,8 @@ from google.genai.types import Content, Part
 import google.adk.models.lite_llm as litellm
 
 class GoogleADKAgentAdapter(scenario.AgentAdapter):
+    name = "GoogleADKAgent"
+
     def __init__(self):
         self.session_service = InMemorySessionService()
         self.runner = Runner(

@@ -1,6 +1,6 @@
 /**
- * Regression guard for issue #886: a judge that calls finish_test with
- * verdict "inconclusive" mid-conversation (nothing forcing a verdict) must
+ * Regression guard for issue #886: a judge that calls finish_test with an
+ * inconclusive criterion mid-conversation (nothing forcing a verdict) must
  * let the conversation CONTINUE, not end the run as FAILED.
  *
  * Uses the real judgeAgent with only invokeLLM stubbed, so the test executes
@@ -25,7 +25,7 @@ import { ScenarioExecution } from "../scenario-execution";
 
 vi.mock("../../config", () => ({
   getProjectConfig: vi.fn().mockResolvedValue({
-    defaultModel: { model: "openai/gpt-5-mini", temperature: 0 },
+    defaultModel: { model: "openai/gpt-6-luna", temperature: 0 },
   }),
 }));
 
@@ -49,7 +49,7 @@ class CountingUserSim extends UserSimulatorAgentAdapter {
 
 function finishTestCall(
   verdict: "success" | "inconclusive",
-  criterionValue: "true" | "inconclusive",
+  status: "passed" | "inconclusive",
 ): InvokeLLMResult {
   return {
     text: "",
@@ -60,13 +60,34 @@ function finishTestCall(
         type: "tool-call" as const,
         toolCallId: `tc-${verdict}`,
         input: {
-          criteria: { agent_greets_the_user_politely: criterionValue },
-          reasoning:
-            verdict === "inconclusive"
-              ? "Too early to tell — the conversation should continue."
-              : "The agent greeted the user politely.",
-          verdict,
+          criteria: {
+            agent_greets_the_user_politely: {
+              requirement: "The agent greets the user politely",
+              reasoning:
+                verdict === "inconclusive"
+                  ? "The agent has not replied yet."
+                  : "The agent greeted the user politely.",
+              status,
+            },
+          },
+          reasoning: "Summary.",
         },
+      },
+    ],
+    toolResults: [],
+  } as unknown as InvokeLLMResult;
+}
+
+function makeVerdictCall(): InvokeLLMResult {
+  return {
+    text: "",
+    content: [],
+    toolCalls: [
+      {
+        toolName: "make_verdict",
+        type: "tool-call" as const,
+        toolCallId: "tc-make-verdict",
+        input: {},
       },
     ],
     toolResults: [],
@@ -86,11 +107,18 @@ describe("given a judge that hedges on the first turn (#886)", () => {
         spanCollector: new JudgeSpanCollector(),
       });
       let judgeLLMCalls = 0;
-      judge.invokeLLM = async () => {
+      let verdictCalls = 0;
+      judge.invokeLLM = async (params) => {
         judgeLLMCalls += 1;
-        return judgeLLMCalls === 1
+        // Honor the offered toolset: decision calls offer continue_test /
+        // make_verdict (no finish_test), the verdict call offers finish_test.
+        if (!("finish_test" in (params.tools ?? {}))) {
+          return makeVerdictCall();
+        }
+        verdictCalls += 1;
+        return verdictCalls === 1
           ? finishTestCall("inconclusive", "inconclusive")
-          : finishTestCall("success", "true");
+          : finishTestCall("success", "passed");
       };
 
       const execution = new ScenarioExecution(
@@ -111,7 +139,9 @@ describe("given a judge that hedges on the first turn (#886)", () => {
 
       // Before the fix the run died here: success=false after ONE turn, with
       // the judge's own reasoning saying the verdict should be inconclusive.
-      expect(judgeLLMCalls).toBe(2);
+      // Two turns, each a decision call plus a voluntary verdict call.
+      expect(judgeLLMCalls).toBe(4);
+      expect(verdictCalls).toBe(2);
       expect(sim.calls).toBe(2);
       expect(result.success).toBe(true);
       expect(result.metCriteria).toContain("Agent greets the user politely");

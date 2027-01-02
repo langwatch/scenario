@@ -19,7 +19,7 @@ import { generateText } from 'ai';
 
 async function myAgent(prompt: string) {
   const result = await generateText({
-    model: openai('gpt-4-turbo'),
+    model: openai('gpt-6-luna'),
     messages: [
       {
         role: 'system',
@@ -43,6 +43,7 @@ import scenario, { type AgentAdapter } from '@langwatch/scenario';
 
 const createMyAgentAdapter = (): AgentAdapter => {
   return {
+    name: "VercelAIAgent",
     call: async (input) => {
       const result = await myAgent(input.messages.at(-1)?.content);
       return result.response.messages;

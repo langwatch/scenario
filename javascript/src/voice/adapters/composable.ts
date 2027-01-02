@@ -114,6 +114,7 @@ export interface ComposableVoiceAgentOptions {
 export class ComposableVoiceAgent extends VoiceAgentAdapter {
   override role = AgentRole.AGENT;
 
+  override readonly hearsWhileTalking = false;
   readonly capabilities = new AdapterCapabilities({
     streamingTranscripts: true,
     nativeVad: false,

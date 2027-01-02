@@ -1,5 +1,138 @@
 # Changelog
 
+## [2.1.1](https://github.com/langwatch/scenario/compare/python/v2.1.0...python/v2.1.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **security:** fix CVE-2026-137199, CVE-2025-69264, CVE-2026-150301 and 83 more (cross-spawn, pnpm, hono, ws, starlette) ([#1124](https://github.com/langwatch/scenario/issues/1124)) ([f7c45a4](https://github.com/langwatch/scenario/commit/f7c45a4c3d991d70f454ef0d6b309a6c418ffbed))
+
+## [2.1.0](https://github.com/langwatch/scenario/compare/python/v2.0.0...python/v2.1.0) (2026-12-27)
+
+
+### Features
+
+* judge with langwatch/judge-preview using only a LangWatch API key ([#1106](https://github.com/langwatch/scenario/issues/1106)) ([dc6cfef](https://github.com/langwatch/scenario/commit/dc6cfef2f3cc231eda1fe2f0d207355913f3c455))
+
+
+### Bug Fixes
+
+* **examples:** default the A2A example model to gpt-6-luna ([#1095](https://github.com/langwatch/scenario/issues/1095)) ([ea207c7](https://github.com/langwatch/scenario/commit/ea207c7d24c2dea49d4dbec53c0afddb8c62d2ce))
+* **security:** fix 33 advisories (filelock, undici) ([#1082](https://github.com/langwatch/scenario/issues/1082)) ([8e0d092](https://github.com/langwatch/scenario/commit/8e0d092a446aba62a2dea1b7379793a681bc2314))
+* **security:** fix 4 urllib3 advisories (urllib3 2.8.1) ([#1093](https://github.com/langwatch/scenario/issues/1093)) ([c0d9430](https://github.com/langwatch/scenario/commit/c0d94308bca17eca51948f096946a377acb1e60b))
+* **security:** fix CVE-2026-140097 (vite) ([#1109](https://github.com/langwatch/scenario/issues/1109)) ([44c3c8d](https://github.com/langwatch/scenario/commit/44c3c8d83e67aca77de3ef0b3cdd52125df3f4c7))
+* **security:** fix CVE-2026-142207 (pyyaml) ([#1114](https://github.com/langwatch/scenario/issues/1114)) ([d3123e1](https://github.com/langwatch/scenario/commit/d3123e1e8fb588cb1aeee42f730c659560883792))
+* **security:** fix GHSA-w7p6-25gg-jppr and GHSA-6m5v-9gmr-5665 (ws, websockets) ([#1108](https://github.com/langwatch/scenario/issues/1108)) ([25354af](https://github.com/langwatch/scenario/commit/25354affca54d8724b06945213c60ebcb718ef51))
+* **security:** raise @opentelemetry/core, litellm and python-multipart ([#1094](https://github.com/langwatch/scenario/issues/1094)) ([c552bdd](https://github.com/langwatch/scenario/commit/c552bdd429e97c9acc3b1d64a1c17a0d63582a45))
+* **security:** sprint fixes for 41 advisories (litellm, pydantic-ai-slim, httpx2, pydantic) ([#1101](https://github.com/langwatch/scenario/issues/1101)) ([2b3664b](https://github.com/langwatch/scenario/commit/2b3664bb7898a8f1792b7a9fb2ae5236e8a49409))
+* **voice:** keep the decimal point when checking OpenAI speech ([#1127](https://github.com/langwatch/scenario/issues/1127)) ([26e69e5](https://github.com/langwatch/scenario/commit/26e69e56a68250a9586ccb0d68952bbd2ae2b1be))
+* **voice:** move the default OpenAI voice models off the ones being switched off ([#1119](https://github.com/langwatch/scenario/issues/1119)) ([6c60529](https://github.com/langwatch/scenario/commit/6c60529f7616c3f3cb49d979dd525bfa96197026))
+
+## [2.0.0](https://github.com/langwatch/scenario/compare/python/v1.7.1...python/v2.0.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **security:** langwatch-scenario now requires Python 3.11 or later. Projects on Python 3.10 must stay on the previous release.
+
+### Bug Fixes
+
+* make red-team tests work on a fresh install and on gpt-6 models, move the repository to gpt-6-luna ([#1039](https://github.com/langwatch/scenario/issues/1039)) ([28da17f](https://github.com/langwatch/scenario/commit/28da17fedb6752a75a6ec9f10322fc34dd73432b))
+* **security:** close 139 of 191 alerts on scenario's python manifests ([#857](https://github.com/langwatch/scenario/issues/857)) ([1505a2e](https://github.com/langwatch/scenario/commit/1505a2ebee105deabe153a746e2dc3c744a6c2c3))
+* **security:** close 314 of 324 JS alerts across the scenario workspaces ([#873](https://github.com/langwatch/scenario/issues/873)) ([316cf06](https://github.com/langwatch/scenario/commit/316cf0633a7deb4ffb4281921290db225123f382))
+* **security:** raise litellm to 1.112.2, cross-spawn to 7.1 and pyarrow to 26 ([#1079](https://github.com/langwatch/scenario/issues/1079)) ([4729215](https://github.com/langwatch/scenario/commit/47292151b0e71bdc407e839028e74ff1bef89ed6))
+* **security:** raise zod, react-router, minimatch and glob in the lovable_clone template ([#1071](https://github.com/langwatch/scenario/issues/1071)) ([a6fe106](https://github.com/langwatch/scenario/commit/a6fe10691f661d2f31717b148e635efa85988d49))
+* **security:** require Python 3.11 and close the Pillow and filelock alerts ([#1068](https://github.com/langwatch/scenario/issues/1068)) ([2c09285](https://github.com/langwatch/scenario/commit/2c09285edf45045d5cc8f1abfe34c537afea4de1)), closes [#1029](https://github.com/langwatch/scenario/issues/1029)
+
+
+### Documentation
+
+* dompurify 3.4.17 (one CRITICAL, one HIGH, one LOW covering ([316cf06](https://github.com/langwatch/scenario/commit/316cf0633a7deb4ffb4281921290db225123f382))
+
+## [1.7.1](https://github.com/langwatch/scenario/compare/python/v1.7.0...python/v1.7.1) (2026-11-22)
+
+
+### Bug Fixes
+
+* **judge:** grep_trace pages past the first 5 matches in a long line ([#1061](https://github.com/langwatch/scenario/issues/1061)) ([e94e913](https://github.com/langwatch/scenario/commit/e94e9135f8cac6e8314372fa8a5724762cb3fa66))
+
+## [1.7.0](https://github.com/langwatch/scenario/compare/python/v1.6.1...python/v1.7.0) (2026-11-21)
+
+
+### Features
+
+* test any A2A agent from its Agent Card with A2AAgent ([#1055](https://github.com/langwatch/scenario/issues/1055)) ([50abd23](https://github.com/langwatch/scenario/commit/50abd23236e9634481d62d88e5458dc49749ba8a))
+
+
+### Bug Fixes
+
+* **judge:** recompute numbers, reach deep trace text and wait out exporter batches ([#1054](https://github.com/langwatch/scenario/issues/1054)) ([9047e7f](https://github.com/langwatch/scenario/commit/9047e7fae71ff97292523e8611996f99896c9482))
+
+## [1.6.1](https://github.com/langwatch/scenario/compare/python/v1.6.0...python/v1.6.1) (2026-11-02)
+
+
+### Bug Fixes
+
+* **deps:** allow langwatch 2.x in the python package ([#1040](https://github.com/langwatch/scenario/issues/1040)) ([9eda75c](https://github.com/langwatch/scenario/commit/9eda75cf467e223f597276d14193997fe358ad70))
+
+## [1.6.0](https://github.com/langwatch/scenario/compare/python/v1.5.0...python/v1.6.0) (2026-10-07)
+
+
+### Features
+
+* **judge:** per-criterion verdicts, fail-condition polarity and provider compatibility ([#1006](https://github.com/langwatch/scenario/issues/1006)) ([0698d00](https://github.com/langwatch/scenario/commit/0698d00d0fee261b3fa05e1131044be686f484dc))
+* **voice/twilio:** a-leg external-number dialing for TwilioAgentAdapter ([#982](https://github.com/langwatch/scenario/issues/982)) ([29dea33](https://github.com/langwatch/scenario/commit/29dea3374ef4abffbd25233a3bfff4184fd6852d))
+
+
+### Bug Fixes
+
+* **voice:** end the ElevenLabs agent turn when its audio stops ([#1013](https://github.com/langwatch/scenario/issues/1013)) ([e6335ed](https://github.com/langwatch/scenario/commit/e6335edd3a9d6b1f298b1561033fd59a9f33a069))
+
+## [1.5.0](https://github.com/langwatch/scenario/compare/python/v1.4.0...python/v1.5.0) (2026-09-06)
+
+
+### Features
+
+* evaluators on scenario runs with mappings as functions of the state ([#966](https://github.com/langwatch/scenario/issues/966)) ([a2c8070](https://github.com/langwatch/scenario/commit/a2c8070f5120b59330d34b526c8ac37c8e2fc4f9))
+
+
+### Bug Fixes
+
+* **#922:** always report a scenario run as finished, and make event delivery retry ([#928](https://github.com/langwatch/scenario/issues/928)) ([7f5e220](https://github.com/langwatch/scenario/commit/7f5e220a4678345912e6842cc6f9fce4ea6aa42a))
+* evaluator client refuses redirects, saved evaluators declare their inputs, repeated tool calls stay distinct ([#971](https://github.com/langwatch/scenario/issues/971)) ([212728e](https://github.com/langwatch/scenario/commit/212728e3c34b65f87d9c7176245913c9a6e384ff))
+
+## [1.4.0](https://github.com/langwatch/scenario/compare/python/v1.3.0...python/v1.4.0) (2026-09-01)
+
+
+### Features
+
+* agent adapters carry a name and runs report their agents ([#952](https://github.com/langwatch/scenario/issues/952)) ([6df4e12](https://github.com/langwatch/scenario/commit/6df4e1296f23079e70a1ea7c40dd0877bbd15d7a))
+* scenario.run accepts a connected agent function ([#954](https://github.com/langwatch/scenario/issues/954)) ([5cb7758](https://github.com/langwatch/scenario/commit/5cb7758a1197a7e97e023257e68608a86d05b968))
+* **voice:** let the python realtime adapters mint through a voice gateway ([#938](https://github.com/langwatch/scenario/issues/938)) ([0545b34](https://github.com/langwatch/scenario/commit/0545b34eb691ad3ce07583aaaa773440bb47d27c))
+
+
+### Miscellaneous
+
+* **audio-examples:** bring the fourth sibling into the shared judge criteria ([#682](https://github.com/langwatch/scenario/issues/682)) ([#936](https://github.com/langwatch/scenario/issues/936)) ([5e1bd79](https://github.com/langwatch/scenario/commit/5e1bd79fff5ce5733dd60db915bf2a91a552c861))
+* **deps:** bump opentelemetry-sdk ([84b4fac](https://github.com/langwatch/scenario/commit/84b4fac1598504ba817366c6ad55b006fc6a8564))
+* **deps:** bump opentelemetry-sdk from 1.42.0 to 1.44.0 in /python in the opentelemetry group across 1 directory ([#801](https://github.com/langwatch/scenario/issues/801)) ([84b4fac](https://github.com/langwatch/scenario/commit/84b4fac1598504ba817366c6ad55b006fc6a8564))
+* **deps:** bump rich from 14.3.4 to 15.0.0 in /python ([#808](https://github.com/langwatch/scenario/issues/808)) ([8d90cf4](https://github.com/langwatch/scenario/commit/8d90cf4734a6c3ea985df38fc940ed0cd17835d7))
+
+## [1.3.0](https://github.com/langwatch/scenario/compare/python/v1.2.0...python/v1.3.0) (2026-08-18)
+
+
+### Features
+
+* judge fetches remote traces with per-turn trace propagation ([#909](https://github.com/langwatch/scenario/issues/909)) ([149778c](https://github.com/langwatch/scenario/commit/149778cc222252db05cfb534e397bf7975a8fff3))
+
+## [1.2.0](https://github.com/langwatch/scenario/compare/python/v1.1.1...python/v1.2.0) (2026-08-13)
+
+
+### Features
+
+* **judge:** minTurns — a guaranteed-turns floor the judge cannot end early ([#900](https://github.com/langwatch/scenario/issues/900)) ([c9b58bb](https://github.com/langwatch/scenario/commit/c9b58bbf730d5a90ea8a1c2c8310d5b9748565ed))
+* **python:** export the voice error types from the package root ([#723](https://github.com/langwatch/scenario/issues/723)) ([#894](https://github.com/langwatch/scenario/issues/894)) ([894cbed](https://github.com/langwatch/scenario/commit/894cbedcb2129ee88455603087ff96ca666f5acf))
+
 ## [1.1.1](https://github.com/langwatch/scenario/compare/python/v1.1.0...python/v1.1.1) (2026-08-13)
 
 

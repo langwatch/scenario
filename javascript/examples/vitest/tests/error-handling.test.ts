@@ -23,6 +23,8 @@ describe("Scenario Error Handling", () => {
           scenario.userSimulatorAgent(),
           scenario.judgeAgent({ criteria: ["Agent should not throw errors"] }),
         ],
+        // A fixed opening line, so the run needs no model to reach the agent.
+        script: [scenario.user("Hello"), scenario.agent()],
         setId: "javascript-examples",
       })
     ).rejects.toThrow("Simulated agent failure");
