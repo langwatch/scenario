@@ -9,12 +9,13 @@ resource (``service.name=acme-partner-agent``), like a partner's agent would.
 """
 
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Mapping
 
 import litellm
 import pytest
 import pytest_asyncio
 from aiohttp import web
+from openai import APIError
 from opentelemetry import propagate
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
@@ -69,15 +70,25 @@ async def card_handler(request: web.Request) -> web.Response:
 
 
 async def a2a_handler(request: web.Request) -> web.Response:
-    """JSON-RPC ``SendMessage``: keeps one chat history per ``contextId``."""
+    """The JSON-RPC endpoint."""
     body = await request.json()
-    message = body["params"]["message"]
+    reply = {"jsonrpc": "2.0", "id": body["id"]}
+    try:
+        result = await send_message(body["params"]["message"], request.headers)
+    except APIError as error:  # litellm's errors extend the OpenAI ones
+        # Pass the reason on, so the scenario shows why the agent failed
+        return web.json_response({**reply, "error": {"code": -32603, "message": str(error)}})
+    return web.json_response({**reply, "result": result})
+
+
+async def send_message(message: Dict[str, Any], headers: Mapping[str, str]) -> Dict[str, Any]:
+    """JSON-RPC ``SendMessage``: keeps one chat history per ``contextId``."""
     context_id = message["contextId"]
     history = histories.setdefault(context_id, [{"role": "system", "content": SYSTEM}])
     history.append({"role": "user", "content": message["parts"][0]["text"]})
 
     tracer = partner_provider.get_tracer(SERVICE_NAME)
-    parent = propagate.extract(dict(request.headers))
+    parent = propagate.extract(dict(headers))
     with tracer.start_as_current_span(
         f"invoke_agent {AGENT_NAME}",
         context=parent,
@@ -98,15 +109,14 @@ async def a2a_handler(request: web.Request) -> web.Response:
             llm_parent = llm_span.parent  # type: ignore[attr-defined]
         server_spans.append(
             {
-                "traceparent": request.headers.get("traceparent", ""),
+                "traceparent": headers.get("traceparent", ""),
                 "server_trace_id": format(agent_span.get_span_context().trace_id, "032x"),
                 "agent_span_id": format(agent_span.get_span_context().span_id, "016x"),
                 "llm_parent_id": format(llm_parent.span_id, "016x") if llm_parent else "",
             }
         )
     history.append({"role": "assistant", "content": text})
-    result = {"message": {"messageId": f"m{len(history)}", "contextId": context_id, "role": "ROLE_AGENT", "parts": [{"text": text}]}}
-    return web.json_response({"jsonrpc": "2.0", "id": body["id"], "result": result})
+    return {"message": {"messageId": f"m{len(history)}", "contextId": context_id, "role": "ROLE_AGENT", "parts": [{"text": text}]}}
 
 
 @pytest_asyncio.fixture
