@@ -2595,8 +2595,8 @@ describe.skipIf(!posix)("ClaudeCodeAgentAdapter process lifecycle", () => {
     expect(argv[0]).toBe("-c");
     expect(argv.slice(2)).toEqual(["claude-code-watchdog", String(process.pid), "4102"]);
     expect(argv[1]).toContain('kill -0 "$harness"');
-    expect(argv[1]).toContain('kill -TERM -- "-$child"');
-    expect(argv[1]).toContain('kill -KILL -- "-$child"');
+    expect(argv[1]).toContain('kill -TERM "-$child"');
+    expect(argv[1]).toContain('kill -KILL "-$child"');
     expect(options).toMatchObject({ detached: true, stdio: "ignore" });
     expect(watchdog.unref).toHaveBeenCalledTimes(1);
   });
@@ -2700,7 +2700,7 @@ describe.skipIf(!process.env.RUN_CLAUDE_CODE_E2E)(
       // with OPENAI_API_KEY (the key this E2E is run with). `@ai-sdk/openai`
       // is already a dependency.
       const { openai } = await import("@ai-sdk/openai");
-      const judgeModelId = process.env.SCENARIO_JUDGE_MODEL ?? "gpt-4.1-mini";
+      const judgeModelId = process.env.SCENARIO_JUDGE_MODEL ?? "gpt-6-luna";
 
       const agent = scenario.claudeCodeAgent({
         workingDirectory: process.cwd(),
@@ -2754,7 +2754,7 @@ describe.skipIf(!process.env.RUN_CLAUDE_CODE_E2E)(
 
         const { openai } = await import("@ai-sdk/openai");
         const judgeModelId =
-          process.env.SCENARIO_JUDGE_MODEL ?? "gpt-4.1-mini";
+          process.env.SCENARIO_JUDGE_MODEL ?? "gpt-6-luna";
 
         const agent = scenario.claudeCodeAgent({
           workingDirectory: process.cwd(),

@@ -61,11 +61,9 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v4
         with:
-          # Pinned to 10.21.0 — 10.22+ promotes ignored build scripts to a
-          # fatal error under --frozen-lockfile in CI, which breaks the
-          # docs install (esbuild postinstall). Until docs is moved to
-          # workspace mode where onlyBuiltDependencies is honored, pin.
-          version: 10.21.0
+          # esbuild's postinstall is approved in docs/pnpm-workspace.yaml
+          # (onlyBuiltDependencies), so newer 10.x releases install docs too.
+          version: 10.34.10
 
       - name: Set up Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0

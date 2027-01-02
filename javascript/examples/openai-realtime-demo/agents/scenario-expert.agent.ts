@@ -23,7 +23,7 @@ const AGENT_CONFIG = {
   name: "Scenario Expert",
   instructions: AGENT_INSTRUCTIONS,
   voice: "ash" as const,
-  model: "gpt-realtime" as const,
+  model: "gpt-realtime-2.1" as const,
 } as const;
 
 /**

@@ -597,6 +597,21 @@ describe("ElevenLabsAgentAdapter wire-protocol (SDK-routed recv path)", () => {
     await adapter.disconnect();
   });
 
+  it("captures conversationId from conversation_initiation_metadata", async () => {
+    const { adapter, socket } = await makeConnected();
+    expect(adapter.conversationId).toBeUndefined();
+    emit(socket, {
+      type: "conversation_initiation_metadata",
+      conversation_initiation_metadata_event: {
+        conversation_id: "conv_1",
+        agent_output_audio_format: "pcm_24000",
+        user_input_audio_format: "pcm_24000",
+      },
+    });
+    expect(adapter.conversationId).toBe("conv_1");
+    await adapter.disconnect();
+  });
+
   it("swallows interruption and unknown events without error", async () => {
     const { adapter, socket } = await makeConnected();
     emit(socket, { type: "interruption", interruption_event: { event_id: "1" } });
@@ -606,6 +621,20 @@ describe("ElevenLabsAgentAdapter wire-protocol (SDK-routed recv path)", () => {
     // it is a non-audio terminal, covered by its own test below.)
     expect(adapter.lastAgentTranscript).toBeNull();
     expect(adapter.lastUserTranscript).toBeNull();
+    await adapter.disconnect();
+  });
+
+  it("drops agent audio that did not play yet on an interruption", async () => {
+    const { adapter, socket } = await makeConnected();
+    emit(socket, {
+      type: "audio",
+      audio_event: {
+        audio_base_64: Buffer.alloc(4800).toString("base64"),
+        event_id: 1,
+      },
+    });
+    emit(socket, { type: "interruption", interruption_event: { event_id: "1" } });
+    await expect(adapter.receiveAudio(0.05)).rejects.toThrow();
     await adapter.disconnect();
   });
 
@@ -703,6 +732,19 @@ describe("ElevenLabsAgentAdapter — continuous mic pump (B′)", () => {
   /** Decode a user_audio_chunk frame's base64 payload to raw PCM bytes. */
   const pcmOf = (f: Record<string, unknown>): Buffer =>
     Buffer.from(f.user_audio_chunk as string, "base64");
+
+  it("callerSoundPlayed resolves once every queued frame has gone out", async () => {
+    const { adapter, socket } = await makeConnected();
+    const started = performance.now();
+    await adapter.sendAudio(new AudioChunk({ data: new Uint8Array(20 * 960).fill(1) }));
+    expect(performance.now() - started).toBeLessThan(200);
+
+    await adapter.callerSoundPlayed();
+    const sent = socket.sent.filter(isUserAudioChunk).map(pcmOf);
+    expect(sent.filter((frame) => frame[0] === 1)).toHaveLength(20);
+    expect(performance.now() - started).toBeGreaterThan(350);
+    await adapter.disconnect();
+  });
 
   it("feeds the closing 960-byte silence frame on every idle tick BEFORE any agent response", async () => {
     const { adapter, socket } = await makeConnected();

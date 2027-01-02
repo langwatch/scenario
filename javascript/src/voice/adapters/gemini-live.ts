@@ -133,6 +133,7 @@ export interface GeminiLiveAgentAdapterInit {
  * import this adapter must install `@google/genai` themselves.
  */
 export class GeminiLiveAgentAdapter extends VoiceAgentAdapter {
+  override readonly hearsWhileTalking = false;
   readonly capabilities = new AdapterCapabilities({
     streamingTranscripts: true,
     nativeVad: true,

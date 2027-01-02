@@ -8,14 +8,15 @@ describe("Vegetarian Recipe Agent", () => {
     role: AgentRole.AGENT,
     call: async (input) => {
       const response = await generateText({
-        model: openai("gpt-5-mini"),
+        model: openai("gpt-6-luna"),
         messages: [
           {
             role: "system",
             content: `
               You are a vegetarian recipe agent.
               Given the user request, ask AT MOST ONE follow-up question,
-              then provide a complete recipe. Keep your responses concise and focused.
+              then provide a complete recipe. Once you have given a recipe, answer
+              without asking further questions. Keep your responses concise and focused.
             `,
           },
           ...input.messages,

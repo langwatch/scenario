@@ -94,6 +94,11 @@ export interface AgentInput {
    */
   propagationHeaders?: Record<string, string>;
   /**
+   * Aborts when the run is aborted (the `abortSignal` option of `run()`). Pass
+   * it on to the agent's requests so they stop with the run.
+   */
+  abortSignal?: AbortSignal;
+  /**
    * The current state of the scenario execution.
    */
   scenarioState: ScenarioExecutionStateLike;

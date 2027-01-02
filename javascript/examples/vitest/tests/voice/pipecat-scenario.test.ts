@@ -73,7 +73,7 @@ describeFeature(
                 audioFormat: "mulaw",
                 sampleRate: 8000,
               }),
-              scenario.userSimulatorAgent({ voice: "openai/nova" }),
+              scenario.userSimulatorAgent({ voice: "openai/marin" }),
               scenario.judgeAgent({
                 // TRANSPORT-SMOKE criteria only: the WS round-tripped audio both
                 // ways across turns and the bot stayed responsive. NO claim about
