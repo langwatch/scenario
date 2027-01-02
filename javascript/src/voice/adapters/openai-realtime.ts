@@ -156,6 +156,7 @@ export interface OpenAIRealtimeAgentAdapterInit {
  */
 export class OpenAIRealtimeAgentAdapter extends VoiceAgentAdapter {
   override readonly hearsWhileTalking = false;
+  override readonly dropsCancelledReply = true;
   readonly capabilities: AdapterCapabilities = new AdapterCapabilities({
     streamingTranscripts: true,
     nativeVad: true,

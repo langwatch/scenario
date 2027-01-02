@@ -2621,7 +2621,7 @@ export class ScenarioExecution implements ScenarioExecutionLike, VoiceExecutorSt
           // Best-effort: step 2 (push audio) is the load-bearing barge-in.
         }
       }
-      if (nativeFired && agentWasSpeaking) {
+      if (nativeFired && agentWasSpeaking && adapter.dropsCancelledReply) {
         // End the cancelled turn first, or it would take the answer as its own.
         playback.cancelled = true;
         const limitMs = adapter.responseTailSilence * 1000 + CANCELLED_TURN_GRACE_MS;

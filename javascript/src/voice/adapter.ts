@@ -78,6 +78,15 @@ export abstract class VoiceAgentAdapter extends AgentAdapter {
   readonly hearsWhileTalking: boolean = true;
 
   /**
+   * Whether no sound of the old reply comes out of {@link receiveAudio} after
+   * {@link interrupt}. Scenario then ends the cancelled turn at once, and the
+   * next `agent()` step returns the answer to the cut-in. `false` when the agent
+   * can still send the old reply, as on a phone line: the running turn goes on
+   * until the agent is quiet.
+   */
+  readonly dropsCancelledReply: boolean = false;
+
+  /**
    * RMS (int16 scale) from which the agent counts as talking. Raise it on a
    * noisy line, so the noise after its last word does not count.
    */

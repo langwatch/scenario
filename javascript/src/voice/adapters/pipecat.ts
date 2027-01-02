@@ -130,6 +130,7 @@ const RECV_BATCH_MULAW_BYTES = 800;
  */
 export class PipecatAgentAdapter extends VoiceAgentAdapter {
   override role = AgentRole.AGENT;
+  override readonly dropsCancelledReply = true;
 
   readonly capabilities = new AdapterCapabilities({
     streamingTranscripts: true,

@@ -132,6 +132,24 @@ describe("audio()", () => {
     expect(result.timeline?.map(({ type }) => type)).toContain("user_interrupt");
   });
 
+  it("keeps the old reply in the interrupted turn when the agent talks past the cancel", async () => {
+    const voiceAgent = new TalkingAgent({
+      replySeconds: 1,
+      nativeCancel: true,
+      talksPastCancel: true,
+    });
+    const { result } = await run(voiceAgent, [
+      audio(wav(0.5)),
+      agent({ wait: false }),
+      audio(wav(0.2)),
+      agent(),
+    ]);
+
+    const replies = result.audio!.segments.filter(({ speaker }) => speaker === "agent");
+    expect(replies).toHaveLength(2);
+    for (const { startTime, endTime } of replies) expect(endTime - startTime).toBeCloseTo(1, 1);
+  });
+
   it.each([{ nativeCancel: true }, { nativeCancel: false }])(
     "sends a cut-in once when the user speaks again, $nativeCancel",
     async ({ nativeCancel }) => {

@@ -231,7 +231,7 @@ async def test_a_prebuilt_message_reaches_an_agent_that_reads_audio_itself():
         name="memo",
         description="A model reads audio itself",
         agents=[_Model(), _Judge(), _User()],
-        script=[scenario.user(memo), scenario.agent(), scenario.succeed()],  # type: ignore[arg-type]
+        script=[scenario.user(memo), scenario.agent(), scenario.succeed()],  # type: ignore[arg-type]  # the memo is a plain dict
     )
 
     assert result.success

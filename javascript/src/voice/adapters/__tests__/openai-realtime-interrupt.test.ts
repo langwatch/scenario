@@ -43,6 +43,7 @@ async function connected() {
   const ws = new FakeWS();
   const adapter = new OpenAIRealtimeAgentAdapter({
     apiKey: "test-key",
+    mint: false,
     wsFactory: () => {
       queueMicrotask(() => ws.emit("open"));
       return ws as unknown as WebSocket;
@@ -81,9 +82,10 @@ describe("OpenAIRealtimeAgentAdapter.interrupt", () => {
     await adapter.receiveAudio(1);
 
     await adapter.interrupt();
-    ws.receive({ type: "response.done" });
+    ws.receive(said("the old reply"), { type: "response.done" });
 
     expect((await adapter.receiveAudio(1)).data).toHaveLength(0);
+    expect(adapter.lastAgentTranscript).toBeNull();
   });
 
   it("does not fail when the reply was complete before the cancel", async () => {

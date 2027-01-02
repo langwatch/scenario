@@ -80,6 +80,7 @@ async def test_cancelled_reply_ends_its_turn_without_sound():
             {"type": "response.created"},
             _sound(1),
             _sound(1),
+            _said("the old reply"),
             {"type": "response.done"},
         ]
     )
@@ -88,6 +89,7 @@ async def test_cancelled_reply_ends_its_turn_without_sound():
     await adapter.interrupt()
 
     assert (await adapter.recv_audio(1)).data == b""
+    assert adapter.last_agent_transcript is None
 
 
 @pytest.mark.asyncio
