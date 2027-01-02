@@ -100,15 +100,16 @@ class RealtimeLangWatchSession:
 
         from scenario import realtime_langwatch_session
 
+        model = "gpt-realtime-2.1-mini"
         async with realtime_langwatch_session(
             name="my-production-session",
-            model="gpt-4o-realtime-preview",
+            model=model,
         ) as session:
             ...  # drive your raw Realtime WebSocket
             await session.log_turn(
                 user_transcript="I want to cancel my subscription",
                 agent_transcript="Of course, I can help with that.",
-                model="gpt-4o-realtime-preview",
+                model=model,
                 latency_ms=430,
             )
 
