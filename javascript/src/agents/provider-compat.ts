@@ -27,7 +27,7 @@ function errorText(error: unknown): string {
     .join(" ");
 }
 
-function forcesTool(toolChoice: InvokeLLMParams["toolChoice"]): boolean {
+export function forcesTool(toolChoice: InvokeLLMParams["toolChoice"]): boolean {
   return (
     toolChoice === "required" ||
     (typeof toolChoice === "object" && toolChoice?.type === "tool")
@@ -60,7 +60,16 @@ export function adaptationFor(
   return null;
 }
 
-function toolInstruction(toolChoice: InvokeLLMParams["toolChoice"]): string {
+/**
+ * True for the error newer `ai` versions throw when the model skips a forced
+ * tool call. Matched by name, because older versions do not export the class.
+ */
+export function isMissingToolError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AI_ToolChoiceViolationError";
+}
+
+/** The reminder to answer through the tools, sent as the last user message. */
+export function toolInstruction(toolChoice: InvokeLLMParams["toolChoice"]): string {
   if (typeof toolChoice === "object" && toolChoice?.type === "tool") {
     return `Answer only by calling the ${toolChoice.toolName} tool, never with plain text.`;
   }

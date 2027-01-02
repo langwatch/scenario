@@ -162,6 +162,11 @@ import { resolveVoiceConfig } from "../../voice/config";
 import { prepareJudgeInput } from "../../voice/judge-stt";
 import { createLLMInvoker } from "../llm-invoker.factory";
 import {
+  forcesTool,
+  isMissingToolError,
+  toolInstruction,
+} from "../provider-compat";
+import {
   TestingAgentConfig,
   FinishTestArgs,
   InvokeLLMParams,
@@ -951,7 +956,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
       isLargeTrace,
     });
 
-    const completion = await this.invokeLLM(params);
+    const completion = await this.invokeWithToolRetry(params);
 
     if (this.completionCalledTool(completion, "continue_test")) {
       this.logger.debug("decision: continue_test - proceeding to next turn");
@@ -1199,7 +1204,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
         waitedOnce,
       });
 
-      let completion = await this.invokeLLM(params);
+      let completion = await this.invokeWithToolRetry(params);
 
       if (
         waitExtensionAvailable &&
@@ -1235,6 +1240,34 @@ export class JudgeAgent extends JudgeAgentAdapter {
         verdictForced: verdictIsTerminal || verdictWasForced,
       });
     }
+  }
+
+  /**
+   * Calls the model and asks once more, with a reminder, when it skips a
+   * forced tool call: some endpoints accept a tool choice without enforcing
+   * it. Older `ai` versions return that answer without tool calls, newer ones
+   * throw. The plain text is never read as a verdict.
+   */
+  private async invokeWithToolRetry(
+    params: InvokeLLMParams
+  ): Promise<InvokeLLMResult> {
+    if (!forcesTool(params.toolChoice)) return this.invokeLLM(params);
+    try {
+      const completion = await this.invokeLLM(params);
+      const steps = completion.steps?.length ? completion.steps : [completion];
+      if (steps.some((step) => step.toolCalls?.length)) return completion;
+    } catch (error) {
+      if (!isMissingToolError(error)) throw error;
+    }
+
+    this.logger.warn("The model skipped the required tool call; asking once more");
+    return this.invokeLLM({
+      ...params,
+      messages: [
+        ...(params.messages ?? []),
+        { role: "user", content: toolInstruction(params.toolChoice) },
+      ],
+    } as InvokeLLMParams);
   }
 
   /**
@@ -1405,7 +1438,7 @@ export class JudgeAgent extends JudgeAgentAdapter {
         ) as ToolSet)
       : undefined;
 
-    return this.invokeLLM({
+    return this.invokeWithToolRetry({
       ...rest,
       tools: finishOnlyTools,
       messages: [

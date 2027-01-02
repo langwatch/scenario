@@ -29,6 +29,7 @@ import { Logger } from "../../../utils/logger";
 import { createLLMInvoker } from "../../llm-invoker.factory";
 import { InvokeLLMParams, InvokeLLMResult } from "../../types";
 import { criteriaParamNames } from "../../utils";
+import type { JudgeResult } from "../interfaces";
 import { judgeAgent } from "../judge-agent";
 import { JudgeSpanCollector } from "../judge-span-collector";
 
@@ -79,6 +80,25 @@ function finishWith(statuses: (Status | undefined)[]): InvokeLLMResult {
   });
   return toolCall("finish_test", { criteria, reasoning: "Summary." });
 }
+
+function plainText(): InvokeLLMResult {
+  return {
+    text: "The scenario appears to pass.",
+    content: [],
+    toolCalls: [],
+    toolResults: [],
+  } as unknown as InvokeLLMResult;
+}
+
+function refusedByTheSdk(): never {
+  throw Object.assign(
+    new Error("Model response did not contain a call to the required tool."),
+    { name: "AI_ToolChoiceViolationError" }
+  );
+}
+
+/** Older `ai` versions return a skipped forced tool call, newer ones throw. */
+const MISSING_TOOL_ANSWERS = [plainText, refusedByTheSdk];
 
 function createInput(overrides?: Partial<AgentInput>): AgentInput {
   return {
@@ -703,6 +723,184 @@ describeFeature(
         Then("the original error is raised without a retry", () => {
           expect(raised).toBe(rejection);
           expect(sent).toHaveLength(1);
+        });
+      }
+    );
+
+    Scenario(
+      "A model that answers a forced tool call with plain text is asked once more",
+      ({ Given, When, Then, And }) => {
+        const runs = MISSING_TOOL_ANSWERS.map((missing) => ({
+          ...makeJudge(),
+          missing,
+          result: null as JudgeResult | null,
+        }));
+
+        Given("a model that answers the first verdict call with plain text", () => {
+          for (const { agent, calls, missing } of runs) {
+            agent.invokeLLM = async (p) => {
+              calls.push(p);
+              return calls.length === 1
+                ? missing()
+                : finishWith(["passed", "failed"]);
+            };
+          }
+        });
+
+        When("the verdict call runs", async () => {
+          for (const run of runs) {
+            run.result = await run.agent.call(
+              createInput({ judgmentRequest: { criteria: CRITERIA } })
+            );
+          }
+        });
+
+        Then("the call is sent once more with a reminder to call the tool", () => {
+          for (const { calls } of runs) {
+            expect(calls).toHaveLength(2);
+            const [first, second] = calls;
+            expect(second).toEqual({
+              ...first,
+              messages: [
+                ...first!.messages!,
+                {
+                  role: "user",
+                  content:
+                    "Answer only by calling the finish_test tool, never with plain text.",
+                },
+              ],
+            });
+          }
+        });
+
+        And("the result comes from the tool call, not from the plain text", () => {
+          for (const { result } of runs) {
+            expect(result?.success).toBe(false);
+            expect(result?.metCriteria).toEqual([CRITERIA[0]]);
+            expect(result?.unmetCriteria).toEqual([CRITERIA[1]]);
+          }
+        });
+      }
+    );
+
+    Scenario(
+      "A model that skips the forced tool call twice gives no verdict",
+      ({ Given, When, Then, And }) => {
+        const returning = makeJudge();
+        const throwing = makeJudge();
+        let result: JudgeResult | null;
+        let raised: unknown;
+
+        Given("a model that always answers with plain text", () => {
+          returning.agent.invokeLLM = async (p) => {
+            returning.calls.push(p);
+            return plainText();
+          };
+          throwing.agent.invokeLLM = async (p) => {
+            throwing.calls.push(p);
+            return refusedByTheSdk();
+          };
+        });
+
+        When("the verdict call runs", async () => {
+          const input = createInput({ judgmentRequest: { criteria: CRITERIA } });
+          result = await returning.agent.call(input);
+          raised = await throwing.agent.call(input).catch((e: unknown) => e);
+        });
+
+        Then("the model is called twice", () => {
+          expect(returning.calls).toHaveLength(2);
+          expect(throwing.calls).toHaveLength(2);
+        });
+
+        And("the plain text is not read as a verdict", () => {
+          expect(result?.success).toBe(false);
+          expect(result?.reasoning).toContain("No tool call found");
+          expect(result?.unmetCriteria).toEqual(CRITERIA);
+          expect((raised as Error).name).toBe("AI_ToolChoiceViolationError");
+        });
+      }
+    );
+
+    Scenario(
+      "A decision call answered with plain text is asked once more",
+      ({ Given, When, Then }) => {
+        const runs = MISSING_TOOL_ANSWERS.map((missing) => ({
+          ...makeJudge(),
+          missing,
+          result: undefined as JudgeResult | null | undefined,
+        }));
+
+        Given("a model that answers the decision call with plain text", () => {
+          for (const { agent, calls, missing } of runs) {
+            agent.invokeLLM = async (p) => {
+              calls.push(p);
+              return calls.length === 1
+                ? missing()
+                : toolCall("continue_test", {});
+            };
+          }
+        });
+
+        When("the judge runs mid-conversation", async () => {
+          for (const run of runs) run.result = await run.agent.call(createInput());
+        });
+
+        Then(
+          "the decision call is sent once more with a reminder to call one of the tools",
+          () => {
+            for (const { calls, result } of runs) {
+              expect(calls).toHaveLength(2);
+              expect(calls[1]!.toolChoice).toBe("required");
+              expect(calls[1]!.messages!.at(-1)).toEqual({
+                role: "user",
+                content:
+                  "Answer only by calling one of the provided tools, never with plain text.",
+              });
+              expect(result).toBeNull();
+            }
+          }
+        );
+      }
+    );
+
+    Scenario(
+      "The question about missing criteria is not repeated when it gets plain text",
+      ({ Given, When, Then, And }) => {
+        const runs = MISSING_TOOL_ANSWERS.map((missing) => ({
+          ...makeJudge(),
+          missing,
+          result: null as JudgeResult | null,
+        }));
+
+        Given("a judgment request with two criteria", () => undefined);
+
+        When(
+          "the verdict call answers only the first criterion and the second question gets plain text",
+          async () => {
+            for (const run of runs) {
+              run.agent.invokeLLM = async (p) => {
+                run.calls.push(p);
+                return run.calls.length === 1
+                  ? finishWith(["passed", undefined])
+                  : run.missing();
+              };
+              run.result = await run.agent.call(
+                createInput({ judgmentRequest: { criteria: CRITERIA } })
+              );
+            }
+          }
+        );
+
+        Then("the model is called twice", () => {
+          for (const { calls } of runs) expect(calls).toHaveLength(2);
+        });
+
+        And("the unanswered criterion is listed as unmet", () => {
+          for (const { result } of runs) {
+            expect(result?.metCriteria).toEqual([CRITERIA[0]]);
+            expect(result?.unmetCriteria).toEqual([CRITERIA[1]]);
+          }
         });
       }
     );

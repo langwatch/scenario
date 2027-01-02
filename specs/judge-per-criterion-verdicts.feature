@@ -97,6 +97,33 @@ Feature: Per-criterion judge verdicts
     When the verdict call runs
     Then the original error is raised without a retry
 
+  @unit
+  Scenario: A model that answers a forced tool call with plain text is asked once more
+    Given a model that answers the first verdict call with plain text
+    When the verdict call runs
+    Then the call is sent once more with a reminder to call the tool
+    And the result comes from the tool call, not from the plain text
+
+  @unit
+  Scenario: A model that skips the forced tool call twice gives no verdict
+    Given a model that always answers with plain text
+    When the verdict call runs
+    Then the model is called twice
+    And the plain text is not read as a verdict
+
+  @unit
+  Scenario: A decision call answered with plain text is asked once more
+    Given a model that answers the decision call with plain text
+    When the judge runs mid-conversation
+    Then the decision call is sent once more with a reminder to call one of the tools
+
+  @unit
+  Scenario: The question about missing criteria is not repeated when it gets plain text
+    Given a judgment request with two criteria
+    When the verdict call answers only the first criterion and the second question gets plain text
+    Then the model is called twice
+    And the unanswered criterion is listed as unmet
+
   @integration
   Scenario Outline: A fail-condition criterion is judged the right way round
     Given the criterion "<criterion>"
