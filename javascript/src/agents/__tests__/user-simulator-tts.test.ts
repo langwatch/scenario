@@ -89,12 +89,12 @@ describe("UserSimulatorAgent per-run TTS (Task 5)", () => {
     (sim as unknown as {
       _synthesize: (t: string, v: string) => Promise<AudioChunk>;
     })._synthesize = async (text, voice) => {
-      expect(voice).toBe("openai/nova"); // resolved from cfg.voice.tts.voice
+      expect(voice).toBe("openai/marin"); // resolved from cfg.voice.tts.voice
       return new AudioChunk({ data: new Uint8Array([1, 2]), transcript: text });
     };
 
     // The simulator config has NO voice — the per-run carrier supplies it.
-    const result = await sim.call(makeInput({ voice: "openai/nova" }));
+    const result = await sim.call(makeInput({ voice: "openai/marin" }));
 
     expect(messageHasAudio(result)).toBe(true);
     expect(extractAudio(result)!.transcript).toBe("per-run voiced");

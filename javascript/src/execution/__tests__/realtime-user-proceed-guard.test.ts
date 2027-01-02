@@ -110,7 +110,7 @@ class EmptyAudioUser extends AgentAdapter {
  */
 class VoiceSimReturningText extends AgentAdapter {
   override role = AgentRole.USER;
-  readonly voice = "openai/nova";
+  readonly voice = "openai/marin";
 
   override async call(_input: AgentInput): Promise<AgentReturnTypes> {
     return { role: "user" as const, content: "I'd like to check my balance." };

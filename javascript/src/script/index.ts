@@ -27,6 +27,8 @@ export {
   type VoiceAgentOptions,
   type VoiceUserOptions,
 } from "./voice-steps";
+export { answer, noAnswer, users } from "./group-call-steps";
+export type { PersonLine } from "../voice/group-call";
 
 /**
  * Add a specific message to the conversation.

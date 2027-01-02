@@ -16,8 +16,10 @@
 import type { Context } from "@opentelemetry/api";
 
 import { defaultVoiceCall } from "./adapter.runtime";
+import { agentPlayback, AUDIBLE_RMS } from "./agent-playback";
 import { AudioChunk } from "./audio-chunk";
 import { AdapterCapabilities, UnsupportedCapabilityError } from "./capabilities";
+import type { PersonVoice } from "./group-call";
 import { AgentAdapter, type AgentInput } from "../domain/agents";
 import type { AgentReturnTypes } from "../domain/agents/types/agent-return.types";
 
@@ -65,6 +67,38 @@ export abstract class VoiceAgentAdapter extends AgentAdapter {
    * judges can read it to reason about WHO ended the call.
    */
   agentHungUp = false;
+
+  /**
+   * Whether the agent itself hears the caller while it talks and decides to
+   * stop. `false` when the adapter opens and closes the turns, so the reply
+   * only stops when Scenario cancels it, and every turn gets a reply.
+   * `interrupt({ cancel: false })` and `noAnswer()` need `true`, otherwise
+   * they would test Scenario and not the agent.
+   */
+  readonly hearsWhileTalking: boolean = true;
+
+  /**
+   * RMS (int16 scale) from which the agent counts as talking. Raise it on a
+   * noisy line, so the noise after its last word does not count.
+   */
+  readonly speechRms: number = AUDIBLE_RMS;
+
+  /**
+   * For an adapter whose `sendAudio` returns at once and that then plays the
+   * caller's sound at speaking pace: resolves when all of it has gone out, or
+   * the call has ended. A cut-in is timed from the moment the agent hears it,
+   * and the next step waits for this.
+   */
+  callerSoundPlayed?(): Promise<void>;
+
+  /**
+   * Call this from a concrete adapter when the agent reports that it stopped
+   * because the caller spoke. Sound that arrived but has not played yet is
+   * dropped, as a phone or a browser does at that moment.
+   */
+  protected agentStoppedTalking(): void {
+    agentPlayback(this).dropUnplayed();
+  }
 
   /**
    * Default `call()` body, ported from Python `VoiceAgentAdapter.call`.
@@ -150,6 +184,13 @@ export abstract class VoiceAgentAdapter extends AgentAdapter {
 
   /** Transmit an {@link AudioChunk} to the agent under test. */
   abstract sendAudio(chunk: AudioChunk): Promise<void>;
+
+  /**
+   * For an agent that gets one stream per person: the sound of everyone who
+   * speaks in one `users()` step, each with a name and a start. Resolves when
+   * all of it has gone out. Without this, `sendAudio` gets the mixed sound.
+   */
+  sendVoices?(voices: PersonVoice[]): Promise<void>;
 
   /** Receive the next {@link AudioChunk} from the agent. */
   abstract receiveAudio(timeout: number): Promise<AudioChunk>;

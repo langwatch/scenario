@@ -34,7 +34,7 @@ describe("repro #638 — hosted elevenLabsAgent 2nd scripted user turn", () => {
             scenario.elevenLabsAgent({
               agentId: ELEVENLABS_AGENT_ID!,
             }),
-            scenario.userSimulatorAgent({ voice: "openai/nova" }),
+            scenario.userSimulatorAgent({ voice: "openai/marin" }),
             scenario.judgeAgent({
               criteria: [
                 "The conversation completed multiple coherent turns",

@@ -59,7 +59,7 @@ beforeAll(async () => {
           const extracted = propagation.extract(context.active(), req.headers);
           const result = await context.with(extracted, () =>
             generateText({
-              model: openai("gpt-5-mini"),
+              model: openai("gpt-6-luna"),
               messages: [
                 {
                   role: "system",
@@ -79,7 +79,7 @@ beforeAll(async () => {
         } catch (error) {
           console.error(error);
           res.writeHead(500, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "Internal server error" }));
+          res.end(JSON.stringify({ error: String(error) }));
         }
       });
     } else {
@@ -122,7 +122,7 @@ describe("Testing Remote Agents - Judging on Remote Traces", () => {
           body: JSON.stringify({ messages: input.messages }),
         });
         if (!response.ok) {
-          throw new Error(`Remote agent returned HTTP ${response.status}`);
+          throw new Error(`Remote agent returned HTTP ${response.status}: ${await response.text()}`);
         }
         return ((await response.json()) as { response: string }).response;
       },
@@ -133,9 +133,9 @@ describe("Testing Remote Agents - Judging on Remote Traces", () => {
       description:
         "A customer asks where order ORD-1042 is. The agent must check the order system before answering.",
       agents: [
-        scenario.userSimulatorAgent({ model: openai("gpt-5-mini") }),
+        scenario.userSimulatorAgent({ model: openai("gpt-6-luna") }),
         remoteAgentAdapter,
-        scenario.judgeAgent({ model: openai("gpt-5-mini") }),
+        scenario.judgeAgent({ model: openai("gpt-6-luna") }),
       ],
       script: [
         scenario.user("Where is my order ORD-1042?"),

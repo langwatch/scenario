@@ -2,7 +2,7 @@
  * Text-to-speech router and cache (the core; provider leaves live alongside).
  *
  * Python parity: `python/scenario/voice/tts.py`. Litellm-style routing — voice
- * strings are `provider/name` (e.g. `openai/nova`, `elevenlabs/rachel`). The
+ * strings are `provider/name` (e.g. `openai/marin`, `elevenlabs/rachel`). The
  * TTS cache key is `(sha256(text), voice)` so raw user-supplied text never
  * reaches the cache payload; audio effects apply AFTER cache hit and are never
  * baked into stored audio.
@@ -65,7 +65,7 @@ function splitVoice(voice: string): { provider: string; name: string } {
   if (slash < 0) {
     throw new Error(
       `Voice string ${JSON.stringify(voice)} must be in 'provider/name' format, ` +
-        "e.g. 'openai/nova'",
+        "e.g. 'openai/marin'",
     );
   }
   return {
