@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Iterator, Tuple
@@ -18,12 +19,14 @@ import pytest
 
 PYTHON_DIR = Path(__file__).resolve().parent.parent
 GATE = PYTHON_DIR.parent / "scripts" / "ci" / "examples-suite-gate.sh"
-EXAMPLES = [
-    "test_a2a_agent",
-    "test_testing_remote_agents_sse",
-    "test_testing_remote_agents_stateful",
-    "test_testing_remote_agents_streaming",
-]
+# Each example, with the start of the failure its adapter raises when the remote
+# agent answers with an error.
+EXAMPLES = {
+    "test_a2a_agent": "[A2AAgent] A2A agent returned JSON-RPC error -32603: ",
+    "test_testing_remote_agents_sse": "[SSEAgentAdapter] Remote agent returned HTTP 500: ",
+    "test_testing_remote_agents_stateful": "[StatefulAgentAdapter] Remote agent returned HTTP 500: ",
+    "test_testing_remote_agents_streaming": "[StreamingAgentAdapter] Remote agent returned HTTP 500: ",
+}
 
 BUDGET_REFUSAL = (
     402,
@@ -94,12 +97,26 @@ def run_gate(gateway: str, report: Path) -> Tuple[int, str]:
     return run.returncode, run.stdout + run.stderr
 
 
+def assert_remote_agent_failed(report: Path, reason: str) -> None:
+    """Every example failed on its remote agent's answer, and that answer has the reason."""
+    messages = {
+        case.get("classname", "").split(".")[-1]: failure.get("message", "")
+        for case in ET.parse(report).iter("testcase")
+        for failure in case.iter("failure")
+    }
+    assert messages.keys() == EXAMPLES.keys()
+    for name, start in EXAMPLES.items():
+        assert messages[name].startswith(f"RuntimeError: {start}"), messages[name]
+        assert reason in messages[name]
+
+
 @pytest.mark.timeout(240)
 @pytest.mark.parametrize("gateway", [BUDGET_REFUSAL], indirect=True)
 def test_gate_reads_a_budget_refusal_inside_an_example_server(gateway: str, tmp_path: Path):
-    code, output = run_gate(gateway, tmp_path / "report.xml")
+    report = tmp_path / "report.xml"
+    code, output = run_gate(gateway, report)
 
-    assert f"{len(EXAMPLES)} failed" in output
+    assert_remote_agent_failed(report, "spending limit (per day) for this request has been reached")
     assert "::warning::The examples suite could not run" in output, output[-3000:]
     assert code == 0
 
@@ -107,8 +124,10 @@ def test_gate_reads_a_budget_refusal_inside_an_example_server(gateway: str, tmp_
 @pytest.mark.timeout(240)
 @pytest.mark.parametrize("gateway", [OTHER_ERROR], indirect=True)
 def test_gate_keeps_any_other_error_inside_an_example_server_red(gateway: str, tmp_path: Path):
-    code, output = run_gate(gateway, tmp_path / "report.xml")
+    report = tmp_path / "report.xml"
+    code, output = run_gate(gateway, report)
 
+    assert_remote_agent_failed(report, "Invalid value: 'messages'.")
     verdict = next(line for line in output.splitlines() if line.startswith("::error::"))
     assert "failures that are not gateway budget refusals" in verdict
     for name in EXAMPLES:
