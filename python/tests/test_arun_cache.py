@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-import tempfile
+import uuid
 
 import pytest
 
@@ -23,10 +23,9 @@ from scenario.agent_adapter import AgentAdapter
 from scenario.types import AgentInput, AgentReturnTypes, AgentRole, ScenarioResult
 
 
-# joblib's memory writes to the filesystem; isolate per-test so concurrent
-# tests don't pollute each other's hit counts.
-_TMP_CACHE = tempfile.TemporaryDirectory()
-os.environ["SCENARIO_CACHE_DIR"] = _TMP_CACHE.name
+# The cache folder is chosen when ``scenario`` is imported and outlives the test
+# run, so keys of their own keep earlier answers out of the call counts.
+_RUN = uuid.uuid4().hex
 
 
 _call_count = 0
@@ -115,7 +114,7 @@ async def test_scenario_cache_works_under_concurrent_arun():
         return await scenario.arun(
             name=f"cache-{i}",
             description="cached expensive call",
-            cache_key="arun-cache-test-v1",
+            cache_key=f"arun-cache-test-v1-{_RUN}",
             agents=[_Agent(str(i)), _User(), _Judge()],
             script=[
                 scenario.user("hi"),
@@ -147,7 +146,7 @@ async def test_scenario_cache_distinguishes_keyword_arguments():
     result = await scenario.arun(
         name="cache-keyword-arguments",
         description="cached calls with distinct keyword arguments",
-        cache_key="arun-cache-keyword-arguments-v1",
+        cache_key=f"arun-cache-keyword-arguments-v1-{_RUN}",
         agents=[agent, _User(), _Judge()],
         script=[
             scenario.user("hi"),
@@ -170,7 +169,7 @@ async def test_scenario_cache_normalizes_calling_conventions_and_defaults():
     result = await scenario.arun(
         name="cache-normalized-arguments",
         description="equivalent cached calls share an entry",
-        cache_key="arun-cache-normalized-arguments-v1",
+        cache_key=f"arun-cache-normalized-arguments-v1-{_RUN}",
         agents=[agent, _User(), _Judge()],
         script=[
             scenario.user("hi"),
