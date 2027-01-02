@@ -35,7 +35,7 @@ describe("judge pre-pass voice.stt.transcribe spans (#785)", () => {
   beforeEach(() => {
     exporter = new InMemorySpanExporter();
     provider = new TracerProvider({
-      spanProcessors: [new SimpleSpanProcessor(exporter)],
+      spanProcessors: [new SimpleSpanProcessor({ exporter })],
     });
     trace.setGlobalTracerProvider(provider);
   });
