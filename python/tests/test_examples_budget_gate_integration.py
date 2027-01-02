@@ -69,7 +69,7 @@ def gateway(request: pytest.FixtureRequest) -> Iterator[str]:
 
 
 def run_gate(gateway: str, report: Path) -> Tuple[int, str]:
-    """Run the examples behind the gate, as an ordinary pull request does."""
+    """Run the examples behind the gate, as a release pull request does."""
     # Without the GITHUB_ variables the gate cannot comment on a pull request.
     env: Dict[str, str] = {
         k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "GH_", "PYTEST_"))
@@ -81,7 +81,7 @@ def run_gate(gateway: str, report: Path) -> Tuple[int, str]:
         LANGWATCH_API_KEY="",
         LANGWATCH_ENDPOINT=gateway,
         EXAMPLES_TOUCHED="false",
-        EXAMPLES_MUST_RUN="false",
+        EXAMPLES_MUST_RUN="true",
         EXAMPLES_REPORT=str(report),
     )
     files = [f"examples/{name}.py" for name in EXAMPLES]
@@ -117,8 +117,8 @@ def test_gate_reads_a_budget_refusal_inside_an_example_server(gateway: str, tmp_
     code, output = run_gate(gateway, report)
 
     assert_remote_agent_failed(report, "spending limit (per day) for this request has been reached")
-    assert "::warning::The examples suite could not run" in output, output[-3000:]
-    assert code == 0
+    assert "::error::The examples suite could not run" in output, output[-3000:]
+    assert code == 1
 
 
 @pytest.mark.timeout(240)
