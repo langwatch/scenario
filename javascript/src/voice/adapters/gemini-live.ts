@@ -134,7 +134,6 @@ export interface GeminiLiveAgentAdapterInit {
  */
 export class GeminiLiveAgentAdapter extends VoiceAgentAdapter {
   override readonly hearsWhileTalking = false;
-  override readonly dropsCancelledReply = true;
   readonly capabilities = new AdapterCapabilities({
     streamingTranscripts: true,
     nativeVad: true,
