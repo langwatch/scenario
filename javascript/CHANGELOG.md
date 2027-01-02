@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.2.0](https://github.com/langwatch/scenario/compare/javascript/v2.1.1...javascript/v2.2.0) (2027-01-02)
+
+
+### Features
+
+* **voice:** test an agent in a call with several people ([#1132](https://github.com/langwatch/scenario/issues/1132)) ([26e97d1](https://github.com/langwatch/scenario/commit/26e97d1894287390d9b98a809b31065a36d1da03))
+* **voice:** test an agent with existing audio files ([#1143](https://github.com/langwatch/scenario/issues/1143)) ([07757df](https://github.com/langwatch/scenario/commit/07757dfcdd8684e6e94ca4b54b38c17ea200812e))
+* **voice:** test how an agent reacts when the caller speaks over it ([#1130](https://github.com/langwatch/scenario/issues/1130)) ([2c71cc0](https://github.com/langwatch/scenario/commit/2c71cc038175eb3d5e347c46ade55db2609632ff))
+
+
+### Bug Fixes
+
+* **judge:** fail a criterion when a complete trace lacks the call it needs ([#1138](https://github.com/langwatch/scenario/issues/1138)) ([e589073](https://github.com/langwatch/scenario/commit/e5890735ff004a7afb131c4ae9a26bd14c80e1e6))
+* **security:** fix GHSA-vm7h-wv5r-wjv6 (https-proxy-agent) ([#1137](https://github.com/langwatch/scenario/issues/1137)) ([562d1d1](https://github.com/langwatch/scenario/commit/562d1d1d4703304a49916e8952f1e834bd5cbeec))
+
 ## [2.1.1](https://github.com/langwatch/scenario/compare/javascript/v2.1.0...javascript/v2.1.1) (2026-12-27)
 
 
